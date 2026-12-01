@@ -328,7 +328,7 @@ fn convert(
     // separate the other half without replacing its pending table or inventory.
     let waterlogged = if matches!(target, CHEST | TRAPPED_CHEST) {
         format!(
-            ",waterlogged={}",
+            ",type=single,waterlogged={}",
             level.block_property(host, pos, "waterlogged")?
         )
     } else {

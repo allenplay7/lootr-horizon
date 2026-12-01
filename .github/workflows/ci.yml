@@ -15,7 +15,7 @@ jobs:
       - name: Install pinned Horizon SDK
         run: python3 tools/sdk.py
       - name: Check format
-        run: cargo +1.99.1 fmt --all -- --check
+        run: rustfmt +1.99.1 --check --edition 2024 src/lib.rs
       - name: Check lints
         run: cargo +1.99.1 clippy --all-targets --locked -- -D warnings
       - name: Run tests

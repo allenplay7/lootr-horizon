@@ -5,16 +5,29 @@ pub const DEFAULT_CONFIG: &str = "# Durations in server ticks. Zero disables the
 # A timer starts when the container is first opened.
 refresh_ticks = 0
 decay_ticks = 0
+# Upstream Lootr powers a comparator on a private container by default.
+power_comparators = true
 ";
 
 const REFRESH_AT: &str = "lootr_refresh_at";
 const DECAY_AT: &str = "lootr_decay_at";
 const GENERATION: &str = "lootr_generation";
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 pub struct Settings {
     refresh_ticks: i64,
     decay_ticks: i64,
+    power_comparators: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            refresh_ticks: 0,
+            decay_ticks: 0,
+            power_comparators: true,
+        }
+    }
 }
 
 pub enum Visit {
@@ -27,12 +40,24 @@ impl Settings {
     pub fn parse(input: &str) -> Option<Self> {
         let mut refresh = None;
         let mut decay = None;
+        let mut power_comparators = None;
         for line in input.lines() {
             let line = line.split('#').next()?.trim();
             if line.is_empty() {
                 continue;
             }
             let (key, value) = line.split_once('=')?;
+            if key.trim() == "power_comparators" {
+                let enabled = match value.trim() {
+                    "true" => true,
+                    "false" => false,
+                    _ => return None,
+                };
+                if power_comparators.replace(enabled).is_some() {
+                    return None;
+                }
+                continue;
+            }
             let setting = match key.trim() {
                 "refresh_ticks" => &mut refresh,
                 "decay_ticks" => &mut decay,
@@ -46,7 +71,12 @@ impl Settings {
         Some(Self {
             refresh_ticks: refresh.unwrap_or_default(),
             decay_ticks: decay.unwrap_or_default(),
+            power_comparators: power_comparators.unwrap_or(true),
         })
+    }
+
+    pub fn power_comparators(self) -> bool {
+        self.power_comparators
     }
 
     pub fn visit(self, data: &mut Compound, now: i64, start: bool) -> Visit {
@@ -147,5 +177,12 @@ mod tests {
         assert!(matches!(settings.visit(&mut data, 1, true), Visit::Ready));
         assert!(Settings::parse("decay_ticks = -1").is_none());
         assert!(Settings::parse("decay_ticks=2\ndecay_ticks=3").is_none());
+        assert!(settings.power_comparators());
+        assert!(
+            !Settings::parse("power_comparators = false")
+                .unwrap()
+                .power_comparators()
+        );
+        assert!(Settings::parse("power_comparators = yes").is_none());
     }
 }

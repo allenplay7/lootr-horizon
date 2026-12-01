@@ -66,6 +66,77 @@ struct Session {
 
 type MenuSessions = Arc<Mutex<HashMap<u128, Session>>>;
 
+fn opener_count(sessions: &MenuSessions, dimension: &str, pos: [i32; 3]) -> i32 {
+    sessions
+        .lock()
+        .unwrap()
+        .values()
+        .filter(|session| {
+            session.container.level.dimension_id() == dimension && session.container.pos == pos
+        })
+        .count()
+        .min(15) as i32
+}
+
+fn notify_trapped_change(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3]) {
+    if level
+        .block(host, pos)
+        .is_none_or(|block| block.id(host) != TRAPPED_CHEST)
+    {
+        return;
+    }
+    if let Some(state) = level.block_state(host, pos) {
+        let _ = level.update_neighbors(host, pos, state, api::NeighbourUpdate::Neighbours);
+        if let Some(y) = pos[1].checked_sub(1) {
+            let _ = level.update_neighbors(
+                host,
+                [pos[0], y, pos[2]],
+                state,
+                api::NeighbourUpdate::Neighbours,
+            );
+        }
+    }
+}
+
+struct TrappedRedstone {
+    menus: MenuSessions,
+}
+
+#[api::horizon_part]
+impl api::BlockPart for TrappedRedstone {
+    fn is_signal_source(&self, _: &dyn api::LevelHost, event: &mut api::IsSignalSourceEvent) {
+        event.source = true;
+    }
+
+    fn block_signal(&self, _: &dyn api::LevelHost, event: &mut api::BlockSignalEvent) {
+        let count = opener_count(
+            &self.menus,
+            event.dimension.key().id(),
+            [event.pos.x, event.pos.y, event.pos.z],
+        );
+        event.signal = if !event.direct || event.face == api::Direction::Up {
+            count
+        } else {
+            0
+        };
+    }
+}
+
+struct ComparatorPart {
+    settings: Arc<Mutex<Settings>>,
+}
+
+#[api::horizon_part]
+impl api::BlockPart for ComparatorPart {
+    fn has_analog_output(&self, _: &dyn api::LevelHost, event: &mut api::HasAnalogOutputEvent) {
+        event.output = true;
+    }
+
+    fn analog_output(&self, _: &dyn api::LevelHost, event: &mut api::AnalogOutputEvent) {
+        event.output = i32::from(self.settings.lock().unwrap().power_comparators());
+    }
+}
+
 fn close_menus_at(
     host: &mut dyn ServerHost,
     sessions: &MenuSessions,
@@ -90,6 +161,7 @@ fn close_menus_at(
     for player in players {
         host.close_menu(player);
     }
+    notify_trapped_change(host, level, pos);
 }
 
 struct TimerPart {
@@ -154,7 +226,7 @@ impl Lootr {
         let settings = *self.settings.lock().unwrap();
         match open(host, container, player.uuid(), settings) {
             Ok(Some((window, generation))) => {
-                self.menus.lock().unwrap().insert(
+                let previous = self.menus.lock().unwrap().insert(
                     player.uuid(),
                     Session {
                         window,
@@ -162,6 +234,10 @@ impl Lootr {
                         container,
                     },
                 );
+                if let Some(previous) = previous {
+                    notify_trapped_change(host, previous.container.level, previous.container.pos);
+                }
+                notify_trapped_change(host, container.level, container.pos);
             }
             Ok(None) => {}
             Err(()) => {
@@ -202,6 +278,22 @@ impl Hooks for Lootr {
                 },
             )
             .expect("registered Lootr timer part");
+        let trapped = registrar.block_key(TRAPPED_CHEST);
+        registrar.block_part(
+            trapped,
+            TrappedRedstone {
+                menus: Arc::clone(&self.menus),
+            },
+        );
+        for block in [CHEST, TRAPPED_CHEST, BARREL, SHULKER] {
+            let key = registrar.block_key(block);
+            registrar.block_part(
+                key,
+                ComparatorPart {
+                    settings: Arc::clone(&self.settings),
+                },
+            );
+        }
     }
 
     fn register_configs(&self, _: HostSide<'_>, event: &mut api::RegisterConfigsEvent<'_>) {
@@ -491,19 +583,32 @@ impl Hooks for Lootr {
         }
     }
 
-    fn menu_closed(&self, _: &mut dyn ServerHost, event: &mut MenuClosedEvent) {
+    fn menu_closed(&self, host: &mut dyn ServerHost, event: &mut MenuClosedEvent) {
         let mut menus = self.menus.lock().unwrap();
-        if menus
+        let closed = if menus
             .get(&event.uuid)
             .is_some_and(|entry| entry.window == event.window)
         {
-            menus.remove(&event.uuid);
+            menus.remove(&event.uuid)
+        } else {
+            None
+        };
+        drop(menus);
+        if let Some(closed) = closed {
+            notify_trapped_change(host, closed.container.level, closed.container.pos);
         }
     }
 
-    fn player_logged_out(&self, _: &mut dyn ServerHost, event: &mut api::PlayerLoggedOutEvent<'_>) {
-        self.menus.lock().unwrap().remove(&event.player);
+    fn player_logged_out(
+        &self,
+        host: &mut dyn ServerHost,
+        event: &mut api::PlayerLoggedOutEvent<'_>,
+    ) {
+        let closed = self.menus.lock().unwrap().remove(&event.player);
         self.pending.lock().unwrap().remove(&event.player);
+        if let Some(closed) = closed {
+            notify_trapped_change(host, closed.container.level, closed.container.pos);
+        }
     }
 
     fn level_unload(&self, _: &mut dyn ServerHost, event: &mut api::LevelUnloadEvent<'_>) {

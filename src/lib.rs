@@ -6,7 +6,7 @@ use api::{
     PlayerRef, Registrar, RegistrationContext, RightClickBlockEvent, ServerHost, Tag, Text,
 };
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 mod lifecycle;
 mod storage;
@@ -64,11 +64,80 @@ struct Session {
     container: Container,
 }
 
+type MenuSessions = Arc<Mutex<HashMap<u128, Session>>>;
+
+fn close_menus_at(
+    host: &mut dyn ServerHost,
+    sessions: &MenuSessions,
+    level: LevelRef,
+    pos: [i32; 3],
+    selected: Option<u128>,
+) {
+    let mut menus = sessions.lock().unwrap();
+    let players: Vec<_> = menus
+        .iter()
+        .filter(|(uuid, session)| {
+            selected.is_none_or(|player| player == **uuid)
+                && session.container.level == level
+                && session.container.pos == pos
+        })
+        .map(|(uuid, _)| *uuid)
+        .collect();
+    for player in &players {
+        menus.remove(player);
+    }
+    drop(menus);
+    for player in players {
+        host.close_menu(player);
+    }
+}
+
+struct TimerPart {
+    settings: Arc<Mutex<Settings>>,
+    menus: MenuSessions,
+}
+
+#[api::horizon_part]
+impl api::BlockPart for TimerPart {}
+
+#[api::horizon_part]
+impl api::BlockEntityPart for TimerPart {
+    fn block_entity_ticks(&self, _: &dyn api::Host, event: &mut api::BlockEntityTicksEvent<'_>) {
+        event.ticks = true;
+    }
+
+    fn block_entity_tick(
+        &self,
+        host: &mut dyn ServerHost,
+        event: &mut api::BlockEntityTickEvent<'_>,
+    ) {
+        let Some(level) = host.level(host.dimension()) else {
+            *event.reply = api::BlockEntityTickReply::Unchanged;
+            return;
+        };
+        let Some(now) = level.game_time(host) else {
+            *event.reply = api::BlockEntityTickReply::Unchanged;
+            return;
+        };
+        let settings = *self.settings.lock().unwrap();
+        match settings.visit(&mut event.entity.nbt, now, false) {
+            Visit::Ready => *event.reply = api::BlockEntityTickReply::Unchanged,
+            Visit::Changed => close_menus_at(host, &self.menus, level, event.pos, None),
+            Visit::Decayed => {
+                if level.remove_block(host, event.pos, false) {
+                    close_menus_at(host, &self.menus, level, event.pos, None);
+                }
+                *event.reply = api::BlockEntityTickReply::Unchanged;
+            }
+        }
+    }
+}
+
 #[derive(Default)]
 struct Lootr {
-    menus: Mutex<HashMap<u128, Session>>,
+    menus: MenuSessions,
     pending: Mutex<HashMap<u128, (Container, i64)>>,
-    settings: Mutex<Settings>,
+    settings: Arc<Mutex<Settings>>,
 }
 
 impl Lootr {
@@ -78,23 +147,7 @@ impl Lootr {
         container: Container,
         selected: Option<u128>,
     ) {
-        let mut menus = self.menus.lock().unwrap();
-        let players: Vec<_> = menus
-            .iter()
-            .filter(|(uuid, session)| {
-                selected.is_none_or(|player| player == **uuid)
-                    && session.container.level == container.level
-                    && session.container.pos == container.pos
-            })
-            .map(|(uuid, _)| *uuid)
-            .collect();
-        for player in &players {
-            menus.remove(player);
-        }
-        drop(menus);
-        for player in players {
-            host.close_menu(player);
-        }
+        close_menus_at(host, &self.menus, container.level, container.pos, selected);
     }
 
     fn open_for(&self, host: &mut dyn ServerHost, player: PlayerRef, container: Container) {
@@ -136,10 +189,19 @@ impl Lootr {
 #[api::horizon_mod]
 impl Hooks for Lootr {
     fn register(&self, registrar: &mut dyn Registrar, _: &RegistrationContext) {
-        registrar
+        let kind = registrar
             .block_entity_type("lootr:personal_loot")
             .blocks(&[CHEST, TRAPPED_CHEST, BARREL, SHULKER])
             .build();
+        registrar
+            .block_entity_part(
+                &kind,
+                TimerPart {
+                    settings: Arc::clone(&self.settings),
+                    menus: Arc::clone(&self.menus),
+                },
+            )
+            .expect("registered Lootr timer part");
     }
 
     fn register_configs(&self, _: HostSide<'_>, event: &mut api::RegisterConfigsEvent<'_>) {

@@ -34,7 +34,7 @@ refresh_ticks = 24000
 decay_ticks = 72000
 ```
 
-An enabled timer starts when the container is opened and saves its deadline with the container. It is evaluated when a player opens the container or attempts to withdraw loot after the deadline. Refresh clears the container's old personal inventories so everyone can roll again. Decay removes the container without dropping its private loot and takes precedence if both timers expire. Changing a duration applies to subsequently scheduled deadlines. A value of zero disables its timer.
+An enabled timer starts when the container is opened and saves its deadline with the container. Loaded Lootr block entities check their deadlines each server tick; an unloaded one catches up when its chunk loads. Refresh clears the container's old personal inventories so everyone can roll again and closes any open loot menus. Its next deadline starts on the next open. Decay removes the container without dropping its private loot and takes precedence if both timers expire. Changing a duration applies to subsequently scheduled deadlines. A value of zero disables its timer.
 
 ## Build locally
 

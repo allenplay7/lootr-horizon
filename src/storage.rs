@@ -36,6 +36,20 @@ fn player_key(player: u128) -> String {
     format!("{PLAYER_PREFIX}{player:032x}")
 }
 
+pub fn remove_inventory(data: &mut Compound, player: u128) -> bool {
+    data.remove(&player_key(player).as_str().into()).is_some()
+}
+
+pub fn claimed_players(data: &Compound) -> usize {
+    data.keys()
+        .filter(|name| {
+            name.to_string_lossy()
+                .strip_prefix(PLAYER_PREFIX)
+                .is_some_and(|id| id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        })
+        .count()
+}
+
 pub fn has_inventory(data: &Compound, player: u128) -> bool {
     data.contains_key(&player_key(player).as_str().into())
 }
@@ -148,5 +162,31 @@ mod tests {
         assert!(load(2).iter().all(Option::is_none));
         assert!(has_inventory(&data, 2));
         assert!(!has_inventory(&data, 3));
+    }
+
+    #[test]
+    fn resetting_one_claim_does_not_change_another() {
+        let mut data = Compound::new();
+        data.insert(
+            player_key(1).as_str().into(),
+            Tag::Compound(Compound::new()),
+        );
+        data.insert(
+            player_key(2).as_str().into(),
+            Tag::Compound(Compound::new()),
+        );
+        data.insert(
+            "lootr_table".into(),
+            Tag::String("minecraft:chests/simple_dungeon".into()),
+        );
+        assert_eq!(claimed_players(&data), 2);
+        assert!(remove_inventory(&mut data, 1));
+        assert!(!remove_inventory(&mut data, 1));
+        assert!(!has_inventory(&data, 1));
+        assert!(has_inventory(&data, 2));
+        assert_eq!(claimed_players(&data), 1);
+        clear_inventories(&mut data);
+        assert_eq!(claimed_players(&data), 0);
+        assert!(table(&data, TABLE).is_some());
     }
 }

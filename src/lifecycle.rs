@@ -84,6 +84,17 @@ pub fn generation(data: &Compound) -> i64 {
     read_tick(data, GENERATION).unwrap_or_default()
 }
 
+pub fn advance_generation(data: &mut Compound) {
+    data.insert(
+        GENERATION.into(),
+        Tag::Long(generation(data).wrapping_add(1)),
+    );
+}
+
+pub fn deadlines(data: &Compound) -> (Option<i64>, Option<i64>) {
+    (read_tick(data, REFRESH_AT), read_tick(data, DECAY_AT))
+}
+
 fn read_tick(data: &Compound, field: &str) -> Option<i64> {
     match data.get(&field.into()) {
         Some(Tag::Long(tick)) => Some(*tick),

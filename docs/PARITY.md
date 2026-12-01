@@ -10,11 +10,14 @@ This matrix describes v0.3.1 on Horizon revision `0b14f8acfd97fa2c750e42795249dc
 | Comparator output | 1 by default; 0 with `power_comparators = false` | Native Horizon comparator checks in both settings. Config reload may require a neighbor update; [tracked](https://github.com/allenplay7/lootr-horizon/issues/6). |
 | Trapped chest redstone | Opener count, capped at 15 | Native Horizon lamp checks for open, close, and reset. Simultaneous multiplayer viewer behavior is [tracked](https://github.com/allenplay7/lootr-horizon/issues/6). |
 | Refresh and decay | Supported for loaded blocks and overdue unloaded blocks | Native Horizon checks across deadlines, chunk return, and restart. |
-| Operator commands | Status, reset all, reset player, decay | Native Horizon checks of commands and open-menu closure. |
+| Operator commands | Status, reset all, reset player, immediate decay | Native Horizon checks of commands and open-menu closure. Additional upstream commands are [tracked](https://github.com/allenplay7/lootr-horizon/issues/17). |
 | Chest and hopper minecarts, chest boats | Pending | [Issue #2](https://github.com/allenplay7/lootr-horizon/issues/2). |
 | Suspicious sand or gravel, decorated pots | Pending | [Issue #3](https://github.com/allenplay7/lootr-horizon/issues/3). |
+| Personal item frames | Pending | [Issue #13](https://github.com/allenplay7/lootr-horizon/issues/13). |
+| Team-shared claims | Pending | [Issue #14](https://github.com/allenplay7/lootr-horizon/issues/14). |
+| Dimension, loot-table, and structure conversion policies | Pending | [Issue #15](https://github.com/allenplay7/lootr-horizon/issues/15). |
 | Existing Java Lootr saves | No migration | [Issue #4](https://github.com/allenplay7/lootr-horizon/issues/4); back up worlds before enabling this port. |
-| Advancements and map markers | No port-specific implementation | No equivalent integration has been tested. Track with [issue #8](https://github.com/allenplay7/lootr-horizon/issues/8). |
+| Advancements, map commands, textures, particles, and notifications | Pending | [Issue #16](https://github.com/allenplay7/lootr-horizon/issues/16). |
 | Other mods and custom adapters | No compatibility contract yet | Data-pack loot-table IDs work through Horizon's host roll. Upstream Java add-on APIs and Create/Jade/Sherds hooks are not available to Rust mods by default. Track any specific target with [issue #8](https://github.com/allenplay7/lootr-horizon/issues/8). |
 
 ## Automation policy

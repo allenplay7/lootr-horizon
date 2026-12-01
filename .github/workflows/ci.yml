@@ -1,0 +1,24 @@
+name: Rust checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install 1.99.1 --profile minimal --component rustfmt --component clippy --target wasm32-unknown-unknown
+      - name: Install pinned Horizon SDK
+        run: python3 tools/sdk.py
+      - name: Check format
+        run: cargo +1.99.1 fmt --all -- --check
+      - name: Check lints
+        run: cargo +1.99.1 clippy --all-targets --locked -- -D warnings
+      - name: Run tests
+        run: cargo +1.99.1 test --locked
+      - name: Check WebAssembly
+        run: cargo +1.99.1 check --locked --target wasm32-unknown-unknown

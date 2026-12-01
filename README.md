@@ -10,7 +10,20 @@ Open an untouched, unlocked chest, trapped chest, barrel, or shulker box with a 
 
 Each player rolls the same table separately when they first open that container. Click an item to move its stack to your inventory. Right-click takes one item. When a personal inventory is empty, reopening it stays empty unless refresh is enabled. Items cannot be deposited into the loot menu. Breaking a converted block drops an empty container and destroys its unclaimed loot.
 
-Ordinary storage and containers whose loot has already generated keep their vanilla behavior. Horizon rolls the active data-pack loot table through its host API using the world's random stream. This call has no parameters for the original container seed or the opener's luck. Remaining work includes Java save migration, entity and brushable loot, administrative commands, integrations, and trapped-chest redstone behavior.
+Ordinary storage and containers whose loot has already generated keep their vanilla behavior. Horizon rolls the active data-pack loot table through its host API using the world's random stream. This call has no parameters for the original container seed or the opener's luck. [Open issues](https://github.com/allenplay7/lootr-horizon/issues) track Java save migration, entity and brushable loot, integrations, and trapped-chest redstone behavior.
+
+## Operator commands
+
+These commands require operator level 2. The position is in the command's execution dimension and must refer to a loaded, converted Lootr container. They work from chat, functions, and the server console.
+
+```text
+/lootr status <pos>
+/lootr reset-all <pos>
+/lootr reset-player <pos> <online-player>
+/lootr decay <pos>
+```
+
+`status` reports the number of players who claimed loot and the saved timer deadlines in game ticks. `reset-all` clears all personal inventories, and `reset-player` clears only that player's claim. Affected open menus close immediately. Both reset commands keep the container's loot table and existing timer deadlines. The next open rolls fresh loot. `decay` removes the block without dropping its private inventories; a waterlogged chest leaves water behind.
 
 ## Refresh and decay
 
@@ -36,4 +49,4 @@ cargo install --locked --debug --git https://github.com/Cha0sCollective/Horizon 
 python tools/package.py
 ```
 
-The package command writes `dist/lootr-0.2.0.hmod` and its SHA-256. Pass `--cli PATH` to use an existing build of the pinned CLI. The script validates the actual archive and checks the extracted source for native and WebAssembly builds. [License and notices](NOTICE.md)
+The package command writes `dist/lootr-0.3.0.hmod` and its SHA-256. Pass `--cli PATH` to use an existing build of the pinned CLI. The script validates the actual archive and checks the extracted source for native and WebAssembly builds. [License and notices](NOTICE.md)

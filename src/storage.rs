@@ -1,0 +1,136 @@
+use crate::api::{BlockEntityRef, Compound, Host, Identifier, ItemStack, ServerHost, Tag};
+
+pub const TABLE: &str = "lootr_table";
+pub const TITLE: &str = "lootr_title";
+pub const SLOTS: usize = 27;
+
+pub fn table(data: &Compound, field: &str) -> Option<String> {
+    let Tag::String(value) = data.get(&field.into())? else {
+        return None;
+    };
+    let value = value.to_string_lossy();
+    let id = Identifier::parse(&value).ok()?;
+    Some(id.to_string())
+}
+
+pub fn initialize(
+    host: &mut dyn ServerHost,
+    entity: BlockEntityRef,
+    table: &str,
+    title: Option<&str>,
+) -> Result<(), ()> {
+    let mut data = Compound::new();
+    data.insert(TABLE.into(), Tag::String(table.into()));
+    if let Some(title) = title {
+        data.insert(TITLE.into(), Tag::String(title.into()));
+    }
+    entity
+        .merge_data(host, data)
+        .map_err(|_| ())?
+        .then_some(())
+        .ok_or(())
+}
+
+fn player_key(player: u128) -> String {
+    format!("lootr_player_{player:032x}")
+}
+
+pub fn has_inventory(data: &Compound, player: u128) -> bool {
+    data.contains_key(&player_key(player).as_str().into())
+}
+
+fn decode(host: &dyn Host, inventory: &Compound) -> Result<Vec<Option<ItemStack>>, ()> {
+    (0..SLOTS)
+        .map(
+            |slot| match inventory.get(&slot.to_string().as_str().into()) {
+                Some(Tag::Compound(stack)) => ItemStack::from_nbt(host, stack).map(Some).ok_or(()),
+                None => Ok(None),
+                _ => Err(()),
+            },
+        )
+        .collect()
+}
+
+pub fn read_inventory(
+    host: &dyn Host,
+    entity: BlockEntityRef,
+    player: u128,
+) -> Result<Vec<Option<ItemStack>>, ()> {
+    let data = entity.data(host).ok_or(())?;
+    let Some(Tag::Compound(inventory)) = data.get(&player_key(player).as_str().into()) else {
+        return Err(());
+    };
+    decode(host, inventory)
+}
+
+fn encode(host: &dyn Host, slots: &[Option<ItemStack>]) -> Result<Compound, ()> {
+    let mut inventory = Compound::new();
+    for (slot, stack) in slots.iter().enumerate() {
+        if let Some(stack) = stack {
+            inventory.insert(
+                slot.to_string().as_str().into(),
+                Tag::Compound(stack.to_nbt(host).ok_or(())?),
+            );
+        }
+    }
+    Ok(inventory)
+}
+
+pub fn write_inventory(
+    host: &mut dyn ServerHost,
+    entity: BlockEntityRef,
+    player: u128,
+    slots: &[Option<ItemStack>],
+) -> Result<(), ()> {
+    let mut data = entity.data(host).ok_or(())?;
+    data.insert(
+        player_key(player).as_str().into(),
+        Tag::Compound(encode(host, slots)?),
+    );
+    // A merge would retain the keys of items that the player took.
+    entity
+        .replace_data(host, data)
+        .map_err(|_| ())?
+        .then_some(())
+        .ok_or(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::{prelude::ItemsHost, testing::FakeHost};
+
+    #[test]
+    fn personal_slots_preserve_components_and_an_empty_inventory_remains_claimed() {
+        let mut host = FakeHost::new();
+        let item = Identifier::parse("minecraft:iron_sword").unwrap();
+        host.registries.resolve_items([item.clone()]).unwrap();
+        let mut sword = ItemStack::of(host.item_key(&item).unwrap());
+        sword.set_damage(24);
+        let mut slots = vec![None; SLOTS];
+        slots[7] = Some(sword);
+        let mut data = Compound::new();
+        data.insert(
+            player_key(1).as_str().into(),
+            Tag::Compound(encode(&host, &slots).unwrap()),
+        );
+        data.insert(
+            player_key(2).as_str().into(),
+            Tag::Compound(Compound::new()),
+        );
+
+        let load = |player| {
+            let Some(Tag::Compound(inventory)) = data.get(&player_key(player).as_str().into())
+            else {
+                panic!("missing personal inventory");
+            };
+            decode(&host, inventory).unwrap()
+        };
+        let first = load(1);
+        assert_eq!(first[7].as_ref().unwrap().damage(), 24);
+        assert_eq!(first.iter().flatten().count(), 1);
+        assert!(load(2).iter().all(Option::is_none));
+        assert!(has_inventory(&data, 2));
+        assert!(!has_inventory(&data, 3));
+    }
+}

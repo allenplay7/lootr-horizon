@@ -28,7 +28,7 @@ def package(cli):
         subprocess.run([cli, "check", str(archive), "--json"], cwd=stage, check=True)
         unpacked = Path(work) / "unpacked"
         with zipfile.ZipFile(archive) as contents:
-            for name in ("horizon-mod.toml", "src/lib.rs", "src/storage.rs", "Cargo.lock",
+            for name in ("horizon-mod.toml", "src/lib.rs", "src/storage.rs", "src/lifecycle.rs", "Cargo.lock",
                          "LICENSE", "LICENSE-Lootr", "NOTICE.md", "data/lootr/horizon/block/lootr_chest.json"):
                 contents.getinfo(name)
             contents.extractall(unpacked)

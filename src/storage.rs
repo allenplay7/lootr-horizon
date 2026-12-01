@@ -3,6 +3,7 @@ use crate::api::{BlockEntityRef, Compound, Host, Identifier, ItemStack, ServerHo
 pub const TABLE: &str = "lootr_table";
 pub const TITLE: &str = "lootr_title";
 pub const SLOTS: usize = 27;
+const PLAYER_PREFIX: &str = "lootr_player_";
 
 pub fn table(data: &Compound, field: &str) -> Option<String> {
     let Tag::String(value) = data.get(&field.into())? else {
@@ -32,7 +33,7 @@ pub fn initialize(
 }
 
 fn player_key(player: u128) -> String {
-    format!("lootr_player_{player:032x}")
+    format!("{PLAYER_PREFIX}{player:032x}")
 }
 
 pub fn has_inventory(data: &Compound, player: u128) -> bool {
@@ -51,12 +52,20 @@ fn decode(host: &dyn Host, inventory: &Compound) -> Result<Vec<Option<ItemStack>
         .collect()
 }
 
+pub fn clear_inventories(data: &mut Compound) {
+    data.retain(|name, _| {
+        !name
+            .to_string_lossy()
+            .strip_prefix(PLAYER_PREFIX)
+            .is_some_and(|id| id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_hexdigit()))
+    });
+}
+
 pub fn read_inventory(
     host: &dyn Host,
-    entity: BlockEntityRef,
+    data: &Compound,
     player: u128,
 ) -> Result<Vec<Option<ItemStack>>, ()> {
-    let data = entity.data(host).ok_or(())?;
     let Some(Tag::Compound(inventory)) = data.get(&player_key(player).as_str().into()) else {
         return Err(());
     };
@@ -76,17 +85,24 @@ fn encode(host: &dyn Host, slots: &[Option<ItemStack>]) -> Result<Compound, ()> 
     Ok(inventory)
 }
 
-pub fn write_inventory(
-    host: &mut dyn ServerHost,
-    entity: BlockEntityRef,
+pub fn set_inventory(
+    host: &dyn Host,
+    data: &mut Compound,
     player: u128,
     slots: &[Option<ItemStack>],
 ) -> Result<(), ()> {
-    let mut data = entity.data(host).ok_or(())?;
     data.insert(
         player_key(player).as_str().into(),
         Tag::Compound(encode(host, slots)?),
     );
+    Ok(())
+}
+
+pub fn replace(
+    host: &mut dyn ServerHost,
+    entity: BlockEntityRef,
+    data: Compound,
+) -> Result<(), ()> {
     // A merge would retain the keys of items that the player took.
     entity
         .replace_data(host, data)

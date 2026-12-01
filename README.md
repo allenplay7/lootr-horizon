@@ -6,9 +6,22 @@ An unofficial native Rust port of Lootr's personal structure loot for Horizon's 
 
 Download the `.hmod` from Releases, add it to a Horizon instance, and build its native mods. Use Horizon revision `0b14f8acfd97fa2c750e42795249dcc981178ca4` and mod API 0.2. Multiplayer clients and servers need the same mod and Horizon build. Back up an existing world before enabling the mod because converted containers use this mod's block and block-entity IDs. [Horizon mod guide](https://playhorizon.dev/docs/make-a-mod) · [Pinned SDK inputs](reference/horizon-sdk/README.md)
 
-Open an untouched, unlocked single chest, trapped chest, or barrel with a pending loot table. It converts at that position on first use. Each player rolls the same table separately when they first open that container. Click an item to move its stack to your inventory. Right-click takes one item. When a personal inventory is empty, reopening it stays empty. Items cannot be deposited into the loot menu. Breaking a converted block drops the ordinary empty container and destroys its unclaimed loot.
+Open an untouched, unlocked chest, trapped chest, barrel, or shulker box with a pending loot table. It converts at that position on first use. Eligible halves of a double chest convert individually, following Java Lootr's single-chest replacement behavior. Waterlogged chests retain their water. Colored shulkers use the shared Lootr shulker block, which drops an empty undyed shulker box.
 
-Ordinary storage and containers whose loot has already generated keep their vanilla behavior. Double and waterlogged chests, brushable blocks, shulker boxes and chest vehicles are outside this release. The Java mod's commands, configuration, decay, refresh, custom inventories, redstone behavior, integrations and save migration are also outside this release. Horizon rolls the active data-pack loot table through its host API, which uses the world's random stream and does not expose the original container seed or the opener's luck for this call.
+Each player rolls the same table separately when they first open that container. Click an item to move its stack to your inventory. Right-click takes one item. When a personal inventory is empty, reopening it stays empty unless refresh is enabled. Items cannot be deposited into the loot menu. Breaking a converted block drops an empty container and destroys its unclaimed loot.
+
+Ordinary storage and containers whose loot has already generated keep their vanilla behavior. Horizon rolls the active data-pack loot table through its host API using the world's random stream. This call has no parameters for the original container seed or the opener's luck. Remaining work includes Java save migration, entity and brushable loot, administrative commands, integrations, and trapped-chest redstone behavior.
+
+## Refresh and decay
+
+Edit `config/lootr-server.conf` for the instance or put a world-specific copy in that world's `serverconfig` folder. Both options are disabled by default. Values are whole server ticks. At 20 ticks per second, the example refreshes after 20 minutes and decays after one hour.
+
+```ini
+refresh_ticks = 24000
+decay_ticks = 72000
+```
+
+An enabled timer starts when the container is opened and saves its deadline with the container. It is evaluated when a player opens the container or attempts to withdraw loot after the deadline. Refresh clears the container's old personal inventories so everyone can roll again. Decay removes the container without dropping its private loot and takes precedence if both timers expire. Changing a duration applies to subsequently scheduled deadlines. A value of zero disables its timer.
 
 ## Build locally
 
@@ -23,4 +36,4 @@ cargo install --locked --debug --git https://github.com/Cha0sCollective/Horizon 
 python tools/package.py
 ```
 
-The package command writes `dist/lootr-0.1.0.hmod` and its SHA-256. Pass `--cli PATH` to use an existing build of the pinned CLI. The script validates the actual archive and checks the extracted source for native and WebAssembly builds. [License and notices](NOTICE.md)
+The package command writes `dist/lootr-0.2.0.hmod` and its SHA-256. Pass `--cli PATH` to use an existing build of the pinned CLI. The script validates the actual archive and checks the extracted source for native and WebAssembly builds. [License and notices](NOTICE.md)

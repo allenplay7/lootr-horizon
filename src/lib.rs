@@ -8,11 +8,31 @@ use api::{
 use std::collections::HashMap;
 use std::sync::Mutex;
 
+mod lifecycle;
 mod storage;
+
+use lifecycle::{Settings, Visit};
 
 const CHEST: &str = "lootr:lootr_chest";
 const TRAPPED_CHEST: &str = "lootr:lootr_trapped_chest";
 const BARREL: &str = "lootr:lootr_barrel";
+const SHULKER: &str = "lootr:lootr_shulker";
+
+fn replacement(block: &str) -> Option<&'static str> {
+    match block {
+        "minecraft:chest" => Some(CHEST),
+        "minecraft:trapped_chest" => Some(TRAPPED_CHEST),
+        "minecraft:barrel" => Some(BARREL),
+        name if name == "minecraft:shulker_box"
+            || name
+                .strip_prefix("minecraft:")
+                .is_some_and(|id| id.ends_with("_shulker_box")) =>
+        {
+            Some(SHULKER)
+        }
+        _ => None,
+    }
+}
 
 #[derive(Clone, Copy)]
 struct Container {
@@ -40,6 +60,7 @@ impl Container {
 #[derive(Clone, Copy)]
 struct Session {
     window: i32,
+    generation: i64,
     container: Container,
 }
 
@@ -47,26 +68,42 @@ struct Session {
 struct Lootr {
     menus: Mutex<HashMap<u128, Session>>,
     pending: Mutex<HashMap<u128, (Container, i64)>>,
+    settings: Mutex<Settings>,
 }
 
 impl Lootr {
     fn open_for(&self, host: &mut dyn ServerHost, player: PlayerRef, container: Container) {
-        if let Ok(Some(window)) = open(
-            host,
-            container.level,
-            container.pos,
-            player.uuid(),
-            container.entity,
-        ) {
-            self.menus
-                .lock()
-                .unwrap()
-                .insert(player.uuid(), Session { window, container });
-        } else {
-            let _ = player.tell(
-                host,
-                Text::literal("This Lootr container could not be opened."),
-            );
+        let settings = *self.settings.lock().unwrap();
+        match open(host, container, player.uuid(), settings) {
+            Ok(Some((window, generation))) => {
+                self.menus.lock().unwrap().insert(
+                    player.uuid(),
+                    Session {
+                        window,
+                        generation,
+                        container,
+                    },
+                );
+            }
+            Ok(None) => {}
+            Err(()) => {
+                let _ = player.tell(
+                    host,
+                    Text::literal("This Lootr container could not be opened."),
+                );
+            }
+        }
+    }
+
+    fn apply_config(&self, config: &api::ConfigFile, initial: bool) {
+        if config.mod_id == "lootr"
+            && config.kind == api::ConfigKind::Server
+            && config.file == lifecycle::CONFIG_FILE
+        {
+            let parsed = Settings::parse(&config.text);
+            if initial || parsed.is_some() {
+                *self.settings.lock().unwrap() = parsed.unwrap_or_default();
+            }
         }
     }
 }
@@ -76,8 +113,27 @@ impl Hooks for Lootr {
     fn register(&self, registrar: &mut dyn Registrar, _: &RegistrationContext) {
         registrar
             .block_entity_type("lootr:personal_loot")
-            .blocks(&[CHEST, TRAPPED_CHEST, BARREL])
+            .blocks(&[CHEST, TRAPPED_CHEST, BARREL, SHULKER])
             .build();
+    }
+
+    fn register_configs(&self, _: HostSide<'_>, event: &mut api::RegisterConfigsEvent<'_>) {
+        event.configs.push(
+            api::Config::new("lootr", api::ConfigKind::Server, lifecycle::DEFAULT_CONFIG)
+                .file(lifecycle::CONFIG_FILE),
+        );
+    }
+
+    fn config_loading(&self, host: HostSide<'_>, event: &mut api::ConfigLoadingEvent<'_>) {
+        if matches!(host, HostSide::Server(_)) {
+            self.apply_config(event.config, true);
+        }
+    }
+
+    fn config_reloading(&self, host: HostSide<'_>, event: &mut api::ConfigReloadingEvent<'_>) {
+        if matches!(host, HostSide::Server(_)) {
+            self.apply_config(event.config, false);
+        }
     }
 
     fn right_click_block(&self, host: HostSide<'_>, event: &mut RightClickBlockEvent<'_>) -> Flow {
@@ -105,11 +161,11 @@ impl Hooks for Lootr {
         };
         let block = block.id(host);
         let (entity, converted) = match block.as_str() {
-            CHEST | TRAPPED_CHEST | BARREL => (host.block_entity(level, pos), false),
-            "minecraft:chest" | "minecraft:trapped_chest" | "minecraft:barrel" => {
-                (convert(host, level, pos, &block), true)
-            }
-            _ => (None, false),
+            CHEST | TRAPPED_CHEST | BARREL | SHULKER => (host.block_entity(level, pos), false),
+            _ => match replacement(&block) {
+                Some(target) => (convert(host, level, pos, target), true),
+                None => (None, false),
+            },
         };
         let Some(entity) = entity else {
             return Flow::Continue;
@@ -173,8 +229,17 @@ impl Hooks for Lootr {
         let Some(menu) = host.menu(event.uuid, event.window) else {
             return;
         };
-        let Ok(mut slots) = storage::read_inventory(host, session.container.entity, event.uuid)
+        let settings = *self.settings.lock().unwrap();
+        let Ok(Some((mut data, false))) = active_data(host, session.container, settings, false)
         else {
+            host.close_menu(event.uuid);
+            return;
+        };
+        if session.generation != lifecycle::generation(&data) {
+            host.close_menu(event.uuid);
+            return;
+        }
+        let Ok(mut slots) = storage::read_inventory(host, &data, event.uuid) else {
             host.close_menu(event.uuid);
             return;
         };
@@ -194,7 +259,8 @@ impl Hooks for Lootr {
             let mut updated = slots.clone();
             updated[slot] = split.remainder;
             let result = host.transaction(|host, _| {
-                storage::write_inventory(host, session.container.entity, event.uuid, &updated)?;
+                storage::set_inventory(host, &mut data, event.uuid, &updated)?;
+                storage::replace(host, session.container.entity, data)?;
                 player
                     .give_stack(host, split.taken.ok_or(())?)
                     .map_err(|_| ())
@@ -245,7 +311,7 @@ fn convert(
     host: &mut dyn ServerHost,
     level: LevelRef,
     pos: [i32; 3],
-    block: &str,
+    target: &str,
 ) -> Option<BlockEntityRef> {
     let original = host.block_entity(level, pos)?;
     let data = original.data(host)?;
@@ -256,24 +322,19 @@ fn convert(
     {
         return None;
     }
-    let target = match block {
-        "minecraft:barrel" => BARREL,
-        _ => {
-            if level.block_property(host, pos, "type").as_deref() != Some("single")
-                || level.block_property(host, pos, "waterlogged").as_deref() != Some("false")
-            {
-                return None;
-            }
-            if block == "minecraft:trapped_chest" {
-                TRAPPED_CHEST
-            } else {
-                CHEST
-            }
-        }
-    };
     let facing = level.block_property(host, pos, "facing")?;
     let previous_state = level.block_state(host, pos)?;
-    let next_state = host.block_state_id(&format!("{target}[facing={facing}]"))?;
+    // Lootr turns each eligible half into a single chest. Neighbor shape updates
+    // separate the other half without replacing its pending table or inventory.
+    let waterlogged = if matches!(target, CHEST | TRAPPED_CHEST) {
+        format!(
+            ",waterlogged={}",
+            level.block_property(host, pos, "waterlogged")?
+        )
+    } else {
+        String::new()
+    };
+    let next_state = host.block_state_id(&format!("{target}[facing={facing}{waterlogged}]"))?;
     let title = original.name(host);
     let flags = BlockUpdateFlags::CLIENTS
         | BlockUpdateFlags::NEIGHBORS
@@ -293,32 +354,61 @@ fn convert(
     installed
 }
 
+fn active_data(
+    host: &mut dyn ServerHost,
+    container: Container,
+    settings: Settings,
+    opening: bool,
+) -> Result<Option<(api::Compound, bool)>, ()> {
+    let mut data = container.entity.data(host).ok_or(())?;
+    let now = container.level.game_time(host).ok_or(())?;
+    match settings.visit(&mut data, now, opening) {
+        Visit::Decayed => container
+            .level
+            .remove_block(host, container.pos, false)
+            .then_some(None)
+            .ok_or(()),
+        Visit::Changed if !opening => {
+            storage::replace(host, container.entity, data)?;
+            Ok(None)
+        }
+        visit => Ok(Some((data, matches!(visit, Visit::Changed)))),
+    }
+}
+
 fn open(
     host: &mut dyn ServerHost,
-    level: LevelRef,
-    pos: [i32; 3],
+    container: Container,
     player: u128,
-    entity: BlockEntityRef,
-) -> Result<Option<i32>, ()> {
-    let data = entity.data(host).ok_or(())?;
+    settings: Settings,
+) -> Result<Option<(i32, i64)>, ()> {
+    let Some((mut data, changed)) = active_data(host, container, settings, true)? else {
+        return Ok(None);
+    };
     let table = storage::table(&data, storage::TABLE).ok_or(())?;
-    let slots = if storage::has_inventory(&data, player) {
-        storage::read_inventory(host, entity, player)?
+    let claimed = storage::has_inventory(&data, player);
+    let slots = if claimed {
+        storage::read_inventory(host, &data, player)?
     } else {
-        let stacks = level
-            .roll_loot(host, &table, center(pos), None, None)
+        let stacks = container
+            .level
+            .roll_loot(host, &table, center(container.pos), None, None)
             .map_err(|_| ())?
             .ok_or(())?;
         let mut slots: Vec<Option<ItemStack>> =
             stacks.into_iter().take(storage::SLOTS).map(Some).collect();
         slots.resize_with(storage::SLOTS, || None);
-        storage::write_inventory(host, entity, player, &slots)?;
+        storage::set_inventory(host, &mut data, player, &slots)?;
         slots
     };
     let title = match data.get(&storage::TITLE.into()) {
         Some(Tag::String(title)) => title.to_string_lossy(),
         _ => "Personal Loot".into(),
     };
+    let generation = lifecycle::generation(&data);
+    if changed || !claimed {
+        storage::replace(host, container.entity, data)?;
+    }
     host.open_menu(
         player,
         3,
@@ -326,5 +416,6 @@ fn open(
         slots,
         MenuReplace::CloseFirst,
     )
+    .map(|window| window.map(|id| (id, generation)))
     .map_err(|_| ())
 }

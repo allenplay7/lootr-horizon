@@ -287,6 +287,9 @@ impl Hooks for Lootr {
         );
         for block in [CHEST, TRAPPED_CHEST, BARREL, SHULKER] {
             let key = registrar.block_key(block);
+            // Personal inventories belong to players, not to the block entity.
+            // Expose no shared slots to hoppers or other item capabilities.
+            registrar.block_container(&key, api::ModContainer::default());
             registrar.block_part(
                 key,
                 ComparatorPart {

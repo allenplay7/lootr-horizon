@@ -12,6 +12,8 @@ Each player rolls the same table separately when they first open that container.
 
 Ordinary storage and containers whose loot has already generated keep their vanilla behavior. Horizon rolls the active data-pack loot table through its host API using the world's random stream. This call has no parameters for the original container seed or the opener's luck. [Open issues](https://github.com/allenplay7/lootr-horizon/issues) track Java save migration, entity and brushable loot, and integrations.
 
+Converted blocks expose zero shared item slots to hoppers and other automation. Personal loot is available only through its owner's menu. See the [feature and integration matrix](docs/PARITY.md) for tested behavior and remaining gaps.
+
 ## Operator commands
 
 These commands require operator level 2. The position is in the command's execution dimension and must refer to a loaded, converted Lootr container. They work from chat, functions, and the server console.
@@ -52,4 +54,4 @@ cargo install --locked --debug --git https://github.com/Cha0sCollective/Horizon 
 python tools/package.py
 ```
 
-The package command writes `dist/lootr-0.3.0.hmod` and its SHA-256. Pass `--cli PATH` to use an existing build of the pinned CLI. The script validates the actual archive and checks the extracted source for native and WebAssembly builds. [License and notices](NOTICE.md)
+The package command writes `dist/lootr-0.3.1.hmod` and its SHA-256. Pass `--cli PATH` to use an existing build of the pinned CLI. The script validates the actual archive and checks the extracted source for native and WebAssembly builds. [License and notices](NOTICE.md)

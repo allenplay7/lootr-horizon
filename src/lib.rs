@@ -192,10 +192,18 @@ impl api::BlockEntityPart for TimerPart {
             return;
         };
         let settings = self.settings.lock().unwrap().clone();
-        // A Changed tick uses Horizon's block-entity write-back path, which
-        // notifies comparators reading this block without changing its state.
         let power_changed = settings.sync_comparator_power(&mut event.entity.nbt);
-        match settings.visit(&mut event.entity.nbt, now, false) {
+        let visit = settings.visit(&mut event.entity.nbt, now, false);
+        // Wake comparators through Horizon's output-signal update. Merely
+        // changing an analog hook's answer does not queue an evaluation.
+        if power_changed
+            && !matches!(visit, Visit::Decayed)
+            && let Some(state) = level.block_state(host, event.pos)
+        {
+            let _ =
+                level.update_neighbors(host, event.pos, state, api::NeighbourUpdate::OutputSignal);
+        }
+        match visit {
             Visit::Ready if !power_changed => *event.reply = api::BlockEntityTickReply::Unchanged,
             Visit::Ready => *event.reply = api::BlockEntityTickReply::Changed,
             Visit::Changed => close_menus_at(host, &self.menus, level, event.pos, None),

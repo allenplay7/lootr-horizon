@@ -21,5 +21,11 @@
   "lootr.advancements.50loot.title": "50 Personal Loot Containers",
   "lootr.advancements.50loot.description": "Open 50 different Lootr containers.",
   "lootr.advancements.100loot.title": "100 Personal Loot Containers",
-  "lootr.advancements.100loot.description": "Open 100 different Lootr containers."
+  "lootr.advancements.100loot.description": "Open 100 different Lootr containers.",
+  "lootr.message.refresh_start": "Lootr refresh started. Fresh loot in %s s.",
+  "lootr.message.refresh_in": "Lootr refresh in %s s.",
+  "lootr.message.refreshed": "This Lootr container has refreshed.",
+  "lootr.message.decay_start": "Lootr decay started. Container disappears in %s s.",
+  "lootr.message.decay_in": "Lootr decay in %s s.",
+  "lootr.message.decayed": "This Lootr container has decayed."
 }

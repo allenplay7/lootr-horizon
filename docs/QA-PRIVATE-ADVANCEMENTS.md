@@ -90,6 +90,34 @@ equivalent to zero for this observation. Do not display the scoreboard to guests
    when it fires. As an upgrade control, the existing depleted v0.4.3 claim
    in the first fixture grants its type advancement but does not add a count.
 
+## Verify private timer feedback
+
+In a fresh copy of the fixture, use two clients and set `refresh_ticks = 400`,
+`decay_ticks = 800`, and `timer_notify_ticks = 450`. Repeat with the integrated
+host and the remote guest as the opener. This is a visual check as well as a
+server-side loot check.
+
+1. A opens a new pending one-emerald chest. Only A sees the refresh-start
+   action bar text, not a shared chat line. B opens the same chest while the
+   timer is running. Only B sees a remaining-time notice, and both players get
+   their own emerald. Take each emerald and confirm the private menus stay
+   empty until refresh.
+2. After a restart **before** the deadline, verify the deadline and both
+   empty claims are unchanged, then check that a reopen shows remaining time
+   rather than restarting the timer. When both deadlines are within the
+   notification range, confirm only one notice is visible and it describes
+   the earlier deadline. Tick-driven expiration and bystanders stay silent.
+3. Set `timer_notify_ticks = 0` in this disposable world and verify the next
+   qualifying open shows no timer action bar. Run the normal refresh and decay
+   checks anyway. Refill only at the saved refresh deadline. There must be no
+   shared loot, block drops from decay, or repeat milestone credit. Open a
+   separate ordinary chest with a manually inserted item and confirm it has
+   no Lootr message and still behaves as ordinary vanilla storage.
+
+Rust fixtures also cover an expiry processed exactly by an open, including
+decay priority when both deadlines are due. The client message contains only
+the timer kind and time, never the loot inventory, owner, or block position.
+
 ## Scope
 
 The bundled advancements use vanilla artwork and toasts, no chat announcement, and no
@@ -112,5 +140,6 @@ Their triggers and some underlying gameplay are still unported. The
 Horizon 100-open milestone does not grant Java's trophy. Java's
 `custom-map` is a dimension conversion job tracked in
 [#17](https://github.com/allenplay7/lootr-horizon/issues/17), not a filled-map item.
-Claim-specific skins, particles, and refresh/decay notifications are outside this first
-set. Shared block textures are unchanged.
+This port uses an action bar for timer notices and does not provide Java's
+optional timer toast or per-client notification preferences. Claim-specific
+skins and particles are outside this first set. Shared block textures are unchanged.

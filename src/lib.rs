@@ -11,8 +11,9 @@ use std::sync::{Arc, Mutex};
 mod advancements;
 mod lifecycle;
 mod storage;
+mod timer_feedback;
 
-use lifecycle::{Settings, Timer, Visit};
+use lifecycle::{Settings, Timer, TimerNotice, Visit};
 
 const CHEST: &str = "lootr:lootr_chest";
 const TRAPPED_CHEST: &str = "lootr:lootr_trapped_chest";
@@ -238,10 +239,11 @@ impl Lootr {
     fn open_for(&self, host: &mut dyn ServerHost, player: PlayerRef, container: Container) {
         let settings = self.settings.lock().unwrap().clone();
         match open(host, container, player.uuid(), &settings) {
-            Ok(Some(OpenedMenu {
+            Ok(OpenOutcome::Opened(OpenedMenu {
                 window,
                 generation,
                 count_first_open,
+                notice,
             })) => {
                 let previous = self.menus.lock().unwrap().insert(
                     player.uuid(),
@@ -262,8 +264,9 @@ impl Lootr {
                 if count_first_open {
                     advancements::count_first_open(host, player);
                 }
+                timer_feedback::send(host, player, notice);
             }
-            Ok(None) => {}
+            Ok(OpenOutcome::Unavailable(notice)) => timer_feedback::send(host, player, notice),
             Err(()) => {
                 let _ = player.tell(
                     host,
@@ -625,7 +628,11 @@ impl Hooks for Lootr {
             return;
         };
         let settings = self.settings.lock().unwrap().clone();
-        let Ok(Some((mut data, false))) = active_data(host, session.container, &settings, false)
+        let Ok(ActiveData::Ready {
+            mut data,
+            changed: false,
+            ..
+        }) = active_data(host, session.container, &settings, false)
         else {
             host.close_menu(event.uuid);
             return;
@@ -790,25 +797,43 @@ fn convert(
     installed
 }
 
+enum ActiveData {
+    Ready {
+        data: api::Compound,
+        changed: bool,
+        notice: Option<TimerNotice>,
+    },
+    Unavailable(Option<TimerNotice>),
+}
+
 fn active_data(
     host: &mut dyn ServerHost,
     container: Container,
     settings: &Settings,
     opening: bool,
-) -> Result<Option<(api::Compound, bool)>, ()> {
+) -> Result<ActiveData, ()> {
     let mut data = container.entity.data(host).ok_or(())?;
     let now = container.level.game_time(host).ok_or(())?;
-    match settings.visit(&mut data, now, opening) {
+    let (visit, notice) = if opening {
+        settings.visit_opening(&mut data, now)
+    } else {
+        (settings.visit(&mut data, now, false), None)
+    };
+    match visit {
         Visit::Decayed => container
             .level
             .remove_block(host, container.pos, false)
-            .then_some(None)
+            .then_some(ActiveData::Unavailable(notice))
             .ok_or(()),
         Visit::Changed if !opening => {
             storage::replace(host, container.entity, data)?;
-            Ok(None)
+            Ok(ActiveData::Unavailable(None))
         }
-        visit => Ok(Some((data, matches!(visit, Visit::Changed)))),
+        visit => Ok(ActiveData::Ready {
+            data,
+            changed: matches!(visit, Visit::Changed),
+            notice,
+        }),
     }
 }
 
@@ -816,6 +841,12 @@ struct OpenedMenu {
     window: i32,
     generation: i64,
     count_first_open: bool,
+    notice: Option<TimerNotice>,
+}
+
+enum OpenOutcome {
+    Opened(OpenedMenu),
+    Unavailable(Option<TimerNotice>),
 }
 
 fn open(
@@ -823,9 +854,14 @@ fn open(
     container: Container,
     player: u128,
     settings: &Settings,
-) -> Result<Option<OpenedMenu>, ()> {
-    let Some((mut data, changed)) = active_data(host, container, settings, true)? else {
-        return Ok(None);
+) -> Result<OpenOutcome, ()> {
+    let (mut data, changed, notice) = match active_data(host, container, settings, true)? {
+        ActiveData::Ready {
+            data,
+            changed,
+            notice,
+        } => (data, changed, notice),
+        ActiveData::Unavailable(notice) => return Ok(OpenOutcome::Unavailable(notice)),
     };
     let table = storage::table(&data, storage::TABLE).ok_or(())?;
     let claimed = storage::has_inventory(&data, player);
@@ -862,10 +898,13 @@ fn open(
         MenuReplace::CloseFirst,
     )
     .map(|window| {
-        window.map(|window| OpenedMenu {
-            window,
-            generation,
-            count_first_open: first_open && !claimed,
+        window.map_or(OpenOutcome::Unavailable(None), |window| {
+            OpenOutcome::Opened(OpenedMenu {
+                window,
+                generation,
+                count_first_open: first_open && !claimed,
+                notice,
+            })
         })
     })
     .map_err(|_| ())

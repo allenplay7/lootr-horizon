@@ -238,7 +238,11 @@ impl Lootr {
     fn open_for(&self, host: &mut dyn ServerHost, player: PlayerRef, container: Container) {
         let settings = self.settings.lock().unwrap().clone();
         match open(host, container, player.uuid(), &settings) {
-            Ok(Some((window, generation))) => {
+            Ok(Some(OpenedMenu {
+                window,
+                generation,
+                count_first_open,
+            })) => {
                 let previous = self.menus.lock().unwrap().insert(
                     player.uuid(),
                     Session {
@@ -254,6 +258,9 @@ impl Lootr {
                 if let Some(block) = container.level.block(host, container.pos) {
                     let id = block.id(host);
                     advancements::opened(host, player, &id);
+                }
+                if count_first_open {
+                    advancements::count_first_open(host, player);
                 }
             }
             Ok(None) => {}
@@ -284,6 +291,7 @@ impl Lootr {
 #[api::horizon_mod]
 impl Hooks for Lootr {
     fn register(&self, registrar: &mut dyn Registrar, _: &RegistrationContext) {
+        advancements::register(registrar);
         let kind = registrar
             .block_entity_type("lootr:personal_loot")
             .blocks(&[CHEST, TRAPPED_CHEST, BARREL, SHULKER])
@@ -804,12 +812,18 @@ fn active_data(
     }
 }
 
+struct OpenedMenu {
+    window: i32,
+    generation: i64,
+    count_first_open: bool,
+}
+
 fn open(
     host: &mut dyn ServerHost,
     container: Container,
     player: u128,
     settings: &Settings,
-) -> Result<Option<(i32, i64)>, ()> {
+) -> Result<Option<OpenedMenu>, ()> {
     let Some((mut data, changed)) = active_data(host, container, settings, true)? else {
         return Ok(None);
     };
@@ -834,7 +848,10 @@ fn open(
         _ => "Personal Loot".into(),
     };
     let generation = lifecycle::generation(&data);
-    if changed || !claimed {
+    let first_open = storage::remember_open(&mut data, player);
+    // Commit the marker with the claim before any statistic is awarded. A
+    // refused menu can't award progress, and later refresh/reset can't replay it.
+    if changed || !claimed || first_open {
         storage::replace(host, container.entity, data)?;
     }
     host.open_menu(
@@ -844,7 +861,13 @@ fn open(
         slots,
         MenuReplace::CloseFirst,
     )
-    .map(|window| window.map(|id| (id, generation)))
+    .map(|window| {
+        window.map(|window| OpenedMenu {
+            window,
+            generation,
+            count_first_open: first_open && !claimed,
+        })
+    })
     .map_err(|_| ())
 }
 

@@ -5,6 +5,7 @@ const TABLE_SEED: &str = "lootr_table_seed";
 pub const TITLE: &str = "lootr_title";
 pub const SLOTS: usize = 27;
 const PLAYER_PREFIX: &str = "lootr_player_";
+const OPENED_PREFIX: &str = "lootr_opened_";
 
 pub fn table(data: &Compound, field: &str) -> Option<String> {
     let Tag::String(value) = data.get(&field.into())? else {
@@ -63,6 +64,18 @@ pub fn claimed_players(data: &Compound) -> usize {
 
 pub fn has_inventory(data: &Compound, player: u128) -> bool {
     data.contains_key(&player_key(player).as_str().into())
+}
+
+/// Keep first-open history separate from disposable private inventories. The
+/// first successful use of an existing v0.4.3 claim records history but is not
+/// counted retroactively. Unknown saved markers also refuse recounting.
+pub fn remember_open(data: &mut Compound, player: u128) -> bool {
+    let key = format!("{OPENED_PREFIX}{player:032x}");
+    if data.contains_key(&key.as_str().into()) {
+        return false;
+    }
+    data.insert(key.as_str().into(), Tag::Byte(1));
+    true
 }
 
 fn decode(host: &dyn Host, inventory: &Compound) -> Result<Vec<Option<ItemStack>>, ()> {
@@ -140,6 +153,29 @@ pub fn replace(
 mod tests {
     use super::*;
     use crate::api::{prelude::ItemsHost, testing::FakeHost};
+
+    #[test]
+    fn first_open_history_survives_claim_resets_and_is_scoped_to_the_owner() {
+        let mut data = Compound::new();
+        let host = FakeHost::new();
+        // Owner 1 upgrades with a depleted saved claim.
+        set_inventory(&host, &mut data, 1, &[]).unwrap();
+        assert!(has_inventory(&data, 1));
+        assert!(remember_open(&mut data, 1));
+        assert!(remove_inventory(&mut data, 1));
+        assert!(!remember_open(&mut data, 1));
+        // Owner 2 may open the same block independently.
+        assert!(remember_open(&mut data, 2));
+        set_inventory(&host, &mut data, 2, &[]).unwrap();
+        assert_eq!(claimed_players(&data), 1);
+        clear_inventories(&mut data);
+        assert_eq!(claimed_players(&data), 0);
+        // Saved block data after refresh retains both first-open markers.
+        let mut restored = data.clone();
+        assert!(!remember_open(&mut restored, 1));
+        assert!(!remember_open(&mut restored, 2));
+        assert!(remember_open(&mut restored, 3));
+    }
 
     #[test]
     fn conversion_only_copies_a_typed_seed_and_resets_keep_it() {

@@ -56,6 +56,40 @@ Repeat on a fresh disposable world with no other advancement packs to verify roo
 child progression from the first successful Lootr open. Record the pinned build, package
 checksum, server advancement queries, both client observations, and inventory counts.
 
+## Verify count milestones through reset, refresh and restart
+
+Use a separate disposable world for this check, or count new first opens from a
+known starting total. The registered `lootr:looted_stat` is per player. An
+operator can create an objective for observation without displaying it:
+
+```mcfunction
+/scoreboard objectives add lootrqa minecraft.custom:lootr.looted_stat
+/scoreboard players get PlayerA lootrqa
+/scoreboard players get PlayerB lootrqa
+```
+
+Create the objective before the first qualifying open. No score set yet is
+equivalent to zero for this observation. Do not display the scoreboard to guests.
+
+1. Have A open nine distinct pending one-emerald chests and take the first
+   chest's emerald. B opens only that first chest, takes their own emerald, and
+   keeps count one. Ordinary storage or a refused menu does not change a count.
+   Reopening the first chest must leave both claims empty and the scores at
+   nine and one. Neither player has `lootr:10loot` yet.
+2. A opens a tenth distinct chest. Confirm the score changes to 10, only A gets
+   the milestone toast and progress, and B's score and advancements do not
+   change. Compare inventory totals before and after the milestone.
+3. Save and restart. Recreate the same two-player session and verify scores,
+   empty claims, and earned progress persist without another toast. Use the
+   disposable world to reset A's first claim by UUID and reopen it. Only A
+   gets the intentionally reset loot and the score must stay at 10. Repeat
+   after a configured refresh of that chest. A refresh can intentionally
+   replenish both owners, but must not increment their distinct-open scores.
+4. Continue opening distinct pending chests to verify 25, 50 and 100, with
+   no milestone before its threshold and no additional item, XP or reward
+   when it fires. As an upgrade control, the existing depleted v0.4.3 claim
+   in the first fixture grants its type advancement but does not add a count.
+
 ## Scope
 
 The bundled advancements use vanilla artwork and toasts, no chat announcement, and no
@@ -63,10 +97,20 @@ item, XP, recipe, or function rewards. Reopening an existing claim can earn newl
 installed advancement progress. The host saves and deduplicates completion using its
 normal player advancement data. Logout, reset, and refresh do not clear advancement
 progress. The trigger does not send a claim inventory or a player's UUID.
+The first-open marker is separate from the saved claim and remains when
+loot is reset or refreshed. It is saved before awarding a statistic so a
+refused menu or failed feedback cannot award extra credit on retry. A legacy
+claim is remembered when reopened, not counted retroactively. If a legacy
+claim was discarded before the candidate ever observed it, the old save
+does not carry enough history to distinguish it from a first open.
+Scores are normally per player. An operator who explicitly displays a
+stat-backed scoreboard can share the count, but it never shows anyone's
+inventory or identifies individual containers.
 
-Java Lootr also ships opening-count milestones and container, archaeology, social, and
-other special advancements. Their triggers and some underlying gameplay are still
-unported. Java's `custom-map` is a dimension conversion job tracked in
+Java Lootr also ships archaeology, social, and other special advancements.
+Their triggers and some underlying gameplay are still unported. The
+Horizon 100-open milestone does not grant Java's trophy. Java's
+`custom-map` is a dimension conversion job tracked in
 [#17](https://github.com/allenplay7/lootr-horizon/issues/17), not a filled-map item.
 Claim-specific skins, particles, and refresh/decay notifications are outside this first
 set. Shared block textures are unchanged.

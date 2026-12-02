@@ -12,5 +12,14 @@
   "lootr.advancements.1barrel.title": "Personal Barrel",
   "lootr.advancements.1barrel.description": "Open a Lootr barrel.",
   "lootr.advancements.1shulker.title": "Personal Shulker Box",
-  "lootr.advancements.1shulker.description": "Open a Lootr shulker box."
+  "lootr.advancements.1shulker.description": "Open a Lootr shulker box.",
+  "stat.lootr.looted_stat": "Personal loot containers opened",
+  "lootr.advancements.10loot.title": "10 Personal Loot Containers",
+  "lootr.advancements.10loot.description": "Open 10 different Lootr containers.",
+  "lootr.advancements.25loot.title": "25 Personal Loot Containers",
+  "lootr.advancements.25loot.description": "Open 25 different Lootr containers.",
+  "lootr.advancements.50loot.title": "50 Personal Loot Containers",
+  "lootr.advancements.50loot.description": "Open 50 different Lootr containers.",
+  "lootr.advancements.100loot.title": "100 Personal Loot Containers",
+  "lootr.advancements.100loot.description": "Open 100 different Lootr containers."
 }

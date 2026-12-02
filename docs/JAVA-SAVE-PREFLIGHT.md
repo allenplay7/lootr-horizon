@@ -89,7 +89,9 @@ cargo run --locked --manifest-path tools/save-preflight/Cargo.toml -- --build-re
 This regenerates the narrow staged records directly from the original
 fixture instead of trusting an edited staging file. It revalidates the
 destination holder and state and builds only copies of touched Anvil
-regions in the new directory, outside both saves. Supported targets are
+regions in the new directory, outside both saves. Output preserves
+Horizon 26.3's `dimensions/minecraft/<dimension>/region` layout, not
+Java 1.21.1's region paths. Supported targets are
 single chests, trapped chests, and shulkers. Barrels still need a
 palette rewrite for the Java-only `open` property. The destination's
 stopped `Time` gives each remaining timer its new absolute deadline.

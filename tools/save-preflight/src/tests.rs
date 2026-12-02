@@ -339,7 +339,12 @@ fn upgraded_world(mut entities: Vec<Tag>, clock: i64) -> Scratch {
             Some(words),
         )]),
     );
-    write_region(&world.0.join("region/r.-1.-1.mca"), chunk);
+    write_region(
+        &world
+            .0
+            .join("dimensions/minecraft/overworld/region/r.-1.-1.mca"),
+        chunk,
+    );
     world
 }
 
@@ -364,9 +369,12 @@ fn region_overlay_rebases_deadlines_and_leaves_vanilla_and_both_inputs_unchanged
         &decay,
         timer_file(Some("f0"), vec![timer_row(ID, Tag::Long(SOURCE_TIME - 9))]),
     );
-    let (relative, index) = region::address("minecraft:overworld", POS).unwrap();
+    let (source_relative, index) = region::address("minecraft:overworld", POS).unwrap();
+    let (relative, upgraded_index) = region::upgraded_address("minecraft:overworld", POS).unwrap();
+    assert_eq!(index, upgraded_index);
+    assert_ne!(source_relative, relative);
     let inputs = [
-        source.0.join(&relative),
+        source.0.join(source_relative),
         source.0.join(format!("data/lootr/{}.dat", uuid_key(ID))),
         source.0.join("level.dat"),
         dest.0.join(&relative),

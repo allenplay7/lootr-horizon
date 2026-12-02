@@ -45,7 +45,7 @@ pub(super) fn write(
                 .get("block_entity")
                 .ok_or("missing staged block entity")?,
         )?;
-        let (relative, chunk) = region::address(&dimension, pos)?;
+        let (relative, chunk) = region::upgraded_address(&dimension, pos)?;
         regions
             .entry(relative)
             .or_default()

@@ -130,10 +130,25 @@ pub(super) fn address(dimension: &str, [x, _, z]: [i32; 3]) -> Result<(PathBuf, 
         .iter()
         .find(|(d, _)| *d == dimension)
         .ok_or("unsupported custom dimension")?;
+    Ok(address_in(Path::new(dir), x, z))
+}
+
+pub(super) fn upgraded_address(dimension: &str, [x, _, z]: [i32; 3]) -> Result<(PathBuf, usize)> {
+    // The pinned host's offline file upgrade moves all three Java region roots.
+    let dir = match dimension {
+        "minecraft:overworld" => "dimensions/minecraft/overworld/region",
+        "minecraft:the_nether" => "dimensions/minecraft/the_nether/region",
+        "minecraft:the_end" => "dimensions/minecraft/the_end/region",
+        _ => return Err("unsupported custom dimension".into()),
+    };
+    Ok(address_in(Path::new(dir), x, z))
+}
+
+fn address_in(dir: &Path, x: i32, z: i32) -> (PathBuf, usize) {
     let (cx, cz) = (x.div_euclid(16), z.div_euclid(16));
-    let path = Path::new(dir).join(format!("r.{}.{}.mca", cx.div_euclid(32), cz.div_euclid(32)));
+    let path = dir.join(format!("r.{}.{}.mca", cx.div_euclid(32), cz.div_euclid(32)));
     let index = (cx.rem_euclid(32) + 32 * cz.rem_euclid(32)) as usize;
-    Ok((path, index))
+    (path, index)
 }
 
 fn files(world: &Path, path: &Path) -> Result<Vec<PathBuf>> {

@@ -129,7 +129,8 @@ fn apply(chunk: &mut Tag, record: &Tag, now: i64) -> Result<()> {
         Some("lootr:lootr_chest") => "lootr:lootr_chest",
         Some("lootr:lootr_trapped_chest") => "lootr:lootr_trapped_chest",
         Some("lootr:lootr_shulker") => "lootr:lootr_shulker",
-        _ => return Err("overlay needs a block-state writer for this container type".into()),
+        Some("lootr:lootr_barrel") => "lootr:lootr_barrel",
+        _ => return Err("unsupported overlay block state".into()),
     };
     let payload = record
         .get("block_entity")
@@ -169,6 +170,9 @@ fn apply(chunk: &mut Tag, record: &Tag, now: i64) -> Result<()> {
                 .ok_or("destination timer would overflow")?;
             payload.insert(field.into(), Tag::Long(at));
         }
+    }
+    if kind == "lootr:lootr_barrel" {
+        block_state::normalize_barrel(chunk, pos)?;
     }
     let Some(Tag::List(entities)) = chunk.get_mut("block_entities") else {
         return Err("missing destination block entities".into());

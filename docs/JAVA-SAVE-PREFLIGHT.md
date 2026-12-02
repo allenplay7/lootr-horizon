@@ -92,8 +92,10 @@ destination holder and state and builds only copies of touched Anvil
 regions in the new directory, outside both saves. Output preserves
 Horizon 26.3's `dimensions/minecraft/<dimension>/region` layout, not
 Java 1.21.1's region paths. Supported targets are
-single chests, trapped chests, and shulkers. Barrels still need a
-palette rewrite for the Java-only `open` property. The destination's
+single chests, trapped chests, barrels, and shulkers. On a verified
+barrel, the writer removes the Java-only `open` property from that
+cell and keeps its facing. It can expand a shared palette without
+rewriting any neighboring block states. The destination's
 stopped `Time` gives each remaining timer its new absolute deadline.
 An already-overlaid container, a wrong UUID or state, a non-full chunk,
 an unsupported region, or an existing output is a refusal.
@@ -146,10 +148,12 @@ ordinary block states under stale Lootr records, invalid or unmatched
 timers, and a copied UUID in a separate dimension. Additional cases
 cover missing claim files, already-ported blocks, overlapping sectors,
 and unsupported chunks. The overlay fixture rereads the replacement
-region, checks due and future deadlines, and verifies both source
+region, checks due and future deadlines, and verifies both input
 worlds, the adjacent vanilla chest, and unrelated region bytes are
-unchanged. These are synthetic saves, not a world exported by an
-actual Java game.
+unchanged. A barrel fixture also checks a two-owner region round-trip
+and covers growth from 16 to 17 palette entries without changing a
+neighbor that originally shared the target's state. These are
+synthetic saves, not a world exported by an actual Java game.
 
 For live validation, create a fresh 1.21.1 world with upstream Lootr at the
 reference revision. Open a table-backed Lootr chest with two distinct players,

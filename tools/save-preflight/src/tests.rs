@@ -348,6 +348,150 @@ fn upgraded_world(mut entities: Vec<Tag>, clock: i64) -> Scratch {
     world
 }
 
+fn upgraded_barrel(facing: &str, open: Option<&str>) -> Tag {
+    let mut properties = vec![("facing", text(facing))];
+    if let Some(open) = open {
+        properties.push(("open", text(open)));
+    }
+    Tag::compound([
+        ("id", text("lootr:lootr_barrel")),
+        ("properties", Tag::compound(properties)),
+    ])
+}
+
+#[test]
+fn rewriting_a_shared_barrel_state_grows_a_full_four_bit_palette_without_touching_neighbors() {
+    let original = upgraded_barrel("down", Some("true"));
+    let mut palette = (0..15)
+        .map(|n| text(&format!("synthetic:block_{n}")))
+        .collect::<Vec<_>>();
+    palette.push(original.clone());
+    // The target is cell 3583. Its neighbor at cell 3582 uses the
+    // exact same palette index, so modifying that entry would be wrong.
+    let mut words = vec![0_i64; 256];
+    words[223] = ((15_u64 << 60) | (15_u64 << 56)) as i64;
+    let mut chunk = chunk_tag(vec![]);
+    *chunk.get_mut("sections").unwrap() = Tag::List(vec![section(palette, Some(words))]);
+    block_state::normalize_barrel(&mut chunk, POS).unwrap();
+    let neighbor = [POS[0] - 1, POS[1], POS[2]];
+    assert_eq!(
+        block_state::at(&chunk, POS).unwrap(),
+        &upgraded_barrel("down", None)
+    );
+    assert_eq!(block_state::at(&chunk, neighbor).unwrap(), &original);
+    let states = list(&chunk, "sections").unwrap()[0]
+        .get("block_states")
+        .unwrap();
+    assert_eq!(list(states, "palette").unwrap().len(), 17);
+    assert!(matches!(states.get("data"), Some(Tag::LongArray(words)) if words.len() == 342));
+}
+
+#[test]
+fn barrel_rewrite_rejects_corrupt_neighbor_indices_without_mutating_the_section() {
+    let palette = vec![
+        text("minecraft:stone"),
+        upgraded_barrel("north", Some("false")),
+        text("minecraft:air"),
+    ];
+    let mut words = vec![0_i64; 256];
+    words[0] = 15;
+    words[223] = 1_i64 << 60;
+    let mut chunk = chunk_tag(vec![]);
+    *chunk.get_mut("sections").unwrap() = Tag::List(vec![section(palette, Some(words))]);
+    let original = chunk.clone();
+    assert!(
+        block_state::normalize_barrel(&mut chunk, POS)
+            .unwrap_err()
+            .contains("outside palette")
+    );
+    assert_eq!(chunk, original);
+}
+
+#[test]
+fn region_overlay_migrates_a_barrel_with_its_facing_and_private_claims() {
+    let holder = block("lootr:lootr_barrel", ID, SEED);
+    let owners = vec![inventory(11, None), inventory(22, Some(vec![item(5)]))];
+    let source = staging_world(owners.clone(), holder.clone());
+    let mut claim = claim_file(owners);
+    *claim.get_mut("data").unwrap().get_mut("newType").unwrap() = text("lootr:barrel");
+    gzip(
+        &source.0.join(format!("data/lootr/{}.dat", uuid_key(ID))),
+        claim,
+    );
+    let mut source_chunk = chunk_tag(vec![holder.clone()]);
+    *source_chunk.get_mut("sections").unwrap() = Tag::List(vec![section(
+        vec![state(
+            "lootr:lootr_barrel",
+            &[("facing", "down"), ("open", "true")],
+        )],
+        None,
+    )]);
+    write_region(&source.0.join("region/r.-1.-1.mca"), source_chunk);
+
+    let dest = upgraded_world(vec![holder], 1230);
+    let (relative, index) = region::upgraded_address("minecraft:overworld", POS).unwrap();
+    let path = dest.0.join(&relative);
+    let dest_root = dest.0.canonicalize().unwrap();
+    let version = horizon_core::version::DATA_VERSION;
+    let mut chunk = region::Region::open(&dest_root, &path)
+        .unwrap()
+        .chunk_version(index, version)
+        .unwrap();
+    let Some(Tag::List(sections)) = chunk.get_mut("sections") else {
+        unreachable!()
+    };
+    let Some(Tag::List(palette)) = sections[0]
+        .get_mut("block_states")
+        .unwrap()
+        .get_mut("palette")
+    else {
+        unreachable!()
+    };
+    palette[1] = upgraded_barrel("down", Some("true"));
+    write_region(&path, chunk);
+    let original = fs::read(&path).unwrap();
+
+    let tmp = Scratch::new();
+    let output = tmp.0.join("overlay");
+    assert!(build_region_overlay(&source.0, &dest.0, &output, io::sink()).unwrap());
+    let upgraded = region::Region::open(&output.canonicalize().unwrap(), &output.join(relative))
+        .unwrap()
+        .chunk_version(index, version)
+        .unwrap();
+    assert_eq!(
+        block_state::at(&upgraded, POS).unwrap(),
+        &upgraded_barrel("down", None)
+    );
+    let barrel = block_entity(&upgraded, POS).unwrap();
+    assert_eq!(string(barrel, "id").unwrap(), "lootr:personal_loot");
+    assert_eq!(
+        barrel.get(&format!("lootr_player_{:032x}", 11)),
+        Some(&Tag::compound([] as [(&str, Tag); 0]))
+    );
+    assert_eq!(
+        string(
+            barrel
+                .get(&format!("lootr_player_{:032x}", 22))
+                .unwrap()
+                .get("5")
+                .unwrap(),
+            "id"
+        )
+        .unwrap(),
+        "minecraft:diamond_pickaxe"
+    );
+    assert_eq!(fs::read(&path).unwrap(), original);
+    let neighbor = [POS[0] - 1, POS[1], POS[2]];
+    assert_eq!(
+        block_state::at(&upgraded, neighbor).unwrap(),
+        &text("minecraft:chest")
+    );
+    assert_eq!(
+        list(block_entity(&upgraded, neighbor).unwrap(), "Items").unwrap(),
+        &[item(2)]
+    );
+}
+
 #[test]
 fn region_overlay_rebases_deadlines_and_leaves_vanilla_and_both_inputs_unchanged() {
     let holder = block("lootr:lootr_chest", ID, SEED);

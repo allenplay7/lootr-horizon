@@ -5,44 +5,138 @@ use horizon_core::{nbt::Tag, position::BlockPos, storage::PackedStorage};
 const SECTION_SIZE: usize = 4096;
 
 pub(super) fn at(chunk: &Tag, [x, y, z]: [i32; 3]) -> Result<&Tag> {
+    let section = section_index(chunk, y)?;
+    let states = list(chunk, "sections")?[section]
+        .get("block_states")
+        .ok_or("missing block states")?;
+    let palette = list(states, "palette")?;
+    let storage = storage(states, palette.len())?;
+    let index = index_at(storage.as_ref(), BlockPos::new(x, y, z).section_index())?;
+    palette
+        .get(index)
+        .ok_or_else(|| "block-state index outside palette".into())
+}
+
+fn section_index(chunk: &Tag, y: i32) -> Result<usize> {
     let section_y = i8::try_from(y.div_euclid(16)).map_err(|_| "invalid saved section height")?;
     let mut sections = list(chunk, "sections")?
         .iter()
-        .filter(|s| s.get("Y") == Some(&Tag::Byte(section_y)));
-    let section = sections.next().ok_or("missing block-state section")?;
+        .enumerate()
+        .filter(|(_, s)| s.get("Y") == Some(&Tag::Byte(section_y)));
+    let (index, _) = sections.next().ok_or("missing block-state section")?;
     if sections.next().is_some() {
         return Err("duplicate block-state sections".into());
     }
-    let states = section.get("block_states").ok_or("missing block states")?;
-    let palette = list(states, "palette")?;
-    let index = match palette.len() {
-        0 => return Err("empty block-state palette".into()),
+    Ok(index)
+}
+
+fn palette_bits(len: usize) -> u8 {
+    (usize::BITS - (len - 1).leading_zeros()).max(4) as u8
+}
+
+fn storage(states: &Tag, len: usize) -> Result<Option<PackedStorage>> {
+    match len {
+        0 => Err("empty block-state palette".into()),
         1 => {
             if states.get("data").is_some() {
                 return Err("unexpected data on uniform block-state palette".into());
             }
-            0
+            Ok(None)
         }
         2..=SECTION_SIZE => {
             let Some(Tag::LongArray(data)) = states.get("data") else {
                 return Err("nonuniform block-state palette is missing packed data".into());
             };
-            let bits = (usize::BITS - (palette.len() - 1).leading_zeros()).max(4) as u8;
-            let packed = PackedStorage::from_words(
-                bits,
+            PackedStorage::from_words(
+                palette_bits(len),
                 SECTION_SIZE,
                 data.iter().map(|&n| n as u64).collect(),
             )
-            .map_err(|e| format!("invalid block-state storage: {e}"))?;
-            packed
-                .get(BlockPos::new(x, y, z).section_index())
-                .map_err(|e| e.to_string())? as usize
+            .map(Some)
+            .map_err(|e| format!("invalid block-state storage: {e}"))
         }
-        _ => return Err("oversized block-state palette".into()),
+        _ => Err("oversized block-state palette".into()),
+    }
+}
+
+fn index_at(storage: Option<&PackedStorage>, cell: usize) -> Result<usize> {
+    storage.map_or(Ok(0), |packed| {
+        packed
+            .get(cell)
+            .map(|n| n as usize)
+            .map_err(|e| e.to_string())
+    })
+}
+
+/// Strip the transient Java barrel property from a single verified block.
+/// Other cells may share its source palette entry and must not change.
+pub(super) fn normalize_barrel(chunk: &mut Tag, pos: [i32; 3]) -> Result<()> {
+    let source = at(chunk, pos)?;
+    upgraded_destination(source, "lootr:lootr_barrel")?;
+    let mut updated = source.clone();
+    let Some(Tag::Compound(properties)) = updated.get_mut("properties") else {
+        return Err("missing upgraded barrel properties".into());
     };
-    palette
-        .get(index)
-        .ok_or_else(|| "block-state index outside palette".into())
+    properties.remove(&"open".into());
+    replace_cell(chunk, pos, updated)
+}
+
+fn replace_cell(chunk: &mut Tag, [x, y, z]: [i32; 3], replacement: Tag) -> Result<()> {
+    let section = section_index(chunk, y)?;
+    let Some(Tag::List(sections)) = chunk.get_mut("sections") else {
+        return Err("missing section list".into());
+    };
+    let states = sections[section]
+        .get_mut("block_states")
+        .ok_or("missing block states")?;
+    let mut palette = list(states, "palette")?.to_vec();
+    let packed = storage(states, palette.len())?;
+    let mut values = (0..SECTION_SIZE)
+        .map(|i| {
+            let value = index_at(packed.as_ref(), i)?;
+            if value >= palette.len() {
+                return Err("block-state index outside palette".into());
+            }
+            Ok(value)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let cell = BlockPos::new(x, y, z).section_index();
+    let old = values[cell];
+    let next = if let Some(existing) = palette.iter().position(|entry| entry == &replacement) {
+        existing
+    } else if values.iter().filter(|&&i| i == old).count() == 1 {
+        palette[old] = replacement;
+        old
+    } else {
+        if palette.len() == SECTION_SIZE {
+            return Err("no spare block-state palette entry".into());
+        }
+        palette.push(replacement);
+        palette.len() - 1
+    };
+    values[cell] = next;
+    let data = if palette.len() > 1 {
+        let mut packed = PackedStorage::new(palette_bits(palette.len()), SECTION_SIZE)
+            .map_err(|e| e.to_string())?;
+        for (i, n) in values.into_iter().enumerate() {
+            packed.set(i, n as u32).map_err(|e| e.to_string())?;
+        }
+        Some(Tag::LongArray(
+            packed.words().iter().map(|&n| n as i64).collect(),
+        ))
+    } else {
+        None
+    };
+    let Tag::Compound(fields) = states else {
+        return Err("missing block-state compound".into());
+    };
+    fields.insert("palette".into(), Tag::List(palette));
+    if let Some(data) = data {
+        fields.insert("data".into(), data);
+    } else {
+        fields.remove(&"data".into());
+    }
+    Ok(())
 }
 
 pub(super) fn destination(state: &Tag, kind: &str) -> Result<String> {

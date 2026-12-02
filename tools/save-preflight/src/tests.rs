@@ -594,6 +594,104 @@ fn region_overlay_refuses_the_wrong_or_already_migrated_destination() {
 }
 
 #[test]
+#[ignore = "requires an executable linked to the pinned Horizon DataFixer"]
+fn pinned_offline_datafix_then_lootr_overlay() {
+    let executable =
+        std::env::var_os("LOOTR_FIXTURE_DATAFIXER").expect("set LOOTR_FIXTURE_DATAFIXER");
+    let holder = block("lootr:lootr_chest", ID, SEED);
+    let source = staging_world(
+        vec![inventory(11, None), inventory(22, Some(vec![item(7)]))],
+        holder.clone(),
+    );
+    let mut chunk = chunk_tag(vec![holder]);
+    let Tag::Compound(fields) = &mut chunk else {
+        unreachable!()
+    };
+    fields.insert("Status".into(), text("minecraft:full"));
+    fields.insert("yPos".into(), Tag::Int(-4));
+    fields.insert("InhabitedTime".into(), Tag::Long(0));
+    fields.insert("LastUpdate".into(), Tag::Long(SOURCE_TIME));
+
+    // A mixed palette makes the real DataFixer handle both a Java Lootr
+    // state and an ordinary state. No hand-written 26.3 fixture is used.
+    let mut words = vec![0_i64; 256];
+    words[223] = 1_i64 << 60;
+    fields.insert(
+        "sections".into(),
+        Tag::List(vec![section(
+            vec![
+                state("minecraft:stone", &[]),
+                chest_state("lootr:lootr_chest", "single"),
+            ],
+            Some(words),
+        )]),
+    );
+    let (source_region, _) = region::address("minecraft:overworld", POS).unwrap();
+    write_region(&source.0.join(&source_region), chunk);
+    let input_files = [
+        source.0.join("level.dat"),
+        source.0.join(&source_region),
+        source.0.join(format!("data/lootr/{}.dat", uuid_key(ID))),
+    ];
+    let before = input_files.clone().map(|p| fs::read(p).unwrap());
+
+    let upgraded = Scratch::new();
+    for file in &input_files {
+        let dest = upgraded.0.join(file.strip_prefix(&source.0).unwrap());
+        fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        fs::copy(file, dest).unwrap();
+    }
+    let result = std::process::Command::new(executable)
+        .arg(&upgraded.0)
+        .output()
+        .expect("start the pinned offline DataFixer");
+    assert!(
+        result.status.success(),
+        "offline DataFixer failed: {}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    println!("{}", String::from_utf8_lossy(&result.stdout));
+    assert_eq!(input_files.map(|p| fs::read(p).unwrap()), before);
+
+    let (relative, index) = region::upgraded_address("minecraft:overworld", POS).unwrap();
+    let fixed_region = upgraded.0.join(&relative);
+    let fixed_bytes = fs::read(&fixed_region).unwrap();
+    let fixed = region::Region::open(&upgraded.0.canonicalize().unwrap(), &fixed_region)
+        .unwrap()
+        .chunk_version(index, horizon_core::version::DATA_VERSION)
+        .unwrap();
+    let scratch = Scratch::new();
+    let output = scratch.0.join("overlay");
+    let mut report = Vec::new();
+    let completed = build_region_overlay(&source.0, &upgraded.0, &output, &mut report);
+    assert_eq!(completed, Ok(true), "{}", String::from_utf8_lossy(&report));
+    assert_eq!(fs::read(fixed_region).unwrap(), fixed_bytes);
+    let patched = region::Region::open(&output.canonicalize().unwrap(), &output.join(relative))
+        .unwrap()
+        .chunk_version(index, horizon_core::version::DATA_VERSION)
+        .unwrap();
+    let entity = block_entity(&patched, POS).unwrap();
+    assert_eq!(string(entity, "id").unwrap(), "lootr:personal_loot");
+    let one = entity.get(&format!("lootr_player_{:032x}", 11)).unwrap();
+    let two = entity.get(&format!("lootr_player_{:032x}", 22)).unwrap();
+    assert_eq!(one, &Tag::compound([] as [(&str, Tag); 0]));
+    assert!(entity.get("Items").is_none());
+    let stack = two.get("7").unwrap();
+    assert_eq!(string(stack, "id").unwrap(), "minecraft:diamond_pickaxe");
+    assert_eq!(
+        int(stack.get("components").unwrap(), "minecraft:damage"),
+        Ok(37)
+    );
+    let neighbor = [POS[0] - 1, POS[1], POS[2]];
+    let before_overlay = block_state::at(&fixed, neighbor).unwrap();
+    assert!(
+        before_overlay == &text("minecraft:stone")
+            || string(before_overlay, "id") == Ok("minecraft:stone".into())
+    );
+    assert_eq!(block_state::at(&patched, neighbor).unwrap(), before_overlay);
+}
+
+#[test]
 fn stages_separate_owner_payloads_and_does_not_bake_in_the_source_clock() {
     let world = staging_world(
         vec![inventory(11, None), inventory(22, Some(vec![item(7)]))],

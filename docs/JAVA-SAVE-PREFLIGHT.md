@@ -133,8 +133,8 @@ no destination equivalent. No block changes are applied.
 
 The fixture writer does not resolve the proposed state or items in a live
 registry. Applying the full Java item data upgrades, handling unsupported
-containers or owner keys, verifying the upgrade actually preserves the
-source holders, and checking settings and timer behavior in game are
+containers or owner keys, verifying holder preservation on an actual
+Java-generated world, and checking settings and timers in game are
 outstanding. [#4](https://github.com/allenplay7/lootr-horizon/issues/4)
 stays open until the full path and real game verification exist.
 
@@ -155,6 +155,23 @@ and covers growth from 16 to 17 palette entries without changing a
 neighbor that originally shared the target's state. These are
 synthetic saves, not a world exported by an actual Java game.
 
+To also run the **pinned Horizon source DataFixer** on a generated fixture,
+point the harness at a clean checkout of the Horizon revision in `tools/sdk.py`.
+The harness builds a temporary executable with the host's locked dependencies.
+It does not accept a save as input. The test checks a copied Java 3955 world
+after it is fixed to 5023, then builds the overlay and verifies an empty claim,
+a separate owner's damaged item, and an unchanged neighboring vanilla block.
+The original fixture and the upgraded region both remain unchanged by the
+overlay writer.
+
+```powershell
+python tools/check_pinned_upgrade.py "C:\Path\To\Pinned Horizon Source"
+```
+
+The offline executable reports whether Horizon's optional resource tables
+were available. A pass without them only covers the tested holder and item,
+not asset-table fixes for all Java items or loading a world in the host.
+
 For live validation, create a fresh 1.21.1 world with upstream Lootr at the
 reference revision. Open a table-backed Lootr chest with two distinct players,
 deplete one claim and leave a distinguishable stack in the other, then
@@ -164,7 +181,7 @@ future deadline relative to the stopped world's Overworld game time, and
 confirm that an overdue timer is reported as zero. Include an ordinary chest,
 an unopened Lootr chest without a claim file and a custom
 reference-inventory chest to exercise the scope boundaries.
-Once an offline upgrade that preserves the source holders is available,
-apply the verified region overlay only to its disposable clone. Check
+After verifying that a stopped offline upgrade preserves those actual Java
+holders, apply the region overlay only to its disposable clone. Check
 both players' inventories, ordinary vanilla behavior, restart persistence
 and no new item on reopening a depleted claim.

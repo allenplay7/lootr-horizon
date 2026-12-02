@@ -1,0 +1,39 @@
+name: Publish checked Lootr v0.4.3
+on:
+  push:
+    branches: [release/v0.4.3]
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_SHA: d8323c021097796667cfe57fcf43fe7a1c3219dc
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify and publish the tested archive
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD^)" = "$RELEASE_SHA"
+          git diff --exit-code "$RELEASE_SHA" -- src assets data Cargo.lock Cargo.toml horizon-mod.toml
+          cd release-assets
+          sha256sum --check lootr-0.4.3.hmod.sha256
+          gh release create v0.4.3 lootr-0.4.3.hmod lootr-0.4.3.hmod.sha256 --target "$RELEASE_SHA" --prerelease --title 'Lootr for Horizon 0.4.3' --notes-file notes.md
+      - name: Download published assets and verify SHA-256
+        shell: bash
+        run: |
+          verify_dir="$(mktemp -d)"
+          for attempt in 1 2 3; do
+            if gh release download v0.4.3 --pattern 'lootr-0.4.3.hmod*' --dir "$verify_dir" --clobber; then
+              break
+            fi
+            test "$attempt" -lt 3
+            sleep 3
+          done
+          cd "$verify_dir"
+          sha256sum --check lootr-0.4.3.hmod.sha256
+          cmp lootr-0.4.3.hmod.sha256 "$GITHUB_WORKSPACE/release-assets/lootr-0.4.3.hmod.sha256"

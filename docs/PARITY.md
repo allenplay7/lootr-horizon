@@ -1,6 +1,6 @@
 # Feature and integration matrix
 
-This matrix describes v0.4.0 on Horizon revision `0b14f8acfd97fa2c750e42795249dcc981178ca4` (mod API 0.2). The comparison source is Lootr's `1.21.1` branch at `fef3d548`. Minecraft versions differ, so a supported item here means the Horizon behavior was checked against the port's intended policy, not a byte-for-byte match with Java Lootr.
+This matrix describes v0.4.1 on Horizon revision `0b14f8acfd97fa2c750e42795249dcc981178ca4` (mod API 0.2). The comparison source is Lootr's `1.21.1` branch at `fef3d548`. Minecraft versions differ, so a supported item here means the Horizon behavior was checked against the port's intended policy, not a byte-for-byte match with Java Lootr.
 
 | Area | Horizon port | Evidence or next step |
 | --- | --- | --- |
@@ -10,7 +10,7 @@ This matrix describes v0.4.0 on Horizon revision `0b14f8acfd97fa2c750e42795249dc
 | Comparator output | 1 by default; 0 with `power_comparators = false` | Native Horizon comparator checks in both settings. Config reload may require a neighbor update; [tracked](https://github.com/allenplay7/lootr-horizon/issues/6). |
 | Trapped chest redstone | Opener count, capped at 15 | Native Horizon lamp checks for open, close, and reset. Simultaneous multiplayer viewer behavior is [tracked](https://github.com/allenplay7/lootr-horizon/issues/6). |
 | Refresh and decay | Supported for loaded blocks and overdue unloaded blocks | Native Horizon checks across deadlines, chunk return, and restart. |
-| Operator commands | Status, reset all, reset player, immediate decay | Native Horizon checks of commands and open-menu closure. Additional upstream commands are [tracked](https://github.com/allenplay7/lootr-horizon/issues/17). |
+| Operator commands | Status, reset all, reset online player, reset by UUID, immediate decay | Native Horizon checks of commands, open-menu closure, and online/offline UUID claim resets; Rust parsing and claim-key tests. Additional upstream commands are [tracked](https://github.com/allenplay7/lootr-horizon/issues/17). |
 | Chest and hopper minecarts, chest boats | Pending | [Issue #2](https://github.com/allenplay7/lootr-horizon/issues/2). |
 | Suspicious sand or gravel, decorated pots | Pending | [Issue #3](https://github.com/allenplay7/lootr-horizon/issues/3). |
 | Personal item frames | Pending | [Issue #13](https://github.com/allenplay7/lootr-horizon/issues/13). |
@@ -31,6 +31,7 @@ An ordinary vanilla container is unaffected until it converts on a player's firs
 - Native Horizon redstone check: opening a converted trapped chest lights an adjacent lamp; closing the menu or resetting it turns the lamp off. A comparator beside the chest powers with the default setting and remains off with `power_comparators = false`.
 - Native Horizon timer check: refresh and decay run at saved deadlines while loaded, and overdue deadlines apply after a chunk returns or a world restarts.
 - Native Horizon conversion check: a blacklisted abandoned-mineshaft chest stayed vanilla; a forced-allowed simple-dungeon chest converted. After restart with conversion disabled, a new chest stayed vanilla and an existing Lootr chest still opened.
+- Native Horizon UUID command check: resetting the active player's UUID removed that claim and allowed a new roll. A synthetic claim under an offline UUID was then removed without changing the active player's claim.
 - Native Horizon hopper check: after a converted chest had claimed loot, a hopper below stayed empty through 25 ticks and the owner's loot menu retained its items. A hopper above retained an inserted diamond through 25 ticks. Both hopper states and the owner's menu stayed the same after a world restart.
 
 When adding an integration, test the owner and a second player independently, test after restart, and verify automation never changes either private inventory. For APIs unavailable in the pinned Horizon build, keep the issue open with the missing surface described precisely.

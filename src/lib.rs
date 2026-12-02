@@ -317,6 +317,7 @@ impl Hooks for Lootr {
             api::Command::op("lootr status <pos:block_pos>", 2),
             api::Command::op("lootr reset-all <pos:block_pos>", 2),
             api::Command::op("lootr reset-player <pos:block_pos> <player:player>", 2),
+            api::Command::op("lootr reset-uuid <pos:block_pos> <uuid:word>", 2),
             api::Command::op("lootr decay <pos:block_pos>", 2),
         ]);
     }
@@ -403,14 +404,28 @@ impl Hooks for Lootr {
                     respond(host, "The Lootr reset could not be saved.".into());
                 }
             }
-            "reset-player" => {
-                let Some(api::CommandArgumentValue::Player(player)) =
-                    event.command.argument("player")
-                else {
-                    respond(host, "An online player is required.".into());
-                    return Flow::Cancel;
+            "reset-player" | "reset-uuid" => {
+                let uuid = if action == "reset-player" {
+                    let Some(api::CommandArgumentValue::Player(player)) =
+                        event.command.argument("player")
+                    else {
+                        respond(host, "An online player is required.".into());
+                        return Flow::Cancel;
+                    };
+                    player.uuid()
+                } else {
+                    let Some(api::CommandArgumentValue::String(input)) =
+                        event.command.argument("uuid")
+                    else {
+                        respond(host, "A player UUID is required.".into());
+                        return Flow::Cancel;
+                    };
+                    let Some(uuid) = parse_player_uuid(input) else {
+                        respond(host, "Enter a valid player UUID.".into());
+                        return Flow::Cancel;
+                    };
+                    uuid
                 };
-                let uuid = player.uuid();
                 if !storage::remove_inventory(&mut data, uuid) {
                     respond(host, "That player has not claimed this container.".into());
                 } else if storage::replace(host, entity, data).is_ok() {
@@ -635,6 +650,30 @@ fn center(pos: [i32; 3]) -> [f64; 3] {
     pos.map(|coordinate| f64::from(coordinate) + 0.5)
 }
 
+fn parse_player_uuid(input: &str) -> Option<u128> {
+    let bytes = input.as_bytes();
+    if bytes.len() == 36
+        && [8, 13, 18, 23]
+            .into_iter()
+            .any(|index| bytes[index] != b'-')
+    {
+        return None;
+    }
+    if !matches!(bytes.len(), 32 | 36) {
+        return None;
+    }
+    let hex: String = bytes
+        .iter()
+        .copied()
+        .filter(|byte| *byte != b'-')
+        .map(char::from)
+        .collect();
+    if hex.len() != 32 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    u128::from_str_radix(&hex, 16).ok()
+}
+
 fn convert(
     host: &mut dyn ServerHost,
     level: LevelRef,
@@ -767,12 +806,39 @@ mod command_tests {
                 commands: &mut commands,
             },
         );
-        assert_eq!(commands.len(), 4);
+        assert_eq!(commands.len(), 5);
         assert!(commands.iter().all(|command| command.level == 2));
         assert!(
             commands.iter().any(
                 |command| command.usage == "lootr reset-player <pos:block_pos> <player:player>"
             )
         );
+        assert!(
+            commands
+                .iter()
+                .any(|command| command.usage == "lootr reset-uuid <pos:block_pos> <uuid:word>")
+        );
+    }
+
+    #[test]
+    fn offline_uuid_reset_uses_the_same_saved_claim_key_as_online_reset() {
+        let id = parse_player_uuid("123e4567-e89b-12d3-a456-426614174000").unwrap();
+        assert_eq!(
+            parse_player_uuid("123E4567E89B12D3A456426614174000"),
+            Some(id)
+        );
+        let mut data = api::Compound::new();
+        storage::set_inventory(&FakeHost::new(), &mut data, id, &[]).unwrap();
+        assert!(storage::has_inventory(&data, id));
+        assert!(storage::remove_inventory(&mut data, id));
+        assert!(!storage::has_inventory(&data, id));
+        for invalid in [
+            "123e4567-e89b-12d3-a456-42661417400",
+            "123e4567-e89b-12d3-a456_426614174000",
+            "123e4567e89b-12d3-a456-426614174000",
+            "123e4567-e89b-12d3-a456-42661417400g",
+        ] {
+            assert_eq!(parse_player_uuid(invalid), None);
+        }
     }
 }

@@ -22,10 +22,11 @@ These commands require operator level 2. The position is in the command's execut
 /lootr status <pos>
 /lootr reset-all <pos>
 /lootr reset-player <pos> <online-player>
+/lootr reset-uuid <pos> <player-uuid>
 /lootr decay <pos>
 ```
 
-`status` reports the number of players who claimed loot and the saved timer deadlines in game ticks. `reset-all` clears all personal inventories, and `reset-player` clears only that player's claim. Affected open menus close immediately. Both reset commands keep the container's loot table and existing timer deadlines. The next open rolls fresh loot. `decay` removes the block without dropping its private inventories; a waterlogged chest leaves water behind.
+`status` reports the number of players who claimed loot and the saved timer deadlines in game ticks. `reset-all` clears all personal inventories; `reset-player` clears one online player's claim; `reset-uuid` accepts a canonical or 32-digit hex UUID so an offline player's claim can be cleared. Affected open menus close immediately. Reset commands keep the container's loot table and existing timer deadlines. The next open rolls fresh loot. `decay` removes the block without dropping its private inventories; a waterlogged chest leaves water behind.
 
 ## Refresh and decay
 
@@ -71,4 +72,4 @@ cargo install --locked --debug --git https://github.com/Cha0sCollective/Horizon 
 python tools/package.py
 ```
 
-The package command writes `dist/lootr-0.4.0.hmod` and its SHA-256. Pass `--cli PATH` to use an existing build of the pinned CLI. The script validates the actual archive and checks the extracted source for native and WebAssembly builds. [License and notices](NOTICE.md)
+The package command writes `dist/lootr-0.4.1.hmod` and its SHA-256. Pass `--cli PATH` to use an existing build of the pinned CLI. The script validates the actual archive and checks the extracted source for native and WebAssembly builds. [License and notices](NOTICE.md)

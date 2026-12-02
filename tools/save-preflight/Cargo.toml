@@ -1,0 +1,9 @@
+[package]
+name = "lootr-save-preflight"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+horizon-core = { path = "../../.horizon/sdk/api/crates/horizon-core" }
+flate2 = "1.1"

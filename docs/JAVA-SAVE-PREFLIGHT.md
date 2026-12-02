@@ -1,0 +1,67 @@
+# Read-only preflight for Java Lootr worlds
+
+This tool checks a **stopped copy** of a Java Minecraft 1.21.1 world against the
+Lootr save layout at upstream revision `fef3d548482ce08ba43fa9acaeaac71bc842e9ed`.
+It never edits a save, generates loot, imports claims, or makes a copy safe
+to open in Horizon. Keep the original untouched. Do not open the Java
+source in Horizon as a migration test.
+
+From this repository with the pinned Rust toolchain and Python 3.12:
+
+```powershell
+python tools/sdk.py
+cargo run --locked --manifest-path tools/save-preflight/Cargo.toml -- "C:\Path\To\Stopped Java World Copy"
+```
+
+The final argument is the folder containing `level.dat`, `data/lootr`, and
+the Anvil `region` directory. The report shows dimension, position, table,
+signed seed, and aggregate claim, empty-claim, and stack counts. It does
+not print player UUIDs or inventory contents.
+
+- `MATCH` means the Java saved-data record agrees with the block entity at
+  its saved location on type, Lootr UUID, loot table, and seed. A private
+  inventory with no remaining stacks still counts as an existing claim.
+- `BLOCKED` means the input is missing, malformed, already has a Horizon
+  Lootr payload, or uses an unsupported format. Do not discard such a
+  container or re-create its loot from the table.
+- Exit 0 means at least one metadata match with no individual refusal and
+  no timer files. Exit 1 means no matches, an individual refusal, or timer
+  files that this preflight does not translate. Exit 2 means an invalid
+  invocation or unreadable/unsupported world. None of these exits writes a world.
+
+## Scope and remaining migration work
+
+Supported diagnostic inputs are modern `newType` Java chest, trapped chest,
+barrel, and shulker records with 27 slots, in the three vanilla dimensions.
+The tool checks DataVersion 3955 on the world and relevant records and
+checks the Lootr key/bucket layout. A Minecraft DataVersion does not
+uniquely identify an installed Lootr release. The command follows claim
+files to their recorded locations. It does not inventory unclaimed blocks
+without claim files, verify the block-state palette, classify team-owned
+UUIDs, or establish that the destination can load every component or table.
+
+A writer still needs to validate the destination block state and schema,
+upgrade Java item components against the pinned Horizon registries, convert
+timer deadlines from the source Overworld's clock, and handle unsupported
+entity, legacy, custom-inventory, and team cases without silently losing
+claims. It must write a separate output copy and never replace the only
+source. [#4](https://github.com/allenplay7/lootr-horizon/issues/4) stays open
+until that writer and real game verification exist.
+
+## Disposable verification fixture
+
+The automated Rust test generates compressed Java-layout NBT and a small
+Anvil region, with two owners, a depleted claim, a damaged item, a negative
+seed, and coordinates in a negative chunk. It checks matching and refused
+records and compares bytes before and after the read-only preflight. This
+is synthetic data, not a world exported by an actual Java game.
+
+For live validation, create a fresh 1.21.1 world with upstream Lootr at the
+reference revision. Open a table-backed Lootr chest with two distinct players,
+deplete one claim and leave a distinguishable stack in the other, then
+save and stop. Run the preflight against a separate closed copy and compare
+the count summary and seed to the original. Also create an ordinary chest
+and a custom reference-inventory chest to exercise the scope boundaries.
+Once a writer exists, load only its output into a disposable pinned Horizon
+instance and check both players' inventories, ordinary vanilla behavior,
+restart persistence and no new item on reopening a depleted claim.

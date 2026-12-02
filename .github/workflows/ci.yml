@@ -22,3 +22,23 @@ jobs:
         run: cargo +1.99.1 test --locked
       - name: Check WebAssembly
         run: cargo +1.99.1 check --locked --target wasm32-unknown-unknown
+      - name: Check Java save preflight format
+        run: cargo +1.99.1 fmt --manifest-path tools/save-preflight/Cargo.toml -- --check
+      - name: Check Java save preflight lints
+        run: cargo +1.99.1 clippy --manifest-path tools/save-preflight/Cargo.toml --all-targets --locked -- -D warnings
+      - name: Test Java save preflight
+        run: cargo +1.99.1 test --manifest-path tools/save-preflight/Cargo.toml --locked
+
+  save-preflight-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install 1.99.1 --profile minimal
+      - name: Install pinned Horizon SDK
+        run: python tools/sdk.py
+      - name: Test Java save preflight
+        run: cargo +1.99.1 test --manifest-path tools/save-preflight/Cargo.toml --locked

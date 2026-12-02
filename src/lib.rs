@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 mod lifecycle;
 mod storage;
 
-use lifecycle::{Settings, Visit};
+use lifecycle::{Settings, Timer, Visit};
 
 const CHEST: &str = "lootr:lootr_chest";
 const TRAPPED_CHEST: &str = "lootr:lootr_trapped_chest";
@@ -318,6 +318,8 @@ impl Hooks for Lootr {
             api::Command::op("lootr reset-all <pos:block_pos>", 2),
             api::Command::op("lootr reset-player <pos:block_pos> <player:player>", 2),
             api::Command::op("lootr reset-uuid <pos:block_pos> <uuid:word>", 2),
+            api::Command::op("lootr schedule-refresh <pos:block_pos>", 2),
+            api::Command::op("lootr schedule-decay <pos:block_pos>", 2),
             api::Command::op("lootr decay <pos:block_pos>", 2),
         ]);
     }
@@ -436,6 +438,44 @@ impl Hooks for Lootr {
                     );
                 } else {
                     respond(host, "The Lootr reset could not be saved.".into());
+                }
+            }
+            "schedule-refresh" | "schedule-decay" => {
+                let (timer, name) = if action == "schedule-refresh" {
+                    (Timer::Refresh, "refresh")
+                } else {
+                    (Timer::Decay, "decay")
+                };
+                if storage::table(&data, storage::TABLE).is_none() {
+                    respond(host, "The Lootr container has no valid loot table.".into());
+                    return Flow::Cancel;
+                }
+                let Some(now) = level.game_time(host) else {
+                    respond(
+                        host,
+                        "The command dimension's game time is unavailable.".into(),
+                    );
+                    return Flow::Cancel;
+                };
+                let deadline = self
+                    .settings
+                    .lock()
+                    .unwrap()
+                    .schedule(&mut data, timer, now);
+                if let Some(deadline) = deadline {
+                    if storage::replace(host, entity, data).is_ok() {
+                        respond(
+                            host,
+                            format!("Scheduled Lootr {name} at {location} for tick {deadline}."),
+                        );
+                    } else {
+                        respond(host, "The Lootr deadline could not be saved.".into());
+                    }
+                } else {
+                    respond(
+                        host,
+                        format!("Lootr {name} is disabled. Set {name}_ticks above zero first."),
+                    );
                 }
             }
             "decay" => {
@@ -806,7 +846,7 @@ mod command_tests {
                 commands: &mut commands,
             },
         );
-        assert_eq!(commands.len(), 5);
+        assert_eq!(commands.len(), 7);
         assert!(commands.iter().all(|command| command.level == 2));
         assert!(
             commands.iter().any(
@@ -818,6 +858,13 @@ mod command_tests {
                 .iter()
                 .any(|command| command.usage == "lootr reset-uuid <pos:block_pos> <uuid:word>")
         );
+        for action in ["schedule-refresh", "schedule-decay", "decay"] {
+            assert!(
+                commands
+                    .iter()
+                    .any(|command| command.usage == format!("lootr {action} <pos:block_pos>"))
+            );
+        }
     }
 
     #[test]

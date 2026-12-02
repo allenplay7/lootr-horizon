@@ -1,0 +1,51 @@
+# Third-party storage probe
+
+The probe is a separate test mod. It does not register or change Lootr blocks,
+read claims, move items, or ship in the Lootr release. Use it only with an
+isolated Horizon 26.3 fixture at the revision in [the manifest](../horizon-mod.toml).
+
+```powershell
+python tools/storage_probe.py --cli C:\path\to\cargo-horizon-mod.exe
+```
+
+Install `dist/lootr_storage_probe.hmod` on the fixture server along with the
+candidate Lootr package. Give the observer operator level 2. Use
+`/lootr-storage-probe <pos>` on each target. It reports pass or fail, never
+the item types, UUIDs, or inventory contents.
+
+- For a converted block, the internal SDK slot read must report zero declared
+  slots. The external `ITEMS` lookup must be absent or zero-slot on every face
+  and unsided. The bulk `STORAGE` lookup must be absent or return a terminal
+  empty page.
+- The positive control is a **single ordinary vanilla chest without a pending
+  loot table**, containing one diamond and nothing else. It must expose 27
+  slots and one shared item through the two public capability paths. This
+  prevents an unavailable backend from looking like successful isolation.
+
+## Disposable multiplayer check
+
+1. Use the [one-emerald pack](../tests/fixtures/custom-loot-pack) and make a
+   converted chest, trapped chest, barrel, and shulker. Probe the ordinary
+   control as well as each converted target. For the latter, keep player A's
+   full claim, player B's depleted claim, and a never-opened owner distinct.
+2. Probe after conversion, after the first take, and after save and restart.
+   Probe while a private menu is open and closed. After each set of probes,
+   verify that the control still contains its diamond, A and B can access
+   only their own items, and opening a depleted claim does not create new loot.
+3. Place extraction and insertion hoppers at the converted chest using known
+   controls. Verify no extraction from the private claim and no insertion into
+   it. Check the comparable ordinary chest still accepts ordinary automation.
+4. As a non-operator, try the server command and confirm that it returns
+   no probe output. Break a disposable converted chest after its checks and
+   confirm it drops no private loot. Record the mod, probe and host revisions.
+
+## Scope
+
+This tests the public item-consumer contract, including the Horizon bulk
+adapter over sided slots. It is not a sandbox for trusted server mods that
+can call the raw block-entity NBT API, and it is not a LAN packet capture.
+Lootr registers no update-tag callback and queues no client fields, so the
+pinned encoder has no claim data to publish through that route. A separate
+guest packet fixture should check chunk loads and later updates while loot is
+taken and after restart. Java Create, Jade, and Sherds are not Horizon
+capability consumers and are not exercised by this probe.

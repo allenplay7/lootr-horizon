@@ -1,0 +1,219 @@
+use api::{
+    BlockEntityItemError, Command, CommandArgumentValue, Direction, Flow, Hooks, ITEMS, LevelRef,
+    RegisterCommandsEvent, RunModCommandEvent, STORAGE, ServerHost, StoragePage, Text,
+};
+use mod_api as api;
+
+const SIDES: [Option<Direction>; 7] = [
+    None,
+    Some(Direction::Down),
+    Some(Direction::Up),
+    Some(Direction::North),
+    Some(Direction::South),
+    Some(Direction::West),
+    Some(Direction::East),
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Expected {
+    Private,
+    VanillaControl,
+}
+
+fn expectation(id: &str) -> Option<Expected> {
+    match id {
+        "lootr:lootr_chest"
+        | "lootr:lootr_trapped_chest"
+        | "lootr:lootr_barrel"
+        | "lootr:lootr_shulker" => Some(Expected::Private),
+        "minecraft:chest" => Some(Expected::VanillaControl),
+        _ => None,
+    }
+}
+
+fn accepts_slots(expected: Expected, slots: Option<usize>) -> bool {
+    match expected {
+        Expected::Private => matches!(slots, None | Some(0)),
+        Expected::VanillaControl => slots == Some(27),
+    }
+}
+
+fn accepts_page(expected: Expected, quantities: &[u64], more: bool) -> bool {
+    !more
+        && match expected {
+            Expected::Private => quantities.is_empty(),
+            Expected::VanillaControl => quantities == [1],
+        }
+}
+
+fn probe(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3]) -> Result<Expected, String> {
+    if !level.in_place(host) || !level.is_loaded(host, pos) {
+        return Err("target is not loaded in the current server dimension".into());
+    }
+    let block = level.block(host, pos).ok_or("missing target block")?;
+    let expected = expectation(&block.id(host))
+        .ok_or("expected a Lootr block or the vanilla fixture chest")?;
+    let entity = host
+        .block_entity(level, pos)
+        .ok_or("missing target block entity")?;
+    if expected == Expected::Private
+        && !matches!(
+            entity.item_slot(host, 0),
+            Err(BlockEntityItemError::SlotOutOfBounds { slot: 0, slots: 0 })
+        )
+    {
+        return Err("Lootr internal item storage did not report zero declared slots".into());
+    }
+    probe_exports(host, level, pos, expected)?;
+    Ok(expected)
+}
+
+fn probe_exports(
+    host: &mut dyn ServerHost,
+    level: LevelRef,
+    pos: [i32; 3],
+    expected: Expected,
+) -> Result<(), String> {
+    for side in SIDES {
+        let slots = level
+            .capability(host, &ITEMS, pos, side)
+            .map(|cap| cap.size(host));
+        if !accepts_slots(expected, slots) {
+            return Err(format!(
+                "unexpected ITEMS slot count on {side:?}; contents not read"
+            ));
+        }
+        // Horizon's built-in cursor counts visited slots, not returned
+        // nonempty entries. A page above 27 covers the whole control chest.
+        let mut page = StoragePage::new(32).map_err(|_| "could not create probe page")?;
+        let more = if let Some(cap) = level.capability(host, &STORAGE, pos, side) {
+            cap.page(host, 0, &mut page)
+                .map_err(|_| format!("STORAGE unavailable on {side:?}"))?
+                .is_some()
+        } else {
+            false
+        };
+        let amounts: Vec<_> = page.entries().iter().map(|(_, count)| *count).collect();
+        if !accepts_page(expected, &amounts, more) {
+            return Err(format!(
+                "unexpected STORAGE listing on {side:?}; contents not reported"
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[derive(Default)]
+struct Fixture;
+
+#[api::horizon_mod]
+impl Hooks for Fixture {
+    fn register_commands(&self, _: &mut dyn ServerHost, event: &mut RegisterCommandsEvent<'_>) {
+        event
+            .commands
+            .push(Command::op("lootr-storage-probe <pos:block_pos>", 2));
+    }
+
+    fn run_mod_command(
+        &self,
+        host: &mut dyn ServerHost,
+        event: &mut RunModCommandEvent<'_>,
+    ) -> Flow {
+        if event.command.literals != ["lootr-storage-probe"] {
+            return Flow::Continue;
+        }
+        let result = (|| {
+            if event.source.permission().level() < 2 {
+                return Err("operator level 2 required".into());
+            }
+            let Some(CommandArgumentValue::BlockPos(pos)) = event.command.argument("pos") else {
+                return Err("expected a block position".into());
+            };
+            let level = host.level(host.dimension()).ok_or("unavailable level")?;
+            if level.dimension() != event.command.dimension {
+                return Err("target is not in command dimension".into());
+            }
+            probe(host, level, *pos)
+        })();
+        let line = match result {
+            Ok(Expected::Private) => "PASS: no shared Lootr storage on any face".into(),
+            Ok(Expected::VanillaControl) => {
+                "PASS: vanilla control exposes its one shared item".into()
+            }
+            Err(reason) => format!("FAIL: {reason}"),
+        };
+        let _ = host.commands().feedback(Text::literal(line));
+        Flow::Cancel
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use api::{Identifier, ItemStack, Tag, prelude::ItemsHost, testing::FakeHost};
+
+    #[test]
+    fn expected_targets_exclude_unknown_blocks() {
+        assert_eq!(
+            expectation("lootr:lootr_trapped_chest"),
+            Some(Expected::Private)
+        );
+        assert_eq!(
+            expectation("minecraft:chest"),
+            Some(Expected::VanillaControl)
+        );
+        assert_eq!(expectation("other:lootr_chest"), None);
+    }
+
+    #[test]
+    fn unavailable_exports_do_not_falsely_pass_the_vanilla_control() {
+        assert!(accepts_slots(Expected::Private, None));
+        assert!(accepts_slots(Expected::Private, Some(0)));
+        assert!(!accepts_slots(Expected::Private, Some(1)));
+        assert!(!accepts_slots(Expected::VanillaControl, None));
+        assert!(accepts_slots(Expected::VanillaControl, Some(27)));
+        assert!(accepts_page(Expected::Private, &[], false));
+        assert!(!accepts_page(Expected::Private, &[], true));
+        assert!(!accepts_page(Expected::Private, &[1], false));
+        assert!(!accepts_page(Expected::VanillaControl, &[], false));
+        assert!(!accepts_page(Expected::VanillaControl, &[1], true));
+        assert!(accepts_page(Expected::VanillaControl, &[1], false));
+    }
+
+    #[test]
+    fn an_actual_capability_reply_is_read_without_changing_the_control() {
+        let mut host = FakeHost::new();
+        let diamond = Identifier::parse("minecraft:diamond").unwrap();
+        host.registries.resolve_items([diamond.clone()]).unwrap();
+        host.registries.item_component(
+            "minecraft:diamond",
+            "minecraft:max_stack_size",
+            Tag::Int(64),
+        );
+        let stack = ItemStack::new(host.item_key(&diamond).unwrap(), 1).unwrap();
+        let pos = [5, 64, 5];
+        host.level
+            .block_entity(pos)
+            .with_items(27)
+            .items
+            .as_mut()
+            .unwrap()
+            .slots[3] = Some(stack.clone());
+        let level = host.level.level();
+        assert_eq!(
+            probe_exports(&mut host, level, pos, Expected::VanillaControl),
+            Ok(())
+        );
+        assert!(probe_exports(&mut host, level, pos, Expected::Private).is_err());
+        assert_eq!(
+            host.level
+                .block_entity_at(pos)
+                .unwrap()
+                .items
+                .as_ref()
+                .unwrap()
+                .slots[3],
+            Some(stack)
+        );
+    }
+}

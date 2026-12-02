@@ -14,6 +14,8 @@ jobs:
         run: rustup toolchain install 1.99.1 --profile minimal --component rustfmt --component clippy --target wasm32-unknown-unknown
       - name: Install pinned Horizon SDK
         run: python3 tools/sdk.py
+      - name: Check independent storage probe
+        run: python3 tools/storage_probe.py
       - name: Check format
         run: rustfmt +1.99.1 --check --edition 2024 src/lib.rs
       - name: Check lints

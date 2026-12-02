@@ -191,7 +191,7 @@ impl api::BlockEntityPart for TimerPart {
             *event.reply = api::BlockEntityTickReply::Unchanged;
             return;
         };
-        let settings = *self.settings.lock().unwrap();
+        let settings = self.settings.lock().unwrap().clone();
         match settings.visit(&mut event.entity.nbt, now, false) {
             Visit::Ready => *event.reply = api::BlockEntityTickReply::Unchanged,
             Visit::Changed => close_menus_at(host, &self.menus, level, event.pos, None),
@@ -223,8 +223,8 @@ impl Lootr {
     }
 
     fn open_for(&self, host: &mut dyn ServerHost, player: PlayerRef, container: Container) {
-        let settings = *self.settings.lock().unwrap();
-        match open(host, container, player.uuid(), settings) {
+        let settings = self.settings.lock().unwrap().clone();
+        match open(host, container, player.uuid(), &settings) {
             Ok(Some((window, generation))) => {
                 let previous = self.menus.lock().unwrap().insert(
                     player.uuid(),
@@ -255,8 +255,10 @@ impl Lootr {
             && config.file == lifecycle::CONFIG_FILE
         {
             let parsed = Settings::parse(&config.text);
-            if initial || parsed.is_some() {
-                *self.settings.lock().unwrap() = parsed.unwrap_or_default();
+            if let Some(settings) = parsed {
+                *self.settings.lock().unwrap() = settings;
+            } else if initial {
+                *self.settings.lock().unwrap() = Settings::invalid_config();
             }
         }
     }
@@ -473,7 +475,10 @@ impl Hooks for Lootr {
         let (entity, converted) = match block.as_str() {
             CHEST | TRAPPED_CHEST | BARREL | SHULKER => (host.block_entity(level, pos), false),
             _ => match replacement(&block) {
-                Some(target) => (convert(host, level, pos, target), true),
+                Some(target) => {
+                    let settings = self.settings.lock().unwrap().clone();
+                    (convert(host, level, pos, target, &settings), true)
+                }
                 None => (None, false),
             },
         };
@@ -539,8 +544,8 @@ impl Hooks for Lootr {
         let Some(menu) = host.menu(event.uuid, event.window) else {
             return;
         };
-        let settings = *self.settings.lock().unwrap();
-        let Ok(Some((mut data, false))) = active_data(host, session.container, settings, false)
+        let settings = self.settings.lock().unwrap().clone();
+        let Ok(Some((mut data, false))) = active_data(host, session.container, &settings, false)
         else {
             host.close_menu(event.uuid);
             return;
@@ -635,10 +640,14 @@ fn convert(
     level: LevelRef,
     pos: [i32; 3],
     target: &str,
+    settings: &Settings,
 ) -> Option<BlockEntityRef> {
     let original = host.block_entity(level, pos)?;
     let data = original.data(host)?;
     let table = storage::table(&data, "LootTable")?;
+    if !settings.allows_conversion(level.dimension_id(), &table) {
+        return None;
+    }
     if data.contains_key(&"lock".into())
         || data.contains_key(&"Lock".into())
         || matches!(data.get(&"Items".into()), Some(Tag::List(items)) if !items.is_empty())
@@ -680,7 +689,7 @@ fn convert(
 fn active_data(
     host: &mut dyn ServerHost,
     container: Container,
-    settings: Settings,
+    settings: &Settings,
     opening: bool,
 ) -> Result<Option<(api::Compound, bool)>, ()> {
     let mut data = container.entity.data(host).ok_or(())?;
@@ -703,7 +712,7 @@ fn open(
     host: &mut dyn ServerHost,
     container: Container,
     player: u128,
-    settings: Settings,
+    settings: &Settings,
 ) -> Result<Option<(i32, i64)>, ()> {
     let Some((mut data, changed)) = active_data(host, container, settings, true)? else {
         return Ok(None);

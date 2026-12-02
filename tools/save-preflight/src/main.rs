@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 mod block_state;
+mod overlay;
 mod region;
 mod stage;
 mod timers;
@@ -224,6 +225,11 @@ fn block_entity(chunk: &Tag, position: [i32; 3]) -> Result<&Tag> {
 
 fn verify_block(chunk: &Tag, claim: &Claim) -> Result<String> {
     let block = block_entity(chunk, claim.pos)?;
+    verify_block_entity(block, claim)?;
+    block_state::destination(block_state::at(chunk, claim.pos)?, claim.kind)
+}
+
+fn verify_block_entity(block: &Tag, claim: &Claim) -> Result<()> {
     let kind = string(block, "id")?;
     if kind == "lootr:personal_loot" || block.get("lootr_table").is_some() {
         return Err("already contains a Horizon Lootr payload".into());
@@ -248,7 +254,7 @@ fn verify_block(chunk: &Tag, claim: &Claim) -> Result<String> {
     {
         return Err("shared items, lock, or custom inventory need separate handling".into());
     }
-    block_state::destination(block_state::at(chunk, claim.pos)?, claim.kind)
+    Ok(())
 }
 
 fn discover(dir: &Path, depth: usize, files: &mut Vec<PathBuf>) -> Result<()> {
@@ -397,19 +403,57 @@ fn stage_claims(world: &Path, output: &Path, mut out: impl Write) -> Result<bool
     Ok(true)
 }
 
+fn build_region_overlay(
+    source: &Path,
+    destination: &Path,
+    output: &Path,
+    mut out: impl Write,
+) -> Result<bool> {
+    let mut staged = stage::Stage::default();
+    if !audit_with(source, &mut out, Some(&mut staged))? {
+        return Ok(false);
+    }
+    let regions = overlay::write(source, destination, output, staged.records())?;
+    writeln!(
+        out,
+        "Wrote {regions} replacement region file(s). Neither input world was modified."
+    )
+    .map_err(io_err)?;
+    Ok(true)
+}
+
 fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1);
-    let result = match (args.next(), args.next(), args.next(), args.next()) {
-        (Some(arg), None, None, None) if arg == "--help" => {
+    let result = match (
+        args.next(),
+        args.next(),
+        args.next(),
+        args.next(),
+        args.next(),
+    ) {
+        (Some(arg), None, None, None, None) if arg == "--help" => {
             println!("Usage: lootr-save-preflight <stopped Java 1.21.1 world copy>");
             println!(
                 "       lootr-save-preflight --stage-player-claims <world copy> <new .lootr-stage file>"
             );
+            println!(
+                "       lootr-save-preflight --build-region-overlay <Java copy> <upgraded Horizon copy> <new output directory>"
+            );
             return ExitCode::SUCCESS;
         }
-        (Some(path), None, None, None) => audit(Path::new(&path), io::stdout().lock()),
-        (Some(mode), Some(path), Some(output), None) if mode == "--stage-player-claims" => {
+        (Some(path), None, None, None, None) => audit(Path::new(&path), io::stdout().lock()),
+        (Some(mode), Some(path), Some(output), None, None) if mode == "--stage-player-claims" => {
             stage_claims(Path::new(&path), Path::new(&output), io::stdout().lock())
+        }
+        (Some(mode), Some(source), Some(destination), Some(output), None)
+            if mode == "--build-region-overlay" =>
+        {
+            build_region_overlay(
+                Path::new(&source),
+                Path::new(&destination),
+                Path::new(&output),
+                io::stdout().lock(),
+            )
         }
         _ => {
             eprintln!("Invalid arguments. Use --help for usage.");

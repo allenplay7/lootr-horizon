@@ -41,6 +41,10 @@ pub(super) struct Stage {
 }
 
 impl Stage {
+    pub(super) fn records(self) -> Vec<Tag> {
+        self.containers
+    }
+
     pub(super) fn add(
         &mut self,
         root: &Tag,

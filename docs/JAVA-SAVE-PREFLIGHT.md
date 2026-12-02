@@ -2,11 +2,11 @@
 
 This tool checks a **stopped copy** of a Java Minecraft 1.21.1 world against the
 Lootr save layout at upstream revision `fef3d548482ce08ba43fa9acaeaac71bc842e9ed`.
-It never edits a save, generates loot, imports claims, or makes a copy safe
-to open in Horizon. The default invocation is read-only. An explicit staging
-mode can write a new standalone bundle outside the source world. Keep
-the original untouched. Do not open the Java source in Horizon as a
-migration test.
+It never edits either input save, loads a world, or generates loot. The
+default invocation is read-only. Two explicit modes can write a new
+staging bundle or a directory of replacement region copies for fixtures.
+Keep the original untouched. Do not open the Java source in Horizon
+as a migration test.
 
 From this repository with the pinned Rust toolchain and Python 3.12:
 
@@ -70,6 +70,41 @@ count them. Any refusal blocks the entire output. This limited payload
 is not a substitute for the pinned host's item data upgrades or registry
 checks.
 
+## Build replacement regions for a controlled fixture
+
+The experimental overlay writer accepts the stopped disposable Java source
+and a **separate copy of that same fixture** upgraded offline to the pinned
+Horizon 26.3 DataVersion 5023. It does not perform the offline upgrade.
+The destination must still have the original Lootr block entities with
+their Java UUID, table and seed, plus explicit upgraded block-state
+properties. Do not play the destination before building or applying the
+overlay. If an upgrade removes the Java holder, leaves an ambiguous state,
+or only changes the version number, stop. The writer will not guess from
+coordinates or overwrite a vanilla container.
+
+```powershell
+cargo run --locked --manifest-path tools/save-preflight/Cargo.toml -- --build-region-overlay "C:\Fixtures\JavaWorld" "C:\Fixtures\OfflineUpgrade" "C:\Fixtures\NewOverlay"
+```
+
+This regenerates the narrow staged records directly from the original
+fixture instead of trusting an edited staging file. It revalidates the
+destination holder and state and builds only copies of touched Anvil
+regions in the new directory, outside both saves. Supported targets are
+single chests, trapped chests, and shulkers. Barrels still need a
+palette rewrite for the Java-only `open` property. The destination's
+stopped `Time` gives each remaining timer its new absolute deadline.
+An already-overlaid container, a wrong UUID or state, a non-full chunk,
+an unsupported region, or an existing output is a refusal.
+
+The output is not an installable save. It contains private claims.
+For a live fixture only, copy its region files over **another fresh,
+stopped clone of that exact unchanged offline destination**, then install
+the pinned Lootr package before opening the clone. Do not reuse an overlay
+after the destination has ticked or players have touched it. Compare the
+two owners' inventories, normal storage, timers, and restart behavior.
+If the required offline upgrade cannot preserve the source holders,
+the actual migration path remains blocked.
+
 ## Scope and remaining migration work
 
 Supported diagnostic inputs are modern `newType` Java chest, trapped chest,
@@ -92,17 +127,12 @@ preserves facing and chest waterlogging. It refuses joined chest halves
 and leaves out the Java barrel's transient `open` property, which has
 no destination equivalent. No block changes are applied.
 
-A writer still needs to resolve the proposed state in the live destination
-registry, upgrade Java item components against the pinned Horizon registries,
-and handle unsupported entity, legacy, custom-inventory, and team cases
-without silently losing claims. For a validated modern timer, it must add
-the remaining ticks to the destination server's game time using checked
-arithmetic, write the corresponding `lootr_refresh_at` or `lootr_decay_at`,
-and verify the destination settings and due-timer behavior in game. The
-pinned Horizon host uses a single game-time clock across dimensions. The
-writer must produce a separate output copy and never replace the only
-source. [#4](https://github.com/allenplay7/lootr-horizon/issues/4) stays open
-until that writer and real game verification exist.
+The fixture writer does not resolve the proposed state or items in a live
+registry. Applying the full Java item data upgrades, handling unsupported
+containers or owner keys, verifying the upgrade actually preserves the
+source holders, and checking settings and timer behavior in game are
+outstanding. [#4](https://github.com/allenplay7/lootr-horizon/issues/4)
+stays open until the full path and real game verification exist.
 
 ## Disposable verification fixture
 
@@ -113,8 +143,11 @@ decay. Additional tests check Java's padded palette packing, refusal of
 ordinary block states under stale Lootr records, invalid or unmatched
 timers, and a copied UUID in a separate dimension. Additional cases
 cover missing claim files, already-ported blocks, overlapping sectors,
-and unsupported chunks. The fixture compares bytes before and after the
-preflight. This is synthetic data, not a world exported by an actual Java game.
+and unsupported chunks. The overlay fixture rereads the replacement
+region, checks due and future deadlines, and verifies both source
+worlds, the adjacent vanilla chest, and unrelated region bytes are
+unchanged. These are synthetic saves, not a world exported by an
+actual Java game.
 
 For live validation, create a fresh 1.21.1 world with upstream Lootr at the
 reference revision. Open a table-backed Lootr chest with two distinct players,
@@ -125,6 +158,7 @@ future deadline relative to the stopped world's Overworld game time, and
 confirm that an overdue timer is reported as zero. Include an ordinary chest,
 an unopened Lootr chest without a claim file and a custom
 reference-inventory chest to exercise the scope boundaries.
-Once a writer exists, load only its output into a disposable pinned Horizon
-instance and check both players' inventories, ordinary vanilla behavior,
-restart persistence and no new item on reopening a depleted claim.
+Once an offline upgrade that preserves the source holders is available,
+apply the verified region overlay only to its disposable clone. Check
+both players' inventories, ordinary vanilla behavior, restart persistence
+and no new item on reopening a depleted claim.

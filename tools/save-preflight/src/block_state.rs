@@ -46,10 +46,19 @@ pub(super) fn at(chunk: &Tag, [x, y, z]: [i32; 3]) -> Result<&Tag> {
 }
 
 pub(super) fn destination(state: &Tag, kind: &str) -> Result<String> {
-    if string(state, "Name")? != kind {
+    destination_fields(state, kind, "Name", "Properties")
+}
+
+pub(super) fn upgraded_destination(state: &Tag, kind: &str) -> Result<String> {
+    // The pinned DataFixer changes these field names at version 5006.
+    destination_fields(state, kind, "id", "properties")
+}
+
+fn destination_fields(state: &Tag, kind: &str, id: &str, properties: &str) -> Result<String> {
+    if string(state, id)? != kind {
         return Err("block-state name does not match the saved Lootr block entity".into());
     }
-    let Some(props @ Tag::Compound(properties)) = state.get("Properties") else {
+    let Some(props @ Tag::Compound(properties)) = state.get(properties) else {
         return Err("missing block-state properties".into());
     };
     let facing = string(props, "facing")?;

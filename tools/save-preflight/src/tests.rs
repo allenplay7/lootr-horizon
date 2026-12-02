@@ -288,6 +288,159 @@ fn staging_world(inventories: Vec<Tag>, entity: Tag) -> Scratch {
     world
 }
 
+fn upgraded_world(mut entities: Vec<Tag>, clock: i64) -> Scratch {
+    let world = Scratch::new();
+    let version = horizon_core::version::DATA_VERSION;
+    gzip(
+        &world.0.join("level.dat"),
+        Tag::compound([(
+            "Data",
+            Tag::compound([
+                ("DataVersion", Tag::Int(version)),
+                ("Time", Tag::Long(clock)),
+            ]),
+        )]),
+    );
+    let mut vanilla = block("minecraft:chest", ID + 1, 0);
+    *vanilla.get_mut("x").unwrap() = Tag::Int(POS[0] - 1);
+    let Tag::Compound(fields) = &mut vanilla else {
+        unreachable!()
+    };
+    for key in ["LootrId", "LootTable", "LootTableSeed"] {
+        fields.remove(&key.into());
+    }
+    fields.insert("Items".into(), Tag::List(vec![item(2)]));
+    entities.push(vanilla);
+    let mut chunk = chunk_tag(entities);
+    *chunk.get_mut("DataVersion").unwrap() = Tag::Int(version);
+    let Tag::Compound(fields) = &mut chunk else {
+        unreachable!()
+    };
+    fields.insert("Status".into(), text("minecraft:full"));
+    let target = Tag::compound([
+        ("id", text("lootr:lootr_chest")),
+        (
+            "properties",
+            Tag::compound([
+                ("facing", text("east")),
+                ("type", text("single")),
+                ("waterlogged", text("true")),
+            ]),
+        ),
+    ]);
+    // The exact target is cell 3583 in a four-bit palette. The neighbor
+    // and every other cell remains the vanilla/default name form.
+    let mut words = vec![0_i64; 256];
+    words[223] = 1_i64 << 60;
+    fields.insert(
+        "sections".into(),
+        Tag::List(vec![section(
+            vec![text("minecraft:chest"), target],
+            Some(words),
+        )]),
+    );
+    write_region(&world.0.join("region/r.-1.-1.mca"), chunk);
+    world
+}
+
+#[test]
+fn region_overlay_rebases_deadlines_and_leaves_vanilla_and_both_inputs_unchanged() {
+    let holder = block("lootr:lootr_chest", ID, SEED);
+    let source = staging_world(
+        vec![inventory(11, None), inventory(22, Some(vec![item(7)]))],
+        holder.clone(),
+    );
+    let dest = upgraded_world(vec![holder], 1230);
+    let refresh = source.0.join("data/lootr/ticking/refresh/f0.dat");
+    let decay = source.0.join("data/lootr/ticking/decay/f0.dat");
+    gzip(
+        &refresh,
+        timer_file(
+            Some("f0"),
+            vec![timer_row(ID, Tag::Long(SOURCE_TIME + 250))],
+        ),
+    );
+    gzip(
+        &decay,
+        timer_file(Some("f0"), vec![timer_row(ID, Tag::Long(SOURCE_TIME - 9))]),
+    );
+    let (relative, index) = region::address("minecraft:overworld", POS).unwrap();
+    let inputs = [
+        source.0.join(&relative),
+        source.0.join(format!("data/lootr/{}.dat", uuid_key(ID))),
+        source.0.join("level.dat"),
+        dest.0.join(&relative),
+        dest.0.join("level.dat"),
+    ];
+    let before = inputs.clone().map(|p| fs::read(p).unwrap());
+    let temp = Scratch::new();
+    let output = temp.0.join("overlay");
+    assert!(build_region_overlay(&source.0, &dest.0, &output, io::sink()).unwrap());
+    assert_eq!(inputs.map(|p| fs::read(p).unwrap()), before);
+    assert!(!output.join("level.dat").exists());
+    let bytes = fs::read(output.join(&relative)).unwrap();
+    assert_eq!(&bytes[..index * 4], &before[3][..index * 4]);
+    assert_eq!(
+        &bytes[index * 4 + 4..before[3].len()],
+        &before[3][index * 4 + 4..]
+    );
+    let patched = region::Region::open(&output.canonicalize().unwrap(), &output.join(&relative))
+        .unwrap()
+        .chunk_version(index, horizon_core::version::DATA_VERSION)
+        .unwrap();
+    let updated = block_entity(&patched, POS).unwrap();
+    assert_eq!(string(updated, "id").unwrap(), "lootr:personal_loot");
+    assert_eq!(updated.get("lootr_table_seed"), Some(&Tag::Long(SEED)));
+    assert_eq!(updated.get("lootr_refresh_at"), Some(&Tag::Long(1480)));
+    assert_eq!(updated.get("lootr_decay_at"), Some(&Tag::Long(1230)));
+    assert!(updated.get("Items").is_none());
+    let owner = |id| updated.get(&format!("lootr_player_{id:032x}")).unwrap();
+    assert_eq!(owner(11), &Tag::compound([] as [(&str, Tag); 0]));
+    assert_eq!(
+        int(
+            owner(22).get("7").unwrap().get("components").unwrap(),
+            "minecraft:damage"
+        ),
+        Ok(37)
+    );
+    let neighbor = [POS[0] - 1, POS[1], POS[2]];
+    assert_eq!(
+        block_state::at(&patched, neighbor).unwrap(),
+        &text("minecraft:chest")
+    );
+    assert_eq!(
+        list(block_entity(&patched, neighbor).unwrap(), "Items").unwrap(),
+        &[item(2)]
+    );
+    assert!(build_region_overlay(&source.0, &dest.0, &output, io::sink()).is_err());
+    assert_eq!(fs::read(output.join(&relative)).unwrap(), bytes);
+}
+
+#[test]
+fn region_overlay_refuses_the_wrong_or_already_migrated_destination() {
+    let holder = block("lootr:lootr_chest", ID, SEED);
+    let source = staging_world(vec![inventory(11, None)], holder.clone());
+    let temp = Scratch::new();
+    for (wrong, error) in [
+        (block("lootr:lootr_chest", ID + 2, SEED), "UUID mismatch"),
+        (block("lootr:personal_loot", ID, SEED), "already contains"),
+        (block("minecraft:chest", ID, SEED), "UUID mismatch"),
+    ] {
+        let world = upgraded_world(vec![wrong], 1230);
+        let output = temp.0.join("overlay");
+        let error_actual =
+            build_region_overlay(&source.0, &world.0, &output, io::sink()).unwrap_err();
+        assert!(error_actual.contains(error), "{error_actual}");
+        assert!(!output.exists());
+    }
+    let dest = upgraded_world(vec![holder], 1230);
+    assert!(build_region_overlay(&source.0, &dest.0, &dest.0.join("overlay"), io::sink()).is_err());
+    assert!(!dest.0.join("overlay").exists());
+    assert!(
+        build_region_overlay(&source.0, &source.0, &temp.0.join("overlay"), io::sink()).is_err()
+    );
+}
+
 #[test]
 fn stages_separate_owner_payloads_and_does_not_bake_in_the_source_clock() {
     let world = staging_world(

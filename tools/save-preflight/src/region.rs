@@ -17,14 +17,14 @@ const DIMENSIONS: [(&str, &str); 3] = [
 const SECTOR: u64 = 4096;
 const CELLS: usize = 32 * 32;
 
-struct Region {
+pub(super) struct Region {
     file: File,
     origin: [i32; 2],
     entries: [Option<(u64, u64)>; CELLS],
 }
 
 impl Region {
-    fn open(world: &Path, path: &Path) -> Result<Self> {
+    pub(super) fn open(world: &Path, path: &Path) -> Result<Self> {
         let [rx, rz] = region_pos(path)?;
         let origin = [rx, rz].map(|n| n.checked_mul(32));
         let [Some(x), Some(z)] = origin else {
@@ -63,6 +63,10 @@ impl Region {
     }
 
     fn chunk(&mut self, index: usize) -> Result<Tag> {
+        self.chunk_version(index, VERSION)
+    }
+
+    pub(super) fn chunk_version(&mut self, index: usize, version: i32) -> Result<Tag> {
         let (offset, span) = self.entries[index].ok_or("missing region chunk")?;
         self.file.seek(SeekFrom::Start(offset)).map_err(io_err)?;
         let mut header = [0; 5];
@@ -80,13 +84,19 @@ impl Region {
             _ => return Err("unsupported Anvil compression or external chunk".into()),
         }?;
         let [x, z] = self.origin;
-        if int(&chunk, "DataVersion")? != VERSION
+        if int(&chunk, "DataVersion")? != version
             || int(&chunk, "xPos")? != x + (index % 32) as i32
             || int(&chunk, "zPos")? != z + (index / 32) as i32
         {
             return Err("chunk version or position mismatch".into());
         }
         Ok(chunk)
+    }
+
+    pub(super) fn copy_to(&mut self, mut output: impl Write) -> Result<()> {
+        self.file.rewind().map_err(io_err)?;
+        io::copy(&mut self.file, &mut output).map_err(io_err)?;
+        Ok(())
     }
 }
 
@@ -111,17 +121,19 @@ fn region_pos(path: &Path) -> Result<[i32; 2]> {
 }
 
 pub(super) fn locate(world: &Path, claim: &Claim) -> Result<Tag> {
+    let (relative, index) = address(&claim.dimension, claim.pos)?;
+    Region::open(world, &world.join(relative))?.chunk(index)
+}
+
+pub(super) fn address(dimension: &str, [x, _, z]: [i32; 3]) -> Result<(PathBuf, usize)> {
     let (_, dir) = DIMENSIONS
         .iter()
-        .find(|(d, _)| *d == claim.dimension)
+        .find(|(d, _)| *d == dimension)
         .ok_or("unsupported custom dimension")?;
-    let [x, _, z] = claim.pos;
     let (cx, cz) = (x.div_euclid(16), z.div_euclid(16));
-    let path = world
-        .join(dir)
-        .join(format!("r.{}.{}.mca", cx.div_euclid(32), cz.div_euclid(32)));
+    let path = Path::new(dir).join(format!("r.{}.{}.mca", cx.div_euclid(32), cz.div_euclid(32)));
     let index = (cx.rem_euclid(32) + 32 * cz.rem_euclid(32)) as usize;
-    Region::open(world, &path)?.chunk(index)
+    Ok((path, index))
 }
 
 fn files(world: &Path, path: &Path) -> Result<Vec<PathBuf>> {

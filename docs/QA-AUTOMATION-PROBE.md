@@ -43,9 +43,36 @@ the item types, UUIDs, or inventory contents.
 
 This tests the public item-consumer contract, including the Horizon bulk
 adapter over sided slots. It is not a sandbox for trusted server mods that
-can call the raw block-entity NBT API, and it is not a LAN packet capture.
-Lootr registers no update-tag callback and queues no client fields, so the
-pinned encoder has no claim data to publish through that route. A separate
-guest packet fixture should check chunk loads and later updates while loot is
-taken and after restart. Java Create, Jade, and Sherds are not Horizon
-capability consumers and are not exercised by this probe.
+can call the raw block-entity NBT API. Java Create, Jade, and Sherds are not
+Horizon capability consumers and are not exercised by this probe.
+
+## Guest block-entity synchronization
+
+Install the same probe on the host and on the **remote guest**. The probe
+listens to accepted block-entity tags after decoding. It stores only flags
+and never logs or retains the tags, private items, or UUIDs. It does not
+capture menu traffic, wire bytes, or malformed packets dropped by the host.
+Current Lootr publishes no block-entity tag fields, so the expected result
+for its blocks is no accepted nonempty tag. A golden control block proves
+both tested routes are active instead of assuming silence means isolation.
+
+1. In a disposable world, the host places
+   `/setblock <pos> lootr_storage_probe:sync_control` beside the Lootr target,
+   in the **same chunk**. Start the guest well outside that chunk. On the
+   guest run `/lootr-packet-probe reset`, then approach until both blocks
+   render. The guest's `/lootr-packet-probe report` is initially inconclusive.
+2. While the guest can see both blocks, the host runs
+   `/lootr-packet-pulse <control-pos>`. It queues a sync of the control's
+   fixed, harmless marker. The guest report must now say both control
+   routes were seen. If it remains inconclusive, fix the control
+   setup before drawing any privacy conclusion.
+3. With the guest still watching, the host creates a claim and takes
+   its item. The guest's report must not flip to failure. Repeat with a
+   guest claim and separate inventories, and have the guest unload and
+   revisit the chunk to inspect the saved-claim load route. Probe server
+   storage and count item totals using the steps above.
+4. Save and restart before both players reopen existing claims. Repeat
+   from step 1's reset and out-of-range position, then compare the report
+   and item counts. Use screenshots or plain pass/fail results, not NBT
+   dumps. A pass covers accepted block-entity sync tags for this fixture,
+   not all network packet types or every third-party integration.

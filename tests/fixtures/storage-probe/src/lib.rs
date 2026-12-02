@@ -1,7 +1,10 @@
 use api::{
-    BlockEntityItemError, Command, CommandArgumentValue, Direction, Flow, Hooks, ITEMS, LevelRef,
-    RegisterCommandsEvent, RunModCommandEvent, STORAGE, ServerHost, StoragePage, Text,
+    BlockEntityItemError, ClientHost, Command, CommandArgumentValue, CommandEvent, Direction, Flow,
+    Hooks, ITEMS, LevelRef, RegisterClientCommandsEvent, RegisterCommandsEvent, Registrar,
+    RegistrationContext, RunModCommandEvent, STORAGE, ServerHost, StoragePage, Text,
 };
+
+mod packets;
 use mod_api as api;
 
 const SIDES: [Option<Direction>; 7] = [
@@ -104,14 +107,43 @@ fn probe_exports(
 }
 
 #[derive(Default)]
-struct Fixture;
+struct Fixture(packets::Shared);
 
 #[api::horizon_mod]
 impl Hooks for Fixture {
+    fn register(&self, registrar: &mut dyn Registrar, _: &RegistrationContext) {
+        packets::register(registrar, &self.0);
+    }
+
     fn register_commands(&self, _: &mut dyn ServerHost, event: &mut RegisterCommandsEvent<'_>) {
-        event
-            .commands
-            .push(Command::op("lootr-storage-probe <pos:block_pos>", 2));
+        event.commands.extend([
+            Command::op("lootr-storage-probe <pos:block_pos>", 2),
+            Command::op("lootr-packet-pulse <pos:block_pos>", 2),
+        ]);
+    }
+
+    fn register_client_commands(
+        &self,
+        _: &mut dyn ClientHost,
+        event: &mut RegisterClientCommandsEvent<'_>,
+    ) {
+        event.commands.extend([
+            Command::new("lootr-packet-probe reset"),
+            Command::new("lootr-packet-probe report"),
+        ]);
+    }
+
+    fn command(&self, host: &mut dyn ClientHost, event: &mut CommandEvent<'_>) -> Flow {
+        let line = match event.command {
+            "lootr-packet-probe reset" => {
+                *self.0.lock().unwrap() = packets::Evidence::default();
+                "Lootr fixture observations cleared."
+            }
+            "lootr-packet-probe report" => self.0.lock().unwrap().report(),
+            _ => return Flow::Continue,
+        };
+        let _ = host.chat_line(Text::literal(line));
+        Flow::Cancel
     }
 
     fn run_mod_command(
@@ -119,7 +151,8 @@ impl Hooks for Fixture {
         host: &mut dyn ServerHost,
         event: &mut RunModCommandEvent<'_>,
     ) -> Flow {
-        if event.command.literals != ["lootr-storage-probe"] {
+        let pulse = event.command.literals == ["lootr-packet-pulse"];
+        if !pulse && event.command.literals != ["lootr-storage-probe"] {
             return Flow::Continue;
         }
         let result = (|| {
@@ -133,13 +166,27 @@ impl Hooks for Fixture {
             if level.dimension() != event.command.dimension {
                 return Err("target is not in command dimension".into());
             }
-            probe(host, level, *pos)
+            if pulse {
+                if !level.in_place(host)
+                    || !level.is_loaded(host, *pos)
+                    || level
+                        .block(host, *pos)
+                        .is_none_or(|block| block.id(host) != packets::CONTROL)
+                    || host.block_entity(level, *pos).is_none()
+                {
+                    return Err("pulse requires a loaded fixture sync-control block".into());
+                }
+                host.block_entity_sync(*pos);
+                Ok("Fixture sync-control update queued.")
+            } else {
+                probe(host, level, *pos).map(|expected| match expected {
+                    Expected::Private => "PASS: no shared Lootr storage on any face",
+                    Expected::VanillaControl => "PASS: vanilla control exposes its one shared item",
+                })
+            }
         })();
         let line = match result {
-            Ok(Expected::Private) => "PASS: no shared Lootr storage on any face".into(),
-            Ok(Expected::VanillaControl) => {
-                "PASS: vanilla control exposes its one shared item".into()
-            }
+            Ok(message) => message.into(),
             Err(reason) => format!("FAIL: {reason}"),
         };
         let _ = host.commands().feedback(Text::literal(line));

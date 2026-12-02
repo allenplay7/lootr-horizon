@@ -274,6 +274,154 @@ fn two_player_dry_run_joins_the_anvil_block_and_does_not_write() {
     assert!(output.contains("matched=1 blocked=1 timer_files=2 planned_timers=1"));
 }
 
+fn staging_world(inventories: Vec<Tag>, entity: Tag) -> Scratch {
+    let world = Scratch::new();
+    gzip(
+        &world.0.join("level.dat"),
+        Tag::compound([("Data", level_data())]),
+    );
+    gzip(
+        &world.0.join(format!("data/lootr/{}.dat", uuid_key(ID))),
+        claim_file(inventories),
+    );
+    write_region(&world.0.join("region/r.-1.-1.mca"), chunk_tag(vec![entity]));
+    world
+}
+
+#[test]
+fn stages_separate_owner_payloads_and_does_not_bake_in_the_source_clock() {
+    let world = staging_world(
+        vec![inventory(11, None), inventory(22, Some(vec![item(7)]))],
+        block("lootr:lootr_chest", ID, SEED),
+    );
+    let refresh = world.0.join("data/lootr/ticking/refresh/f0.dat");
+    let decay = world.0.join("data/lootr/ticking/decay/f0.dat");
+    gzip(
+        &refresh,
+        timer_file(
+            Some("f0"),
+            vec![timer_row(ID, Tag::Long(SOURCE_TIME + 250))],
+        ),
+    );
+    gzip(
+        &decay,
+        timer_file(Some("f0"), vec![timer_row(ID, Tag::Long(SOURCE_TIME - 3))]),
+    );
+    let files = [
+        world.0.join("level.dat"),
+        world.0.join(format!("data/lootr/{}.dat", uuid_key(ID))),
+        world.0.join("region/r.-1.-1.mca"),
+        refresh,
+        decay,
+    ];
+    let before = files.clone().map(|p| fs::read(p).unwrap());
+    let dest = Scratch::new();
+    let output = dest.0.join("fixture.lootr-stage");
+    let mut report = Vec::new();
+    assert!(stage_claims(&world.0, &output, &mut report).unwrap());
+    let log = String::from_utf8(report).unwrap();
+    assert!(!log.contains("diamond_pickaxe"), "{log}");
+    assert!(!log.contains("lootr_player_"), "{log}");
+    let contents = fs::read(&output).unwrap();
+    let stage = read_nbt(contents.as_slice()).unwrap();
+    assert_eq!(int(&stage, "format"), Ok(1));
+    assert_eq!(
+        string(&stage, "owner_keys").unwrap(),
+        "java_player_uuids_unverified"
+    );
+    let [record] = list(&stage, "containers").unwrap() else {
+        panic!("expected exactly the verified container");
+    };
+    assert_eq!(record.get("source_lootr_id"), Some(&tag_uuid(ID)));
+    assert_eq!(record.get("refresh_in"), Some(&Tag::Long(250)));
+    assert_eq!(record.get("decay_in"), Some(&Tag::Long(0)));
+    assert_eq!(string(record, "dimension").unwrap(), "minecraft:overworld");
+    assert!(
+        string(record, "state")
+            .unwrap()
+            .ends_with("waterlogged=true]")
+    );
+    let block = record.get("block_entity").unwrap();
+    assert_eq!(string(block, "id").unwrap(), "lootr:personal_loot");
+    assert_eq!(int(block, "x"), Ok(POS[0]));
+    assert_eq!(int(block, "y"), Ok(POS[1]));
+    assert_eq!(int(block, "z"), Ok(POS[2]));
+    assert_eq!(block.get("lootr_table"), Some(&text(TABLE)));
+    assert_eq!(block.get("lootr_table_seed"), Some(&Tag::Long(SEED)));
+    assert!(block.get("Items").is_none());
+    assert!(block.get("lootr_refresh_at").is_none());
+    for (id, expected_slots) in [(11, 0), (22, 1)] {
+        let key = format!("lootr_player_{id:032x}");
+        let Some(Tag::Compound(slots)) = block.get(&key) else {
+            panic!("owner is missing");
+        };
+        assert_eq!(slots.len(), expected_slots);
+    }
+    let stack = block
+        .get(&format!("lootr_player_{:032x}", 22))
+        .unwrap()
+        .get("7")
+        .unwrap();
+    assert_eq!(string(stack, "id").unwrap(), "minecraft:diamond_pickaxe");
+    assert_eq!(int(stack, "count"), Ok(1));
+    assert_eq!(
+        int(stack.get("components").unwrap(), "minecraft:damage"),
+        Ok(37)
+    );
+    assert!(stack.get("Slot").is_none());
+    assert!(stage_claims(&world.0, &output, io::sink()).is_err());
+    assert_eq!(fs::read(output).unwrap(), contents);
+    assert_eq!(files.map(|p| fs::read(p).unwrap()), before);
+}
+
+#[test]
+fn staging_refuses_unsafe_outputs_and_nonportable_item_metadata() {
+    let base = block("lootr:lootr_chest", ID, SEED);
+    let world = staging_world(vec![inventory(11, None)], base.clone());
+    let inside = world.0.join("fixture.lootr-stage");
+    assert!(stage_claims(&world.0, &inside, io::sink()).is_err());
+    assert!(!inside.exists());
+    let dest = Scratch::new();
+    let wrong_type = dest.0.join("fixture.dat");
+    assert!(stage_claims(&world.0, &wrong_type, io::sink()).is_err());
+    assert!(!wrong_type.exists());
+
+    let mut unsupported = item(7);
+    *unsupported.get_mut("components").unwrap() =
+        Tag::compound([("minecraft:custom_name", text("old component to fix"))]);
+    let world = staging_world(vec![inventory(11, Some(vec![unsupported]))], base);
+    assert!(audit(&world.0, io::sink()).unwrap());
+    let output = dest.0.join("fixture.lootr-stage");
+    let mut log = Vec::new();
+    assert!(!stage_claims(&world.0, &output, &mut log).unwrap());
+    assert!(!output.exists());
+    let log = String::from_utf8(log).unwrap();
+    assert!(
+        log.contains("item components need host data-fixing"),
+        "{log}"
+    );
+    assert!(!log.contains("old component to fix"), "{log}");
+}
+
+#[test]
+fn staging_withholds_even_a_valid_record_if_reverse_validation_later_fails() {
+    let base = block("lootr:lootr_chest", ID, SEED);
+    let world = staging_world(vec![inventory(11, None)], base.clone());
+    write_region(
+        &world.0.join("DIM1/region/r.-1.-1.mca"),
+        chunk_tag(vec![base]),
+    );
+    let dest = Scratch::new();
+    let output = dest.0.join("fixture.lootr-stage");
+    let mut log = Vec::new();
+    assert!(!stage_claims(&world.0, &output, &mut log).unwrap());
+    assert!(!output.exists());
+    assert!(
+        String::from_utf8(log).unwrap().contains("MATCH"),
+        "the verified record alone was not enough"
+    );
+}
+
 #[test]
 fn detects_a_copied_container_without_counting_ordinary_storage() {
     let world = Scratch::new();

@@ -3,8 +3,10 @@
 This tool checks a **stopped copy** of a Java Minecraft 1.21.1 world against the
 Lootr save layout at upstream revision `fef3d548482ce08ba43fa9acaeaac71bc842e9ed`.
 It never edits a save, generates loot, imports claims, or makes a copy safe
-to open in Horizon. Keep the original untouched. Do not open the Java
-source in Horizon as a migration test.
+to open in Horizon. The default invocation is read-only. An explicit staging
+mode can write a new standalone bundle outside the source world. Keep
+the original untouched. Do not open the Java source in Horizon as a
+migration test.
 
 From this repository with the pinned Rust toolchain and Python 3.12:
 
@@ -37,6 +39,36 @@ inventory contents.
   matched container. Cleared `-1` entries are ignored. Exit 2 means an
   invalid invocation or unreadable/unsupported world. None of these exits
   writes a world or certifies that every block or entity was inspected.
+
+## Stage a small fixture for the future writer
+
+Use this only on a stopped disposable world with Java team loot known to be
+disabled. The saved keys do not distinguish individual player UUIDs from
+team-derived UUIDs and are not verified against Horizon identities.
+
+```powershell
+cargo run --locked --manifest-path tools/save-preflight/Cargo.toml -- --stage-player-claims "C:\Path\To\Stopped Java World Copy" "C:\Path\To\Private Fixtures\test.lootr-stage"
+```
+
+The tool runs both directions of the audit before it writes anything. It
+refuses an existing output or an output inside the source world. The new
+binary NBT bundle contains **private claim items and owner keys**. Keep it
+in a private directory and do not attach it to an issue or put it in a
+game save. It has no importer. The CLI report remains redacted.
+
+Each staged record contains the verified source UUID, dimension, position
+and proposed block state, along with a Horizon-shaped `lootr:personal_loot`
+block-entity payload. Depleted claims remain empty saved compounds rather
+than being dropped. Table IDs and signed seeds are preserved, and timer
+values remain offsets until a writer can rebase them on destination time.
+
+Staging accepts plain emeralds, diamonds, gold or iron ingots, coal, and
+diamond pickaxes with at most their integer damage component. Named or
+otherwise custom block payloads, other items and component patches need a
+destination mapping and are refused, even if the read-only audit can
+count them. Any refusal blocks the entire output. This limited payload
+is not a substitute for the pinned host's item data upgrades or registry
+checks.
 
 ## Scope and remaining migration work
 

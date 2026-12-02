@@ -8,6 +8,7 @@ use std::process::ExitCode;
 
 mod block_state;
 mod region;
+mod stage;
 mod timers;
 
 const VERSION: i32 = 3955;
@@ -205,11 +206,11 @@ fn parse_claim(root: &Tag, relative: &Path) -> Result<Claim> {
     })
 }
 
-fn verify_block(chunk: &Tag, claim: &Claim) -> Result<String> {
+fn block_entity(chunk: &Tag, position: [i32; 3]) -> Result<&Tag> {
     let mut rows = list(chunk, "block_entities")?.iter().filter(|b| {
         ["x", "y", "z"]
             .iter()
-            .zip(claim.pos)
+            .zip(position)
             .all(|(axis, n)| int(b, axis) == Ok(n))
     });
     let block = rows
@@ -218,6 +219,11 @@ fn verify_block(chunk: &Tag, claim: &Claim) -> Result<String> {
     if rows.next().is_some() {
         return Err("duplicate block entities at the saved position".into());
     }
+    Ok(block)
+}
+
+fn verify_block(chunk: &Tag, claim: &Claim) -> Result<String> {
+    let block = block_entity(chunk, claim.pos)?;
     let kind = string(block, "id")?;
     if kind == "lootr:personal_loot" || block.get("lootr_table").is_some() {
         return Err("already contains a Horizon Lootr payload".into());
@@ -264,7 +270,15 @@ fn discover(dir: &Path, depth: usize, files: &mut Vec<PathBuf>) -> Result<()> {
     Ok(())
 }
 
-fn audit(world: &Path, mut out: impl Write) -> Result<bool> {
+fn audit(world: &Path, out: impl Write) -> Result<bool> {
+    audit_with(world, out, None)
+}
+
+fn audit_with(
+    world: &Path,
+    mut out: impl Write,
+    mut stage: Option<&mut stage::Stage>,
+) -> Result<bool> {
     let world = world.canonicalize().map_err(io_err)?;
     let level = saved(&world, &world.join("level.dat"))?;
     let level = level.get("Data").ok_or("missing world data")?;
@@ -309,16 +323,20 @@ fn audit(world: &Path, mut out: impl Write) -> Result<bool> {
             metadata += 1;
             continue;
         }
-        let report = saved(&world, &file)
-            .and_then(|root| parse_claim(&root, relative))
-            .and_then(|claim| {
-                let state = verify_block(&region::locate(&world, &claim)?, &claim)?;
-                Ok((claim, state))
-            });
+        let report = saved(&world, &file).and_then(|root| {
+            let claim = parse_claim(&root, relative)?;
+            let chunk = region::locate(&world, &claim)?;
+            let state = verify_block(&chunk, &claim)?;
+            if stage.is_some() {
+                stage::validate_block(block_entity(&chunk, claim.pos)?)?;
+            }
+            Ok((claim, state, root))
+        });
         match report {
-            Ok((c, state)) => {
+            Ok((c, state, root)) => {
                 matched += 1;
                 matches.insert((c.dimension.clone(), c.pos, c.id));
+                let deadlines: Vec<_> = timers.take_for(c.id).collect();
                 let [claims, empty, stacks] = c.counts;
                 write!(
                     out,
@@ -326,11 +344,17 @@ fn audit(world: &Path, mut out: impl Write) -> Result<bool> {
                     c.dimension, c.pos, c.table, c.seed
                 )
                 .map_err(io_err)?;
-                for (kind, ticks) in timers.take_for(c.id) {
+                for (kind, ticks) in &deadlines {
                     planned_timers += 1;
                     write!(out, " {}={ticks}", kind.name()).map_err(io_err)?;
                 }
                 writeln!(out).map_err(io_err)?;
+                if let Some(destination) = stage.as_deref_mut()
+                    && let Err(reason) = destination.add(&root, &c, &state, &deadlines)
+                {
+                    blocked += 1;
+                    writeln!(out, "BLOCKED {}: {reason}", relative.display()).map_err(io_err)?;
+                }
             }
             Err(reason) => {
                 blocked += 1;
@@ -359,23 +383,44 @@ fn audit(world: &Path, mut out: impl Write) -> Result<bool> {
     Ok(matched > 0 && blocked == 0)
 }
 
+fn stage_claims(world: &Path, output: &Path, mut out: impl Write) -> Result<bool> {
+    let mut staged = stage::Stage::default();
+    if !audit_with(world, &mut out, Some(&mut staged))? {
+        return Ok(false);
+    }
+    staged.finish(world, output)?;
+    writeln!(
+        out,
+        "Wrote a private, inert staging bundle. No world was modified."
+    )
+    .map_err(io_err)?;
+    Ok(true)
+}
+
 fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1);
-    match (args.next(), args.next()) {
-        (Some(arg), None) if arg == "--help" => {
+    let result = match (args.next(), args.next(), args.next(), args.next()) {
+        (Some(arg), None, None, None) if arg == "--help" => {
             println!("Usage: lootr-save-preflight <stopped Java 1.21.1 world copy>");
-            ExitCode::SUCCESS
+            println!(
+                "       lootr-save-preflight --stage-player-claims <world copy> <new .lootr-stage file>"
+            );
+            return ExitCode::SUCCESS;
         }
-        (Some(path), None) => match audit(Path::new(&path), io::stdout().lock()) {
-            Ok(true) => ExitCode::SUCCESS,
-            Ok(false) => 1.into(),
-            Err(reason) => {
-                eprintln!("Preflight refused: {reason}");
-                2.into()
-            }
-        },
+        (Some(path), None, None, None) => audit(Path::new(&path), io::stdout().lock()),
+        (Some(mode), Some(path), Some(output), None) if mode == "--stage-player-claims" => {
+            stage_claims(Path::new(&path), Path::new(&output), io::stdout().lock())
+        }
         _ => {
-            eprintln!("Expected one world folder. Use --help for usage.");
+            eprintln!("Invalid arguments. Use --help for usage.");
+            return 2.into();
+        }
+    };
+    match result {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => 1.into(),
+        Err(reason) => {
+            eprintln!("Preflight refused: {reason}");
             2.into()
         }
     }

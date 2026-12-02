@@ -1,0 +1,239 @@
+//! Build inert Horizon block-entity payloads. This never rewrites a chunk.
+use super::{Claim, LIMIT, Result, VERSION, int, io_err, list, string, timers::Kind, uuid};
+use horizon_core::nbt::{Compound, Limits, NamedTag, Tag, write_named};
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::Path;
+
+const HORIZON: &str = "0b14f8acfd97fa2c750e42795249dcc981178ca4";
+const FORMAT: i32 = 1;
+const MAX_CONTAINERS: usize = 2048;
+const MAX_OWNERS: usize = 4096;
+const MAX_STACKS: usize = 16384;
+
+pub(super) fn validate_block(block: &Tag) -> Result<()> {
+    let Tag::Compound(fields) = block else {
+        return Err("invalid source block entity".into());
+    };
+    for (key, value) in fields {
+        let accepted = match key.to_string_lossy().as_str() {
+            "id" | "x" | "y" | "z" | "LootrId" | "LootTable" | "LootTableSeed" | "Items" => true,
+            "keepPacked"
+            | "LootrHasBeenOpened"
+            | "LootrClientRefreshing"
+            | "LootrClientDecaying" => matches!(value, Tag::Byte(0 | 1)),
+            "LootrOpeners" => matches!(value, Tag::List(_)),
+            "components" => matches!(value, Tag::Compound(parts) if parts.is_empty()),
+            _ => false,
+        };
+        if !accepted {
+            return Err("block metadata needs a destination mapping before staging".into());
+        }
+    }
+    Ok(())
+}
+
+#[derive(Default)]
+pub(super) struct Stage {
+    containers: Vec<Tag>,
+    owners: usize,
+    stacks: usize,
+}
+
+impl Stage {
+    pub(super) fn add(
+        &mut self,
+        root: &Tag,
+        claim: &Claim,
+        state: &str,
+        deadlines: &[(Kind, i64)],
+    ) -> Result<()> {
+        let [owners, _, stacks] = claim.counts;
+        if self.containers.len() >= MAX_CONTAINERS
+            || self.owners.saturating_add(owners) > MAX_OWNERS
+            || self.stacks.saturating_add(stacks) > MAX_STACKS
+        {
+            return Err("staging limits exceeded; no bundle was written".into());
+        }
+        let data = root.get("data").ok_or("missing Java claim")?;
+        let [x, y, z] = claim.pos;
+        let mut payload = Compound::from([
+            ("id".into(), Tag::String("lootr:personal_loot".into())),
+            ("x".into(), Tag::Int(x)),
+            ("y".into(), Tag::Int(y)),
+            ("z".into(), Tag::Int(z)),
+            (
+                "lootr_table".into(),
+                Tag::String(claim.table.as_str().into()),
+            ),
+            ("lootr_table_seed".into(), Tag::Long(claim.seed)),
+        ]);
+        for row in list(data, "inventories")? {
+            let id = uuid(row.get("uuid"))?;
+            let chest = row.get("chest").ok_or("missing Java inventory")?;
+            let Tag::Compound(inventory) = chest else {
+                return Err("not a plain Java inventory".into());
+            };
+            if inventory
+                .keys()
+                .any(|field| field.to_string_lossy() != "Items")
+            {
+                return Err("unknown private inventory field".into());
+            }
+            let mut slots = Compound::new();
+            if chest.get("Items").is_some() {
+                for item in list(chest, "Items")? {
+                    let Some(Tag::Byte(slot @ 0..=26)) = item.get("Slot") else {
+                        return Err("invalid Java slot".into());
+                    };
+                    let key = slot.to_string();
+                    if slots
+                        .insert(key.as_str().into(), portable_stack(item)?)
+                        .is_some()
+                    {
+                        return Err("duplicate private slot while staging".into());
+                    }
+                }
+            }
+            let key = format!("lootr_player_{id:032x}");
+            if payload
+                .insert(key.as_str().into(), Tag::Compound(slots))
+                .is_some()
+            {
+                return Err("duplicate private owner while staging".into());
+            }
+        }
+        let mut record = Compound::from([
+            (
+                "dimension".into(),
+                Tag::String(claim.dimension.as_str().into()),
+            ),
+            ("state".into(), Tag::String(state.into())),
+            (
+                "source_lootr_id".into(),
+                data.get("uuid")
+                    .ok_or("missing verified source UUID")?
+                    .clone(),
+            ),
+            ("block_entity".into(), Tag::Compound(payload)),
+        ]);
+        // The writer must rebase these on the destination clock. A due timer
+        // keeps zero, not the sentinel for a canceled timer.
+        for &(kind, ticks) in deadlines {
+            record.insert(kind.name().into(), Tag::Long(ticks));
+        }
+        self.containers.push(Tag::Compound(record));
+        self.owners += owners;
+        self.stacks += stacks;
+        Ok(())
+    }
+
+    pub(super) fn finish(self, source_world: &Path, output: &Path) -> Result<()> {
+        let tag = Tag::compound([
+            ("format", Tag::Int(FORMAT)),
+            ("source_data_version", Tag::Int(VERSION)),
+            ("horizon_revision", Tag::String(HORIZON.into())),
+            (
+                "owner_keys",
+                Tag::String("java_player_uuids_unverified".into()),
+            ),
+            ("containers", Tag::List(self.containers)),
+        ]);
+        let bytes = write_named(
+            &NamedTag {
+                name: "LootrStaging".into(),
+                tag,
+            },
+            Limits {
+                max_bytes: LIMIT,
+                max_depth: 32,
+                ..Limits::default()
+            },
+        )
+        .map_err(|e| e.to_string())?;
+        create_bundle(source_world, output, &bytes)
+    }
+}
+
+/// Explicitly retain only stable, independently understood vanilla shapes.
+/// Everything else needs the pinned host's item DataFixer and registry check.
+fn portable_stack(item: &Tag) -> Result<Tag> {
+    let Tag::Compound(fields) = item else {
+        return Err("invalid scoped item stack".into());
+    };
+    if fields.keys().any(|k| {
+        !matches!(
+            k.to_string_lossy().as_str(),
+            "Slot" | "id" | "count" | "components"
+        )
+    }) {
+        return Err("unknown Java item field".into());
+    }
+    let id = string(item, "id")?;
+    let count = int(item, "count")?;
+    let limit = match id.as_str() {
+        "minecraft:emerald"
+        | "minecraft:diamond"
+        | "minecraft:gold_ingot"
+        | "minecraft:iron_ingot"
+        | "minecraft:coal" => 64,
+        "minecraft:diamond_pickaxe" => 1,
+        _ => return Err("item needs host data-fixing or registry resolution".into()),
+    };
+    if !(1..=limit).contains(&count) {
+        return Err("item count exceeds the supported vanilla stack limit".into());
+    }
+    let mut stack = Compound::from([
+        ("id".into(), Tag::String(id.as_str().into())),
+        ("count".into(), Tag::Int(count)),
+    ]);
+    if let Some(components) = item.get("components") {
+        let Tag::Compound(patch) = components else {
+            return Err("invalid item component patch".into());
+        };
+        if !patch.is_empty() {
+            if id != "minecraft:diamond_pickaxe"
+                || patch.len() != 1
+                || !matches!(components.get("minecraft:damage"), Some(Tag::Int(0..=1560)))
+            {
+                return Err("item components need host data-fixing".into());
+            }
+            stack.insert("components".into(), components.clone());
+        }
+    }
+    Ok(Tag::Compound(stack))
+}
+
+fn create_bundle(source: &Path, output: &Path, bytes: &[u8]) -> Result<()> {
+    if output.extension().and_then(|s| s.to_str()) != Some("lootr-stage") {
+        return Err("choose a new output ending in .lootr-stage".into());
+    }
+    let parent = output
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let parent = parent.canonicalize().map_err(io_err)?;
+    if parent.starts_with(source.canonicalize().map_err(io_err)?) {
+        return Err("staging output must be outside the source world".into());
+    }
+    let name = output
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| !n.contains(':'))
+        .ok_or("invalid output file name")?;
+    let output = parent.join(name);
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&output).map_err(io_err)?;
+    if let Err(reason) = file.write_all(bytes).and_then(|()| file.sync_all()) {
+        drop(file);
+        let _ = fs::remove_file(output);
+        return Err(io_err(reason));
+    }
+    Ok(())
+}

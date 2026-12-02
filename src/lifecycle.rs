@@ -23,6 +23,7 @@ loot_table_forced_whitelist =
 const REFRESH_AT: &str = "lootr_refresh_at";
 const DECAY_AT: &str = "lootr_decay_at";
 const GENERATION: &str = "lootr_generation";
+const COMPARATOR_POWER: &str = "lootr_comparator_power";
 
 #[derive(Clone)]
 pub struct Settings {
@@ -145,6 +146,16 @@ impl Settings {
         self.power_comparators
     }
 
+    pub fn sync_comparator_power(&self, data: &mut Compound) -> bool {
+        let key = COMPARATOR_POWER.into();
+        let power = Tag::Byte(i8::from(self.power_comparators));
+        if data.get(&key) == Some(&power) {
+            return false;
+        }
+        data.insert(key, power);
+        true
+    }
+
     pub fn allows_conversion(&self, dimension: &str, table: &str) -> bool {
         self.conversion_enabled && self.conversion.allows(dimension, table)
     }
@@ -262,6 +273,23 @@ fn set_deadline(data: &mut Compound, field: &str, now: i64, ticks: i64) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn comparator_refresh_only_marks_added_or_changed_power() {
+        let on = Settings::default();
+        let off = Settings::parse("power_comparators = false").unwrap();
+        let mut data = Compound::new();
+        crate::storage::set_inventory(&crate::api::testing::FakeHost::new(), &mut data, 1, &[])
+            .unwrap();
+        let original = data.clone();
+        assert!(on.sync_comparator_power(&mut data));
+        assert!(!on.sync_comparator_power(&mut data));
+        assert!(off.sync_comparator_power(&mut data));
+        assert!(!off.sync_comparator_power(&mut data));
+        assert!(on.sync_comparator_power(&mut data));
+        data.remove(&COMPARATOR_POWER.into());
+        assert_eq!(data, original);
+    }
 
     #[test]
     fn operator_schedules_replace_only_the_selected_deadline() {

@@ -1,13 +1,13 @@
 # Feature and integration matrix
 
-This matrix describes v0.4.2 on Horizon revision `0b14f8acfd97fa2c750e42795249dcc981178ca4` (mod API 0.2). The comparison source is Lootr's `1.21.1` branch at `fef3d548`. Minecraft versions differ, so a supported item here means the Horizon behavior was checked against the port's intended policy, not a byte-for-byte match with Java Lootr.
+This matrix describes v0.4.3 on Horizon revision `0b14f8acfd97fa2c750e42795249dcc981178ca4` (mod API 0.2). The comparison source is Lootr's `1.21.1` branch at `fef3d548`. Minecraft versions differ, so a supported item here means the Horizon behavior was checked against the port's intended policy, not a byte-for-byte match with Java Lootr.
 
 | Area | Horizon port | Evidence or next step |
 | --- | --- | --- |
 | Personal chest, trapped chest, barrel, shulker loot | Supported for unopened vanilla loot-table blocks | Native Horizon game checks of first open, repeat open, per-player isolation, and world restart; Rust storage tests. |
 | Active data-pack loot tables | Supported by table ID | See the [custom table fixture](QA-CUSTOM-LOOT.md). New conversions preserve an explicit seed as metadata, but seeded rolls, opener luck and full entity predicates remain [open](https://github.com/allenplay7/lootr-horizon/issues/5). |
 | Hopper and item capability access | Zero shared slots on converted blocks | Native Horizon checks of extraction and insertion, including after restart. |
-| Comparator output | 1 by default; 0 with `power_comparators = false` | Native Horizon comparator checks in both settings. Config reload may require a neighbor update; [tracked](https://github.com/allenplay7/lootr-horizon/issues/6). |
+| Comparator output | 1 by default; 0 with `power_comparators = false` | [Native Horizon reload fixture](QA-COMPARATOR-RELOAD.md). Ticking containers wake already placed comparators without a manual neighbor update. |
 | Trapped chest redstone | Opener count, capped at 15 | Native Horizon lamp checks for open, close, and reset. Simultaneous multiplayer viewer behavior is [tracked](https://github.com/allenplay7/lootr-horizon/issues/6). |
 | Refresh and decay | Supported for loaded blocks and overdue unloaded blocks | Native Horizon checks across deadlines, chunk return, and restart. |
 | Operator commands | Status, reset all, reset online player, reset by UUID, scheduled refresh and decay, immediate decay | Native Horizon checks of command behavior and online/offline UUID claim resets. See the [scheduled command fixture](QA-SCHEDULED-COMMANDS.md). Additional upstream commands are [tracked](https://github.com/allenplay7/lootr-horizon/issues/17). |

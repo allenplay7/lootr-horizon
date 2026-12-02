@@ -10,6 +10,7 @@ const ID: u128 = 0xf001_0000_0000_0000_0000_0000_0000_0001;
 const POS: [i32; 3] = [-17, 61, -1];
 const TABLE: &str = "minecraft:chests/simple_dungeon";
 const SEED: i64 = -4_000_000_000;
+const SOURCE_TIME: i64 = 9_000_000_000;
 
 struct Scratch(PathBuf);
 impl Scratch {
@@ -182,17 +183,37 @@ fn write_region(path: &Path, tag: Tag) {
     fs::write(path, region).unwrap();
 }
 
+fn level_data() -> Tag {
+    Tag::compound([
+        ("DataVersion", Tag::Int(VERSION)),
+        ("Time", Tag::Long(SOURCE_TIME)),
+    ])
+}
+
+fn timer_row(id: u128, value: Tag) -> Tag {
+    Tag::compound([("id", tag_uuid(id)), ("value", value)])
+}
+
+fn timer_file(name: Option<&str>, rows: Vec<Tag>) -> Tag {
+    let mut data = vec![("result", Tag::List(rows))];
+    if let Some(name) = name {
+        data.push(("cachedName", text(name)));
+    }
+    Tag::compound([
+        ("DataVersion", Tag::Int(VERSION)),
+        ("data", Tag::compound(data)),
+    ])
+}
+
 #[test]
 fn two_player_dry_run_joins_the_anvil_block_and_does_not_write() {
     let world = Scratch::new();
     let level = world.0.join("level.dat");
     let claim = world.0.join(format!("data/lootr/{}.dat", uuid_key(ID)));
-    let timer = world.0.join("data/lootr/ticking/refresh/f0.dat");
+    let refresh = world.0.join("data/lootr/ticking/refresh/f0.dat");
+    let decay = world.0.join("data/lootr/ticking/decay/f0.dat");
     let region = world.0.join("region/r.-1.-1.mca");
-    gzip(
-        &level,
-        Tag::compound([("Data", Tag::compound([("DataVersion", Tag::Int(VERSION))]))]),
-    );
+    gzip(&level, Tag::compound([("Data", level_data())]));
     gzip(
         &claim,
         claim_file(vec![
@@ -205,14 +226,27 @@ fn two_player_dry_run_joins_the_anvil_block_and_does_not_write() {
         chunk_tag(vec![block("lootr:lootr_chest", ID, SEED)]),
     );
     assert!(audit(&world.0, io::sink()).unwrap());
-    gzip(&timer, Tag::compound([("DataVersion", Tag::Int(VERSION))]));
-    let paths = [&level, &claim, &region, &timer];
+    gzip(
+        &refresh,
+        timer_file(
+            Some("f0"),
+            vec![
+                timer_row(ID, Tag::Long(SOURCE_TIME + 250)),
+                timer_row(ID + 1, Tag::Long(-1)),
+            ],
+        ),
+    );
+    gzip(
+        &decay,
+        timer_file(
+            Some("f0"),
+            vec![timer_row(ID, Tag::Long(SOURCE_TIME - 100))],
+        ),
+    );
+    let paths = [&level, &claim, &region, &refresh, &decay];
     let before = paths.map(|p| fs::read(p).unwrap());
     let mut output = Vec::new();
-    assert!(
-        !audit(&world.0, &mut output).unwrap(),
-        "timers still block import"
-    );
+    assert!(audit(&world.0, &mut output).unwrap());
     assert_eq!(paths.map(|p| fs::read(p).unwrap()), before);
     let output = String::from_utf8(output).unwrap();
     assert!(
@@ -220,11 +254,109 @@ fn two_player_dry_run_joins_the_anvil_block_and_does_not_write() {
         "{output}"
     );
     assert!(
-        output.contains("matched=1 blocked=0 timer_files=1"),
+        output.contains("matched=1 blocked=0 timer_files=2 planned_timers=2"),
         "{output}"
     );
     assert!(output.contains("state=lootr:lootr_chest[facing=east,type=single,waterlogged=true]"));
+    assert!(output.contains("refresh_in=250 decay_in=0"), "{output}");
     assert!(!output.contains("diamond_pickaxe"), "{output}");
+    assert!(!output.contains(&format!("{ID:032x}")), "{output}");
+
+    // A live timer with no matching accepted container must not silently drop.
+    gzip(
+        &decay,
+        timer_file(Some("f0"), vec![timer_row(ID + 1, Tag::Long(SOURCE_TIME))]),
+    );
+    let mut output = Vec::new();
+    assert!(!audit(&world.0, &mut output).unwrap());
+    let output = String::from_utf8(output).unwrap();
+    assert!(output.contains("1 active timer record(s) have no matched Lootr container"));
+    assert!(output.contains("matched=1 blocked=1 timer_files=2 planned_timers=1"));
+}
+
+#[test]
+fn rejects_ambiguous_timers_without_admitting_partial_bucket_data() {
+    use timers::{Kind, Timers};
+    let cases = [
+        (timer_file(Some("aa"), vec![]), "cachedName"),
+        (
+            timer_file(Some("f0"), vec![timer_row(1, Tag::Long(100))]),
+            "wrong bucket",
+        ),
+        (
+            timer_file(Some("f0"), vec![timer_row(ID, Tag::Long(-2))]),
+            "invalid timer deadline",
+        ),
+        (
+            timer_file(Some("f0"), vec![timer_row(ID, Tag::Int(100))]),
+            "invalid timer deadline",
+        ),
+        (
+            timer_file(Some("f0"), vec![timer_row(ID, Tag::Long(i64::MAX))]),
+            "exceed the Java range",
+        ),
+        (
+            timer_file(
+                Some("f0"),
+                vec![timer_row(ID, Tag::Long(100)), timer_row(ID, Tag::Long(-1))],
+            ),
+            "duplicate timer UUID",
+        ),
+    ];
+    let mut timers = Timers::default();
+    for (file, error) in cases {
+        assert!(
+            timers
+                .add(&file, Kind::Refresh, Some("f0"), &level_data())
+                .unwrap_err()
+                .contains(error)
+        );
+        assert_eq!(timers.unmatched_active(), 0);
+    }
+    let empty = Tag::compound([] as [(&str, Tag); 0]);
+    assert!(
+        timers
+            .add(
+                &timer_file(Some("f0"), vec![]),
+                Kind::Decay,
+                Some("f0"),
+                &empty
+            )
+            .unwrap_err()
+            .contains("Overworld Time")
+    );
+}
+
+#[test]
+fn empty_legacy_files_are_safe_but_live_legacy_records_are_not_mixed_in() {
+    use timers::{Kind, Timers};
+    let mut timers = Timers::default();
+    timers
+        .add(&timer_file(None, vec![]), Kind::Decay, None, &level_data())
+        .unwrap();
+    assert!(
+        timers
+            .add(
+                &timer_file(None, vec![timer_row(ID, Tag::Int(12))]),
+                Kind::Decay,
+                None,
+                &level_data()
+            )
+            .unwrap_err()
+            .contains("legacy timer records")
+    );
+    assert!(matches!(
+        Kind::identify(Path::new("Lootr-DecayData.dat")),
+        Some(Ok((Kind::Decay, None)))
+    ));
+    assert!(matches!(
+        Kind::identify(Path::new("ticking/refresh/f0.dat")),
+        Some(Ok((Kind::Refresh, Some("f0"))))
+    ));
+    assert!(matches!(
+        Kind::identify(Path::new("ticking/not_refresh/f0.dat")),
+        Some(Err(_))
+    ));
 }
 
 #[test]

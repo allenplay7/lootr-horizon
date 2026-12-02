@@ -16,8 +16,10 @@ cargo run --locked --manifest-path tools/save-preflight/Cargo.toml -- "C:\Path\T
 The final argument is the folder containing `level.dat`, `data/lootr`, and
 the Anvil `region` directory. The report shows dimension, position, table,
 signed seed, proposed Horizon block state, and aggregate claim, empty-claim,
-and stack counts. It does
-not print player UUIDs or inventory contents.
+and stack counts. It also reports any matched refresh and decay timers as
+remaining ticks from `level.dat`'s Overworld `Time` (not `DayTime`). A value of
+zero means the timer is already due. The report does not print player UUIDs or
+inventory contents.
 
 - `MATCH` means the Java saved-data record agrees with the block entity at
   its saved location on type, Lootr UUID, loot table, and seed, and the
@@ -27,10 +29,12 @@ not print player UUIDs or inventory contents.
 - `BLOCKED` means the input is missing, malformed, already has a Horizon
   Lootr payload, or uses an unsupported format. Do not discard such a
   container or re-create its loot from the table.
-- Exit 0 means at least one metadata match with no individual refusal and
-  no timer files. Exit 1 means no matches, an individual refusal, or timer
-  files that this preflight does not translate. Exit 2 means an invalid
-  invocation or unreadable/unsupported world. None of these exits writes a world.
+- Exit 0 means at least one metadata match and no detected refusal in the
+  inspected records. Exit 1 means no matches or a refusal, including malformed
+  timer buckets, populated legacy timer files, and active timers without a
+  matched container. Cleared `-1` entries are ignored. Exit 2 means an
+  invalid invocation or unreadable/unsupported world. None of these exits
+  writes a world or certifies that every block or entity was inspected.
 
 ## Scope and remaining migration work
 
@@ -46,11 +50,15 @@ preserves facing and chest waterlogging. It refuses joined chest halves
 and leaves out the Java barrel's transient `open` property, which has
 no destination equivalent. No block changes are applied.
 
-A writer still needs to resolve the proposed state in the live destination registry,
-upgrade Java item components against the pinned Horizon registries, convert
-timer deadlines from the source Overworld's clock, and handle unsupported
-entity, legacy, custom-inventory, and team cases without silently losing
-claims. It must write a separate output copy and never replace the only
+A writer still needs to resolve the proposed state in the live destination
+registry, upgrade Java item components against the pinned Horizon registries,
+and handle unsupported entity, legacy, custom-inventory, and team cases
+without silently losing claims. For a validated modern timer, it must add
+the remaining ticks to the destination server's game time using checked
+arithmetic, write the corresponding `lootr_refresh_at` or `lootr_decay_at`,
+and verify the destination settings and due-timer behavior in game. The
+pinned Horizon host uses a single game-time clock across dimensions. The
+writer must produce a separate output copy and never replace the only
 source. [#4](https://github.com/allenplay7/lootr-horizon/issues/4) stays open
 until that writer and real game verification exist.
 
@@ -58,16 +66,19 @@ until that writer and real game verification exist.
 
 The automated Rust test generates compressed Java-layout NBT and a small
 Anvil region, with two owners, a depleted claim, a damaged item, a negative
-seed, and coordinates in a negative chunk. Additional tests check Java's
-padded palette packing and refusal of ordinary block states under stale
-Lootr records. The fixture compares bytes before and after the preflight. This
-is synthetic data, not a world exported by an actual Java game.
+seed, coordinates in a negative chunk, a future refresh, and an overdue
+decay. Additional tests check Java's padded palette packing, refusal of
+ordinary block states under stale Lootr records, and invalid, legacy or
+unmatched timer data. The fixture compares bytes before and after the
+preflight. This is synthetic data, not a world exported by an actual Java game.
 
 For live validation, create a fresh 1.21.1 world with upstream Lootr at the
 reference revision. Open a table-backed Lootr chest with two distinct players,
 deplete one claim and leave a distinguishable stack in the other, then
 save and stop. Run the preflight against a separate closed copy and compare
-the count summary and seed to the original. Also create an ordinary chest
+the count summary, seed and remaining timer ticks to the original. Compute a
+future deadline relative to the stopped world's Overworld game time, and
+confirm that an overdue timer is reported as zero. Also create an ordinary chest
 and a custom reference-inventory chest to exercise the scope boundaries.
 Once a writer exists, load only its output into a disposable pinned Horizon
 instance and check both players' inventories, ordinary vanilla behavior,

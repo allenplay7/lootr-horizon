@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 mod block_state;
+mod timers;
 
 const VERSION: i32 = 3955;
 const LIMIT: usize = 32 * 1024 * 1024;
@@ -312,10 +313,8 @@ fn discover(dir: &Path, depth: usize, files: &mut Vec<PathBuf>) -> Result<()> {
 fn audit(world: &Path, mut out: impl Write) -> Result<bool> {
     let world = world.canonicalize().map_err(io_err)?;
     let level = saved(&world, &world.join("level.dat"))?;
-    let version = int(
-        level.get("Data").ok_or("missing world data")?,
-        "DataVersion",
-    )?;
+    let level = level.get("Data").ok_or("missing world data")?;
+    let version = int(level, "DataVersion")?;
     if version != VERSION {
         return Err(format!(
             "world DataVersion {version} is not {VERSION} (Java 1.21.1)"
@@ -331,16 +330,27 @@ fn audit(world: &Path, mut out: impl Write) -> Result<bool> {
     let mut files = Vec::new();
     discover(&dir, 2, &mut files)?;
     files.sort();
-    let (mut matched, mut blocked, mut timers, mut metadata) = (0, 0, 0, 0);
+    let mut timers = timers::Timers::default();
+    let (mut matched, mut blocked, mut timer_files, mut planned_timers, mut metadata) =
+        (0, 0, 0, 0, 0);
+    let mut claims = Vec::new();
     for file in files {
         let relative = file.strip_prefix(&dir).unwrap();
-        let stem = relative.file_stem().and_then(|s| s.to_str()).unwrap_or("");
-        if relative.starts_with("ticking")
-            || matches!(stem, "Lootr-DecayData" | "Lootr-RefreshData")
-        {
-            timers += 1;
-            continue;
+        if let Some(section) = timers::Kind::identify(relative) {
+            timer_files += 1;
+            let parsed = section
+                .and_then(|(kind, bucket)| timers.add(&saved(&world, &file)?, kind, bucket, level));
+            if let Err(reason) = parsed {
+                blocked += 1;
+                writeln!(out, "BLOCKED {}: {reason}", relative.display()).map_err(io_err)?;
+            }
+        } else {
+            claims.push(file);
         }
+    }
+    for file in claims {
+        let relative = file.strip_prefix(&dir).unwrap();
+        let stem = relative.file_stem().and_then(|s| s.to_str()).unwrap_or("");
         if stem.starts_with("Lootr-") || stem.starts_with("lootr-") {
             metadata += 1;
             continue;
@@ -355,12 +365,17 @@ fn audit(world: &Path, mut out: impl Write) -> Result<bool> {
             Ok((c, state)) => {
                 matched += 1;
                 let [claims, empty, stacks] = c.counts;
-                writeln!(
+                write!(
                     out,
                     "MATCH {} {:?} {} seed={} claims={claims} empty={empty} stacks={stacks} state={state}",
                     c.dimension, c.pos, c.table, c.seed
                 )
                 .map_err(io_err)?;
+                for (kind, ticks) in timers.take_for(c.id) {
+                    planned_timers += 1;
+                    write!(out, " {}={ticks}", kind.name()).map_err(io_err)?;
+                }
+                writeln!(out).map_err(io_err)?;
             }
             Err(reason) => {
                 blocked += 1;
@@ -368,8 +383,17 @@ fn audit(world: &Path, mut out: impl Write) -> Result<bool> {
             }
         }
     }
-    writeln!(out, "Read-only preflight: matched={matched} blocked={blocked} timer_files={timers} other_metadata={metadata}; no conversion performed.").map_err(io_err)?;
-    Ok(matched > 0 && blocked == 0 && timers == 0)
+    let unmatched_timers = timers.unmatched_active();
+    if unmatched_timers != 0 {
+        blocked += unmatched_timers;
+        writeln!(
+            out,
+            "BLOCKED {unmatched_timers} active timer record(s) have no matched Lootr container"
+        )
+        .map_err(io_err)?;
+    }
+    writeln!(out, "Read-only preflight: matched={matched} blocked={blocked} timer_files={timer_files} planned_timers={planned_timers} other_metadata={metadata}; no conversion performed.").map_err(io_err)?;
+    Ok(matched > 0 && blocked == 0)
 }
 
 fn main() -> ExitCode {

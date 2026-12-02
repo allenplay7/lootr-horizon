@@ -8,6 +8,7 @@ use api::{
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+mod advancements;
 mod lifecycle;
 mod storage;
 
@@ -250,6 +251,10 @@ impl Lootr {
                     notify_trapped_change(host, previous.container.level, previous.container.pos);
                 }
                 notify_trapped_change(host, container.level, container.pos);
+                if let Some(block) = container.level.block(host, container.pos) {
+                    let id = block.id(host);
+                    advancements::opened(host, player, &id);
+                }
             }
             Ok(None) => {}
             Err(()) => {

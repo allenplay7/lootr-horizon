@@ -141,6 +141,7 @@ name = "lootr-horizon"
 version = "0.4.3"
 dependencies = [
  "horizon-mod-api",
+ "serde_json",
 ]
 
 [[package]]

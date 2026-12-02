@@ -14,6 +14,8 @@ Ordinary storage and containers whose loot has already generated keep their vani
 
 Converted blocks expose zero shared item slots to hoppers and other automation. Personal loot is available only through its owner's menu. See the [feature and integration matrix](docs/PARITY.md) for tested behavior and remaining gaps.
 
+The first successful personal menu open for each supported container type earns a Lootr advancement. Its toast goes only to the opening player, with no chat announcement or gameplay reward. Existing claims can earn the advancement on reopen without receiving new loot. See the [disposable-world fixture](docs/QA-PRIVATE-ADVANCEMENTS.md).
+
 ## Operator commands
 
 These commands require operator level 2. The position is in the command's execution dimension and must refer to a loaded, converted Lootr container. They work from chat, functions, and the server console.

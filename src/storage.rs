@@ -1,4 +1,6 @@
-use crate::api::{BlockEntityRef, Compound, Host, Identifier, ItemStack, ServerHost, Tag};
+use crate::api::{
+    BlockEntityRef, Compound, EntityRef, Host, Identifier, ItemStack, PlayerRef, ServerHost, Tag,
+};
 
 pub const TABLE: &str = "lootr_table";
 pub const TITLE: &str = "lootr_title";
@@ -112,6 +114,23 @@ pub fn set_inventory(
     Ok(())
 }
 
+pub fn claim_inventory(
+    host: &mut dyn ServerHost,
+    data: &mut Compound,
+    player: PlayerRef,
+    roll: impl FnOnce(&mut dyn ServerHost, EntityRef) -> Result<Vec<ItemStack>, ()>,
+) -> Result<(Vec<Option<ItemStack>>, bool), ()> {
+    let uuid = player.uuid();
+    if has_inventory(data, uuid) {
+        return Ok((read_inventory(host, data, uuid)?, false));
+    }
+    let stacks = roll(host, player.entity())?;
+    let mut slots: Vec<_> = stacks.into_iter().take(SLOTS).map(Some).collect();
+    slots.resize_with(SLOTS, || None);
+    set_inventory(host, data, uuid, &slots)?;
+    Ok((slots, true))
+}
+
 pub fn replace(
     host: &mut dyn ServerHost,
     entity: BlockEntityRef,
@@ -128,7 +147,47 @@ pub fn replace(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::{prelude::ItemsHost, testing::FakeHost};
+    use crate::api::{
+        prelude::{EntitiesHost, ItemsHost, PlayersHost},
+        testing::FakeHost,
+    };
+
+    #[test]
+    fn only_new_claims_roll_with_their_own_opener_entity() {
+        let mut host = FakeHost::new();
+        let level = host.level("minecraft:overworld").unwrap();
+        host.players.join(11, 101, level);
+        host.players.join(22, 202, level);
+        host.players.acting = Some(11);
+        let item = Identifier::parse("minecraft:diamond").unwrap();
+        host.registries.resolve_items([item.clone()]).unwrap();
+        let item = host.item_key(&item).unwrap();
+        let first = host.player(11).unwrap();
+        let second = host.player(22).unwrap();
+        let mut data = Compound::new();
+        let (_, new) = claim_inventory(&mut host, &mut data, first, |_, opener| {
+            assert_eq!(opener, first.entity());
+            Ok(Vec::new())
+        })
+        .unwrap();
+        assert!(new);
+        assert!(claim_inventory(&mut host, &mut data, second, |_, _| Err(())).is_err());
+        assert!(!has_inventory(&data, second.uuid()));
+        let (slots, new) = claim_inventory(&mut host, &mut data, second, |_, opener| {
+            assert_eq!(opener, second.entity());
+            Ok(vec![ItemStack::of(item)])
+        })
+        .unwrap();
+        assert!(new);
+        assert_eq!(slots.iter().flatten().count(), 1);
+        let (slots, new) = claim_inventory(&mut host, &mut data, first, |_, _| {
+            panic!("an empty saved claim must not reroll")
+        })
+        .unwrap();
+        assert!(!new);
+        assert!(slots.iter().all(Option::is_none));
+        assert_eq!(claimed_players(&data), 2);
+    }
 
     #[test]
     fn personal_slots_preserve_components_and_an_empty_inventory_remains_claimed() {

@@ -1,11 +1,11 @@
 # Feature and integration matrix
 
-This matrix describes v0.4.2 on Horizon revision `0b14f8acfd97fa2c750e42795249dcc981178ca4` (mod API 0.2). The comparison source is Lootr's `1.21.1` branch at `fef3d548`. Minecraft versions differ, so a supported item here means the Horizon behavior was checked against the port's intended policy, not a byte-for-byte match with Java Lootr.
+This matrix describes v0.4.3 on Horizon revision `0b14f8acfd97fa2c750e42795249dcc981178ca4` (mod API 0.2). The comparison source is Lootr's `1.21.1` branch at `fef3d548`. Minecraft versions differ, so a supported item here means the Horizon behavior was checked against the port's intended policy, not a byte-for-byte match with Java Lootr.
 
 | Area | Horizon port | Evidence or next step |
 | --- | --- | --- |
 | Personal chest, trapped chest, barrel, shulker loot | Supported for unopened vanilla loot-table blocks | Native Horizon game checks of first open, repeat open, per-player isolation, and world restart; Rust storage tests. |
-| Active data-pack loot tables | Supported | The host rolls the table by ID at first claim. Seed and opener luck remain [open](https://github.com/allenplay7/lootr-horizon/issues/5). |
+| Active data-pack loot tables | Supported, including predicates on the opener | The host rolls by ID with the opener as `THIS_ENTITY` at first claim. The pinned `LevelRef::roll_loot` signature has no explicit seed or loot-context luck, and uses the table's sequence or the level's RNG. Those inputs remain [open](https://github.com/allenplay7/lootr-horizon/issues/5). |
 | Hopper and item capability access | Zero shared slots on converted blocks | Native Horizon checks of extraction and insertion, including after restart. |
 | Comparator output | 1 by default; 0 with `power_comparators = false` | Native Horizon comparator checks in both settings. Config reload may require a neighbor update; [tracked](https://github.com/allenplay7/lootr-horizon/issues/6). |
 | Trapped chest redstone | Opener count, capped at 15 | Native Horizon lamp checks for open, close, and reset. Simultaneous multiplayer viewer behavior is [tracked](https://github.com/allenplay7/lootr-horizon/issues/6). |
@@ -15,7 +15,7 @@ This matrix describes v0.4.2 on Horizon revision `0b14f8acfd97fa2c750e42795249dc
 | Suspicious sand or gravel, decorated pots | Pending | [Issue #3](https://github.com/allenplay7/lootr-horizon/issues/3). |
 | Personal item frames | Pending | [Issue #13](https://github.com/allenplay7/lootr-horizon/issues/13). |
 | Team-shared claims | Pending | [Issue #14](https://github.com/allenplay7/lootr-horizon/issues/14). |
-| Dimension and loot-table conversion filters | Supported on first manual open | Rust policy tests and a native Horizon blacklist, forced allowance, disable, and restart check. Structure generation policy is [still tracked](https://github.com/allenplay7/lootr-horizon/issues/15). |
+| Dimension and loot-table conversion filters | Supported on first manual open | Rust policy tests and native Horizon checks for built-in and [custom tables](QA-OPENER-LOOT.md). Structure generation policy is [still tracked](https://github.com/allenplay7/lootr-horizon/issues/15). |
 | Existing Java Lootr saves | No migration | [Issue #4](https://github.com/allenplay7/lootr-horizon/issues/4); back up worlds before enabling this port. |
 | Advancements, map commands, textures, particles, and notifications | Pending | [Issue #16](https://github.com/allenplay7/lootr-horizon/issues/16). |
 | Other mods and custom adapters | No compatibility contract yet | Data-pack loot-table IDs work through Horizon's host roll. Upstream Java add-on APIs and Create/Jade/Sherds hooks are not available to Rust mods by default. Track any specific target with [issue #8](https://github.com/allenplay7/lootr-horizon/issues/8). |
@@ -25,6 +25,10 @@ This matrix describes v0.4.2 on Horizon revision `0b14f8acfd97fa2c750e42795249dc
 Player claims are saved in the Lootr block entity under player-specific keys. They are never part of the block's shared inventory. The mod declares a zero-slot `ModContainer` for every converted block so hoppers and item capability consumers have no slots to read or write. A player can take their own loot through the server-managed menu. Automation must not see unclaimed items or another player's claim. The comparator's fixed signal is public state and does not reveal the contents or claim status of any player.
 
 An ordinary vanilla container is unaffected until it converts on a player's first eligible open. A container that has already unpacked its loot table remains vanilla and retains its normal automation behavior. A converted block can be broken for an empty container, but its private contents are discarded.
+
+## Structure policy gap
+
+Upstream's structure tags test whether the exact container position is inside a generated structure. The pinned Horizon SDK exposes `Hooks::chunk_load` with a dimension, chunk coordinates and newly-generated flag, but no loot-bearing block-entity list or originating structure. `LevelRef::find_nearest_structure` gives a nearby start, not a membership test at the container position. Template snapshots describe templates, not placed structure pieces. Lootr therefore filters on dimension and table ID at first open and doesn't infer structure membership from proximity or replace blocks during world generation.
 
 ## Integration checks
 

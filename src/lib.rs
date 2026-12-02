@@ -2,8 +2,8 @@ use mod_api as api;
 
 use api::{
     BlockEntityRef, BlockUpdateFlags, Flow, Hand, Hooks, HostSide, HostTransaction,
-    InteractionResult, ItemStack, LevelRef, MenuClickedEvent, MenuClosedEvent, MenuReplace,
-    PlayerRef, Registrar, RegistrationContext, RightClickBlockEvent, ServerHost, Tag, Text,
+    InteractionResult, LevelRef, MenuClickedEvent, MenuClosedEvent, MenuReplace, PlayerRef,
+    Registrar, RegistrationContext, RightClickBlockEvent, ServerHost, Tag, Text,
 };
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -224,7 +224,7 @@ impl Lootr {
 
     fn open_for(&self, host: &mut dyn ServerHost, player: PlayerRef, container: Container) {
         let settings = self.settings.lock().unwrap().clone();
-        match open(host, container, player.uuid(), &settings) {
+        match open(host, container, player, &settings) {
             Ok(Some((window, generation))) => {
                 let previous = self.menus.lock().unwrap().insert(
                     player.uuid(),
@@ -790,38 +790,30 @@ fn active_data(
 fn open(
     host: &mut dyn ServerHost,
     container: Container,
-    player: u128,
+    player: PlayerRef,
     settings: &Settings,
 ) -> Result<Option<(i32, i64)>, ()> {
     let Some((mut data, changed)) = active_data(host, container, settings, true)? else {
         return Ok(None);
     };
     let table = storage::table(&data, storage::TABLE).ok_or(())?;
-    let claimed = storage::has_inventory(&data, player);
-    let slots = if claimed {
-        storage::read_inventory(host, &data, player)?
-    } else {
-        let stacks = container
+    let (slots, new_claim) = storage::claim_inventory(host, &mut data, player, |host, opener| {
+        container
             .level
-            .roll_loot(host, &table, center(container.pos), None, None)
+            .roll_loot(host, &table, center(container.pos), None, Some(opener))
             .map_err(|_| ())?
-            .ok_or(())?;
-        let mut slots: Vec<Option<ItemStack>> =
-            stacks.into_iter().take(storage::SLOTS).map(Some).collect();
-        slots.resize_with(storage::SLOTS, || None);
-        storage::set_inventory(host, &mut data, player, &slots)?;
-        slots
-    };
+            .ok_or(())
+    })?;
     let title = match data.get(&storage::TITLE.into()) {
         Some(Tag::String(title)) => title.to_string_lossy(),
         _ => "Personal Loot".into(),
     };
     let generation = lifecycle::generation(&data);
-    if changed || !claimed {
+    if changed || new_claim {
         storage::replace(host, container.entity, data)?;
     }
     host.open_menu(
-        player,
+        player.uuid(),
         3,
         Text::literal(title),
         slots,

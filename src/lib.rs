@@ -2,8 +2,8 @@ use mod_api as api;
 
 use api::{
     BlockEntityRef, BlockUpdateFlags, Flow, Hand, Hooks, HostSide, HostTransaction,
-    InteractionResult, LevelRef, MenuClickedEvent, MenuClosedEvent, MenuReplace, PlayerRef,
-    Registrar, RegistrationContext, RightClickBlockEvent, ServerHost, Tag, Text,
+    InteractionResult, ItemStack, LevelRef, MenuClickedEvent, MenuClosedEvent, MenuReplace,
+    PlayerRef, Registrar, RegistrationContext, RightClickBlockEvent, ServerHost, Tag, Text,
 };
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -224,7 +224,7 @@ impl Lootr {
 
     fn open_for(&self, host: &mut dyn ServerHost, player: PlayerRef, container: Container) {
         let settings = self.settings.lock().unwrap().clone();
-        match open(host, container, player, &settings) {
+        match open(host, container, player.uuid(), &settings) {
             Ok(Some((window, generation))) => {
                 let previous = self.menus.lock().unwrap().insert(
                     player.uuid(),
@@ -753,9 +753,9 @@ fn convert(
     if !level.set_block(host, pos, next_state, flags).ok()? {
         return None;
     }
-    let installed = host
-        .block_entity(level, pos)
-        .filter(|entity| storage::initialize(host, *entity, &table, title.as_deref()).is_ok());
+    let installed = host.block_entity(level, pos).filter(|entity| {
+        storage::initialize(host, *entity, &table, title.as_deref(), &data).is_ok()
+    });
     if installed.is_none()
         && level.set_block(host, pos, previous_state, flags).ok() == Some(true)
         && let Some(restored) = host.block_entity(level, pos)
@@ -790,30 +790,38 @@ fn active_data(
 fn open(
     host: &mut dyn ServerHost,
     container: Container,
-    player: PlayerRef,
+    player: u128,
     settings: &Settings,
 ) -> Result<Option<(i32, i64)>, ()> {
     let Some((mut data, changed)) = active_data(host, container, settings, true)? else {
         return Ok(None);
     };
     let table = storage::table(&data, storage::TABLE).ok_or(())?;
-    let (slots, new_claim) = storage::claim_inventory(host, &mut data, player, |host, opener| {
-        container
+    let claimed = storage::has_inventory(&data, player);
+    let slots = if claimed {
+        storage::read_inventory(host, &data, player)?
+    } else {
+        let stacks = container
             .level
-            .roll_loot(host, &table, center(container.pos), None, Some(opener))
+            .roll_loot(host, &table, center(container.pos), None, None)
             .map_err(|_| ())?
-            .ok_or(())
-    })?;
+            .ok_or(())?;
+        let mut slots: Vec<Option<ItemStack>> =
+            stacks.into_iter().take(storage::SLOTS).map(Some).collect();
+        slots.resize_with(storage::SLOTS, || None);
+        storage::set_inventory(host, &mut data, player, &slots)?;
+        slots
+    };
     let title = match data.get(&storage::TITLE.into()) {
         Some(Tag::String(title)) => title.to_string_lossy(),
         _ => "Personal Loot".into(),
     };
     let generation = lifecycle::generation(&data);
-    if changed || new_claim {
+    if changed || !claimed {
         storage::replace(host, container.entity, data)?;
     }
     host.open_menu(
-        player.uuid(),
+        player,
         3,
         Text::literal(title),
         slots,

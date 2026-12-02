@@ -1,6 +1,7 @@
 use crate::api::{BlockEntityRef, Compound, Host, Identifier, ItemStack, ServerHost, Tag};
 
 pub const TABLE: &str = "lootr_table";
+const TABLE_SEED: &str = "lootr_table_seed";
 pub const TITLE: &str = "lootr_title";
 pub const SLOTS: usize = 27;
 const PLAYER_PREFIX: &str = "lootr_player_";
@@ -19,17 +20,27 @@ pub fn initialize(
     entity: BlockEntityRef,
     table: &str,
     title: Option<&str>,
+    original: &Compound,
 ) -> Result<(), ()> {
+    entity
+        .merge_data(host, initial_data(table, title, original))
+        .map_err(|_| ())?
+        .then_some(())
+        .ok_or(())
+}
+
+fn initial_data(table: &str, title: Option<&str>, original: &Compound) -> Compound {
     let mut data = Compound::new();
     data.insert(TABLE.into(), Tag::String(table.into()));
     if let Some(title) = title {
         data.insert(TITLE.into(), Tag::String(title.into()));
     }
-    entity
-        .merge_data(host, data)
-        .map_err(|_| ())?
-        .then_some(())
-        .ok_or(())
+    // Preserve the vanilla signed seed verbatim for future host API support.
+    // The current host cannot use this metadata when it rolls the table.
+    if let Some(Tag::Long(seed)) = original.get(&"LootTableSeed".into()) {
+        data.insert(TABLE_SEED.into(), Tag::Long(*seed));
+    }
+    data
 }
 
 fn player_key(player: u128) -> String {
@@ -129,6 +140,27 @@ pub fn replace(
 mod tests {
     use super::*;
     use crate::api::{prelude::ItemsHost, testing::FakeHost};
+
+    #[test]
+    fn conversion_only_copies_a_typed_seed_and_resets_keep_it() {
+        let table = "fixture:chests/test";
+        let mut original = Compound::new();
+        original.insert("Items".into(), Tag::Int(99));
+        assert!(!initial_data(table, None, &original).contains_key(&TABLE_SEED.into()));
+        original.insert("LootTableSeed".into(), Tag::Int(123));
+        assert!(!initial_data(table, None, &original).contains_key(&TABLE_SEED.into()));
+        for seed in [0, i64::MIN, i64::MAX] {
+            original.insert("LootTableSeed".into(), Tag::Long(seed));
+            let mut data = initial_data(table, Some("Fixture"), &original);
+            assert!(!data.contains_key(&"Items".into()));
+            assert!(!data.contains_key(&"LootTableSeed".into()));
+            set_inventory(&FakeHost::new(), &mut data, 1, &[]).unwrap();
+            clear_inventories(&mut data);
+            assert!(!has_inventory(&data, 1));
+            assert_eq!(data.get(&TABLE_SEED.into()), Some(&Tag::Long(seed)));
+            assert_eq!(super::table(&data, TABLE).as_deref(), Some(table));
+        }
+    }
 
     #[test]
     fn personal_slots_preserve_components_and_an_empty_inventory_remains_claimed() {

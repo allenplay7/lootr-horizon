@@ -5,7 +5,7 @@ This matrix describes v0.4.2 on Horizon revision `0b14f8acfd97fa2c750e42795249dc
 | Area | Horizon port | Evidence or next step |
 | --- | --- | --- |
 | Personal chest, trapped chest, barrel, shulker loot | Supported for unopened vanilla loot-table blocks | Native Horizon game checks of first open, repeat open, per-player isolation, and world restart; Rust storage tests. |
-| Active data-pack loot tables | Supported | The host rolls the table by ID at first claim. Seed and opener luck remain [open](https://github.com/allenplay7/lootr-horizon/issues/5). |
+| Active data-pack loot tables | Supported by table ID | See the [custom table fixture](QA-CUSTOM-LOOT.md). New conversions preserve an explicit seed as metadata, but seeded rolls, opener luck and full entity predicates remain [open](https://github.com/allenplay7/lootr-horizon/issues/5). |
 | Hopper and item capability access | Zero shared slots on converted blocks | Native Horizon checks of extraction and insertion, including after restart. |
 | Comparator output | 1 by default; 0 with `power_comparators = false` | Native Horizon comparator checks in both settings. Config reload may require a neighbor update; [tracked](https://github.com/allenplay7/lootr-horizon/issues/6). |
 | Trapped chest redstone | Opener count, capped at 15 | Native Horizon lamp checks for open, close, and reset. Simultaneous multiplayer viewer behavior is [tracked](https://github.com/allenplay7/lootr-horizon/issues/6). |
@@ -15,10 +15,15 @@ This matrix describes v0.4.2 on Horizon revision `0b14f8acfd97fa2c750e42795249dc
 | Suspicious sand or gravel, decorated pots | Pending | [Issue #3](https://github.com/allenplay7/lootr-horizon/issues/3). |
 | Personal item frames | Pending | [Issue #13](https://github.com/allenplay7/lootr-horizon/issues/13). |
 | Team-shared claims | Pending | [Issue #14](https://github.com/allenplay7/lootr-horizon/issues/14). |
-| Dimension and loot-table conversion filters | Supported on first manual open | Rust policy tests and a native Horizon blacklist, forced allowance, disable, and restart check. Structure generation policy is [still tracked](https://github.com/allenplay7/lootr-horizon/issues/15). |
+| Dimension and loot-table conversion filters | Supported on first manual open | Rust policy tests and native Horizon checks on built-in and custom tables, including restart. Structure generation policy is [still tracked](https://github.com/allenplay7/lootr-horizon/issues/15). |
 | Existing Java Lootr saves | No migration | [Issue #4](https://github.com/allenplay7/lootr-horizon/issues/4); back up worlds before enabling this port. |
 | Advancements, map commands, textures, particles, and notifications | Pending | [Issue #16](https://github.com/allenplay7/lootr-horizon/issues/16). |
 | Other mods and custom adapters | No compatibility contract yet | Data-pack loot-table IDs work through Horizon's host roll. Upstream Java add-on APIs and Create/Jade/Sherds hooks are not available to Rust mods by default. Track any specific target with [issue #8](https://github.com/allenplay7/lootr-horizon/issues/8). |
+
+## Pinned host gaps
+
+- Loot rolls use the table's sequence or level RNG. `LevelRef::roll_loot` has no explicit seed or loot-context luck, and the pinned host's `level_roll_loot` validates the optional entity handle but forwards only `entity.is_some()` to the loot engine. An opener-equipment predicate returned its fallback even with the correct held item and a live player handle. The port does not advertise opener-dependent rolls. Saves converted before seed preservation cannot recover a discarded seed.
+- Upstream's structure tags test membership at the exact container position. `Hooks::chunk_load` provides the dimension, chunk coordinates, and newly-generated flag, but does not report the originating structure or its loot containers. `LevelRef::find_nearest_structure` finds a start, not membership, and a structure template snapshot is not a placed-piece lookup. `Hooks::container_loot_filled` runs after the roll through a read-only host and can only edit the shared result, so it cannot safely replace a pending block with a private container. The port continues to apply dimension and table ID filters on first manual open.
 
 ## Automation policy
 

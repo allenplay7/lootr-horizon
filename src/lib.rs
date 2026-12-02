@@ -753,9 +753,9 @@ fn convert(
     if !level.set_block(host, pos, next_state, flags).ok()? {
         return None;
     }
-    let installed = host
-        .block_entity(level, pos)
-        .filter(|entity| storage::initialize(host, *entity, &table, title.as_deref()).is_ok());
+    let installed = host.block_entity(level, pos).filter(|entity| {
+        storage::initialize(host, *entity, &table, title.as_deref(), &data).is_ok()
+    });
     if installed.is_none()
         && level.set_block(host, pos, previous_state, flags).ok() == Some(true)
         && let Some(restored) = host.block_entity(level, pos)

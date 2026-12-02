@@ -1,0 +1,280 @@
+//! Check the other direction of the migration join. A claim file may agree with
+//! one block while a copied, orphaned or unsupported block sits elsewhere.
+use flate2::read::{GzDecoder, ZlibDecoder};
+use horizon_core::nbt::Tag;
+use std::collections::BTreeSet;
+use std::fs::{self, File};
+use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+
+use super::{Claim, Result, VERSION, int, io_err, open, read_nbt, string, uuid};
+
+const DIMENSIONS: [(&str, &str); 3] = [
+    ("minecraft:overworld", "region"),
+    ("minecraft:the_nether", "DIM-1/region"),
+    ("minecraft:the_end", "DIM1/region"),
+];
+const SECTOR: u64 = 4096;
+const CELLS: usize = 32 * 32;
+
+struct Region {
+    file: File,
+    origin: [i32; 2],
+    entries: [Option<(u64, u64)>; CELLS],
+}
+
+impl Region {
+    fn open(world: &Path, path: &Path) -> Result<Self> {
+        let [rx, rz] = region_pos(path)?;
+        let origin = [rx, rz].map(|n| n.checked_mul(32));
+        let [Some(x), Some(z)] = origin else {
+            return Err("region coordinates are out of range".into());
+        };
+        let mut file = open(world, path).map_err(|e| format!("region unavailable: {e}"))?;
+        let size = file.metadata().map_err(io_err)?.len();
+        if size < 2 * SECTOR {
+            return Err("truncated region header".into());
+        }
+        let mut header = [0; CELLS * 4];
+        file.read_exact(&mut header).map_err(io_err)?;
+        let mut entries = [None; CELLS];
+        let mut ranges = Vec::new();
+        for (i, bytes) in header.as_chunks::<4>().0.iter().enumerate() {
+            let offset = u64::from(u32::from_be_bytes([0, bytes[0], bytes[1], bytes[2]])) * SECTOR;
+            let span = u64::from(bytes[3]) * SECTOR;
+            if offset == 0 && span == 0 {
+                continue;
+            }
+            if offset < 2 * SECTOR || span == 0 || offset + span > size {
+                return Err("invalid region sector entry".into());
+            }
+            ranges.push((offset, offset + span));
+            entries[i] = Some((offset, span));
+        }
+        ranges.sort_unstable();
+        if ranges.windows(2).any(|a| a[0].1 > a[1].0) {
+            return Err("overlapping region sectors".into());
+        }
+        Ok(Self {
+            file,
+            origin: [x, z],
+            entries,
+        })
+    }
+
+    fn chunk(&mut self, index: usize) -> Result<Tag> {
+        let (offset, span) = self.entries[index].ok_or("missing region chunk")?;
+        self.file.seek(SeekFrom::Start(offset)).map_err(io_err)?;
+        let mut header = [0; 5];
+        self.file.read_exact(&mut header).map_err(io_err)?;
+        let len = u64::from(u32::from_be_bytes(header[..4].try_into().unwrap()));
+        if len < 2 || len > span - 4 {
+            return Err("invalid Anvil chunk length".into());
+        }
+        let mut bytes = vec![0; len as usize - 1];
+        self.file.read_exact(&mut bytes).map_err(io_err)?;
+        let chunk = match header[4] {
+            1 => read_nbt(GzDecoder::new(bytes.as_slice())),
+            2 => read_nbt(ZlibDecoder::new(bytes.as_slice())),
+            3 => read_nbt(bytes.as_slice()),
+            _ => return Err("unsupported Anvil compression or external chunk".into()),
+        }?;
+        let [x, z] = self.origin;
+        if int(&chunk, "DataVersion")? != VERSION
+            || int(&chunk, "xPos")? != x + (index % 32) as i32
+            || int(&chunk, "zPos")? != z + (index / 32) as i32
+        {
+            return Err("chunk version or position mismatch".into());
+        }
+        Ok(chunk)
+    }
+}
+
+fn region_pos(path: &Path) -> Result<[i32; 2]> {
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or("invalid region filename")?;
+    let coordinates = name
+        .strip_prefix("r.")
+        .and_then(|s| s.strip_suffix(".mca"))
+        .and_then(|s| s.split_once('.'))
+        .ok_or("invalid region filename")?;
+    let parse = |s: &str| -> Result<i32> {
+        let n = s.parse::<i32>().map_err(|_| "invalid region coordinate")?;
+        if s != n.to_string() {
+            return Err("noncanonical region filename".into());
+        }
+        Ok(n)
+    };
+    Ok([parse(coordinates.0)?, parse(coordinates.1)?])
+}
+
+pub(super) fn locate(world: &Path, claim: &Claim) -> Result<Tag> {
+    let (_, dir) = DIMENSIONS
+        .iter()
+        .find(|(d, _)| *d == claim.dimension)
+        .ok_or("unsupported custom dimension")?;
+    let [x, _, z] = claim.pos;
+    let (cx, cz) = (x.div_euclid(16), z.div_euclid(16));
+    let path = world
+        .join(dir)
+        .join(format!("r.{}.{}.mca", cx.div_euclid(32), cz.div_euclid(32)));
+    let index = (cx.rem_euclid(32) + 32 * cz.rem_euclid(32)) as usize;
+    Region::open(world, &path)?.chunk(index)
+}
+
+fn files(world: &Path, path: &Path) -> Result<Vec<PathBuf>> {
+    match path.canonicalize() {
+        Ok(resolved) if !resolved.starts_with(world) => {
+            return Err("region directory is outside the world".into());
+        }
+        Ok(_) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(io_err(e)),
+    }
+    let mut paths = Vec::new();
+    for entry in fs::read_dir(path).map_err(io_err)? {
+        let path = entry.map_err(io_err)?.path();
+        if path.extension().is_some_and(|ext| ext == "mca") {
+            paths.push(path);
+        }
+    }
+    paths.sort();
+    Ok(paths)
+}
+
+#[derive(Default)]
+pub(super) struct Audit {
+    pub chunks: usize,
+    pub unmatched: usize,
+    pub refusals: usize,
+}
+
+fn rejected(
+    scan: &mut Audit,
+    out: &mut impl Write,
+    context: impl std::fmt::Display,
+    reason: &str,
+) -> Result<()> {
+    scan.refusals += 1;
+    writeln!(out, "BLOCKED {context}: {reason}").map_err(io_err)
+}
+
+type MatchedBlocks = BTreeSet<(String, [i32; 3], u128)>;
+
+pub(super) fn audit(world: &Path, matched: &MatchedBlocks, mut out: impl Write) -> Result<Audit> {
+    let mut scan = Audit::default();
+    for (dimension, dir) in DIMENSIONS {
+        let paths = match files(world, &world.join(dir)) {
+            Ok(paths) => paths,
+            Err(reason) => {
+                rejected(&mut scan, &mut out, dir, &reason)?;
+                continue;
+            }
+        };
+        for path in paths {
+            let relative = path.strip_prefix(world).unwrap().display();
+            let mut region = match Region::open(world, &path) {
+                Ok(region) => region,
+                Err(reason) => {
+                    rejected(&mut scan, &mut out, relative, &reason)?;
+                    continue;
+                }
+            };
+            for index in 0..CELLS {
+                if region.entries[index].is_none() {
+                    continue;
+                }
+                let chunk = match region.chunk(index) {
+                    Ok(chunk) => chunk,
+                    Err(reason) => {
+                        rejected(
+                            &mut scan,
+                            &mut out,
+                            format_args!("{relative} slot {index}"),
+                            &reason,
+                        )?;
+                        continue;
+                    }
+                };
+                scan.chunks += 1;
+                let rows = match chunk.get("block_entities") {
+                    Some(Tag::List(rows)) => rows,
+                    None if chunk.get("Level").is_none() => continue,
+                    _ => {
+                        rejected(
+                            &mut scan,
+                            &mut out,
+                            format_args!("{relative} slot {index}"),
+                            "invalid block entity list",
+                        )?;
+                        continue;
+                    }
+                };
+                for row in rows {
+                    let kind = match string(row, "id") {
+                        Ok(kind) => kind,
+                        Err(reason) => {
+                            rejected(
+                                &mut scan,
+                                &mut out,
+                                format_args!("{relative} slot {index}"),
+                                &reason,
+                            )?;
+                            continue;
+                        }
+                    };
+                    if !kind.starts_with("lootr:")
+                        && row.get("LootrId").is_none()
+                        && row.get("lootr_table").is_none()
+                    {
+                        continue; // ordinary vanilla or unrelated mod block
+                    }
+                    let position =
+                        || Ok::<_, String>([int(row, "x")?, int(row, "y")?, int(row, "z")?]);
+                    let pos = match position() {
+                        Ok(pos) => pos,
+                        Err(reason) => {
+                            scan.unmatched += 1;
+                            rejected(
+                                &mut scan,
+                                &mut out,
+                                format_args!("{relative} slot {index}"),
+                                &reason,
+                            )?;
+                            continue;
+                        }
+                    };
+                    // A stale copy in the wrong sector must not match the
+                    // original block simply because its saved coordinates agree.
+                    let [x, z] = region.origin;
+                    let in_chunk = pos[0].div_euclid(16) == x + (index % 32) as i32
+                        && pos[2].div_euclid(16) == z + (index / 32) as i32;
+                    if in_chunk
+                        && uuid(row.get("LootrId"))
+                            .is_ok_and(|id| matched.contains(&(dimension.to_owned(), pos, id)))
+                    {
+                        continue;
+                    }
+                    scan.unmatched += 1;
+                    let reason =
+                        if kind == "lootr:personal_loot" || row.get("lootr_table").is_some() {
+                            "already contains a Horizon Lootr payload"
+                        } else if !in_chunk {
+                            "Lootr block entity position does not belong to its chunk"
+                        } else {
+                            "Lootr block entity has no verified Java claim record at this location"
+                        };
+                    rejected(
+                        &mut scan,
+                        &mut out,
+                        format_args!("{dimension} {pos:?}"),
+                        reason,
+                    )?;
+                }
+            }
+        }
+    }
+    Ok(scan)
+}

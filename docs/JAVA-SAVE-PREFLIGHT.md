@@ -13,8 +13,9 @@ python tools/sdk.py
 cargo run --locked --manifest-path tools/save-preflight/Cargo.toml -- "C:\Path\To\Stopped Java World Copy"
 ```
 
-The final argument is the folder containing `level.dat`, `data/lootr`, and
-the Anvil `region` directory. The report shows dimension, position, table,
+The final argument is the folder containing `level.dat`, the Anvil `region`
+directory, and `data/lootr` if Lootr has saved any data. The report shows
+dimension, position, table,
 signed seed, proposed Horizon block state, and aggregate claim, empty-claim,
 and stack counts. It also reports any matched refresh and decay timers as
 remaining ticks from `level.dat`'s Overworld `Time` (not `DayTime`). A value of
@@ -30,8 +31,9 @@ inventory contents.
   Lootr payload, or uses an unsupported format. Do not discard such a
   container or re-create its loot from the table.
 - Exit 0 means at least one metadata match and no detected refusal in the
-  inspected records. Exit 1 means no matches or a refusal, including malformed
-  timer buckets, populated legacy timer files, and active timers without a
+  inspected records. Exit 1 means no matches or a refusal, including
+  unreadable region records, unmatched Lootr block entities, malformed timer
+  buckets, populated legacy timer files, and active timers without a
   matched container. Cleared `-1` entries are ignored. Exit 2 means an
   invalid invocation or unreadable/unsupported world. None of these exits
   writes a world or certifies that every block or entity was inspected.
@@ -43,9 +45,17 @@ barrel, and shulker records with 27 slots, in the three vanilla dimensions.
 The tool checks DataVersion 3955 on the world and relevant records and
 checks the Lootr key/bucket layout. A Minecraft DataVersion does not
 uniquely identify an installed Lootr release. The command follows claim
-files to their recorded locations. It does not inventory unclaimed blocks
-without claim files, classify team-owned UUIDs, or establish that the
-destination can load every component or table. Block-state planning
+files to their recorded locations, then walks saved Anvil chunks in the
+Overworld, Nether and End looking for Lootr block entity records without a
+verified match at their exact location. An unclaimed block with no file
+is reported for review, not assumed empty, since an orphaned or copied
+block can look similar. It does not audit entity region files, custom
+dimensions, or block states with no block entity. Inline gzip, zlib, and
+uncompressed chunks are supported. A different chunk version, external
+chunk, unsupported compression, or broken sector map blocks the audit
+instead of letting it silently skip that region. The command does not
+classify team-owned UUIDs or establish that the destination can load
+every component or table. Block-state planning
 preserves facing and chest waterlogging. It refuses joined chest halves
 and leaves out the Java barrel's transient `open` property, which has
 no destination equivalent. No block changes are applied.
@@ -68,8 +78,10 @@ The automated Rust test generates compressed Java-layout NBT and a small
 Anvil region, with two owners, a depleted claim, a damaged item, a negative
 seed, coordinates in a negative chunk, a future refresh, and an overdue
 decay. Additional tests check Java's padded palette packing, refusal of
-ordinary block states under stale Lootr records, and invalid, legacy or
-unmatched timer data. The fixture compares bytes before and after the
+ordinary block states under stale Lootr records, invalid or unmatched
+timers, and a copied UUID in a separate dimension. Additional cases
+cover missing claim files, already-ported blocks, overlapping sectors,
+and unsupported chunks. The fixture compares bytes before and after the
 preflight. This is synthetic data, not a world exported by an actual Java game.
 
 For live validation, create a fresh 1.21.1 world with upstream Lootr at the
@@ -78,8 +90,9 @@ deplete one claim and leave a distinguishable stack in the other, then
 save and stop. Run the preflight against a separate closed copy and compare
 the count summary, seed and remaining timer ticks to the original. Compute a
 future deadline relative to the stopped world's Overworld game time, and
-confirm that an overdue timer is reported as zero. Also create an ordinary chest
-and a custom reference-inventory chest to exercise the scope boundaries.
+confirm that an overdue timer is reported as zero. Include an ordinary chest,
+an unopened Lootr chest without a claim file and a custom
+reference-inventory chest to exercise the scope boundaries.
 Once a writer exists, load only its output into a disposable pinned Horizon
 instance and check both players' inventories, ordinary vanilla behavior,
 restart persistence and no new item on reopening a depleted claim.

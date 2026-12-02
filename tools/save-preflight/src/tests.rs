@@ -275,6 +275,108 @@ fn two_player_dry_run_joins_the_anvil_block_and_does_not_write() {
 }
 
 #[test]
+fn detects_a_copied_container_without_counting_ordinary_storage() {
+    let world = Scratch::new();
+    let level = world.0.join("level.dat");
+    let claims = world.0.join(format!("data/lootr/{}.dat", uuid_key(ID)));
+    let overworld = world.0.join("region/r.-1.-1.mca");
+    let nether = world.0.join("DIM-1/region/r.-1.-1.mca");
+    gzip(&level, Tag::compound([("Data", level_data())]));
+    gzip(
+        &claims,
+        claim_file(vec![
+            inventory(11, None),
+            inventory(22, Some(vec![item(7)])),
+        ]),
+    );
+    let ordinary = Tag::compound([
+        ("id", text("minecraft:chest")),
+        ("x", Tag::Int(POS[0] - 1)),
+        ("y", Tag::Int(POS[1])),
+        ("z", Tag::Int(POS[2])),
+        ("Items", Tag::List(vec![item(2)])),
+    ]);
+    let lootr = block("lootr:lootr_chest", ID, SEED);
+    write_region(&overworld, chunk_tag(vec![lootr.clone()]));
+    write_region(&nether, chunk_tag(vec![ordinary.clone()]));
+    assert!(audit(&world.0, io::sink()).unwrap());
+    write_region(&nether, chunk_tag(vec![lootr, ordinary]));
+    let paths = [&level, &claims, &overworld, &nether];
+    let before = paths.map(|p| fs::read(p).unwrap());
+    let mut output = Vec::new();
+    assert!(!audit(&world.0, &mut output).unwrap());
+    assert_eq!(paths.map(|p| fs::read(p).unwrap()), before);
+    let output = String::from_utf8(output).unwrap();
+    assert!(output.contains("BLOCKED minecraft:the_nether [-17, 61, -1]: Lootr block entity has no verified Java claim"), "{output}");
+    assert!(output.contains("matched=1 blocked=1"), "{output}");
+    assert!(output.contains("2 chunk(s) read; 1 unmatched"), "{output}");
+    assert!(!output.contains("diamond_pickaxe"), "{output}");
+}
+
+#[test]
+fn discovers_unclaimed_and_already_ported_blocks_even_without_a_claim_directory() {
+    let world = Scratch::new();
+    gzip(
+        &world.0.join("level.dat"),
+        Tag::compound([("Data", level_data())]),
+    );
+    let old = block("lootr:lootr_chest", ID, SEED);
+    let mut ported = block("lootr:personal_loot", ID + 1, SEED);
+    // Keep both coordinates inside the same negative chunk.
+    *ported.get_mut("x").unwrap() = Tag::Int(POS[0] - 1);
+    let region = world.0.join("region/r.-1.-1.mca");
+    write_region(&region, chunk_tag(vec![old, ported]));
+    let before = fs::read(&region).unwrap();
+    let mut output = Vec::new();
+    assert!(!audit(&world.0, &mut output).unwrap());
+    assert!(!world.0.join("data").exists());
+    assert_eq!(fs::read(&region).unwrap(), before);
+    let output = String::from_utf8(output).unwrap();
+    assert!(
+        output.contains("[-17, 61, -1]: Lootr block entity has no verified Java claim"),
+        "{output}"
+    );
+    assert!(
+        output.contains("[-18, 61, -1]: already contains a Horizon Lootr payload"),
+        "{output}"
+    );
+    assert!(output.contains("matched=0 blocked=2"), "{output}");
+}
+
+#[test]
+fn refuses_overlapping_or_unreadable_chunks_outside_the_claim_lookup() {
+    let world = Scratch::new();
+    gzip(
+        &world.0.join("level.dat"),
+        Tag::compound([("Data", level_data())]),
+    );
+    let region = world.0.join("DIM1/region/r.-1.-1.mca");
+    write_region(&region, chunk_tag(vec![]));
+    let mut bytes = fs::read(&region).unwrap();
+    // Slot zero references the same sectors as the valid negative chunk.
+    bytes[..4].copy_from_slice(&[0, 0, 2, 1]);
+    fs::write(&region, &bytes).unwrap();
+    let mut output = Vec::new();
+    assert!(!audit(&world.0, &mut output).unwrap());
+    assert!(
+        String::from_utf8(output)
+            .unwrap()
+            .contains("overlapping region sectors")
+    );
+
+    bytes[..4].fill(0);
+    bytes[8196] = 130; // External-chunk compression flag, not scanned.
+    fs::write(&region, &bytes).unwrap();
+    let mut output = Vec::new();
+    assert!(!audit(&world.0, &mut output).unwrap());
+    assert!(
+        String::from_utf8(output)
+            .unwrap()
+            .contains("unsupported Anvil compression or external chunk")
+    );
+}
+
+#[test]
 fn rejects_ambiguous_timers_without_admitting_partial_bucket_data() {
     use timers::{Kind, Timers};
     let cases = [

@@ -1,12 +1,13 @@
-use flate2::read::{GzDecoder, MultiGzDecoder, ZlibDecoder};
+use flate2::read::MultiGzDecoder;
 use horizon_core::nbt::{Limits, Tag, read_named};
 use std::collections::BTreeSet;
 use std::fs::{self, File};
-use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 mod block_state;
+mod region;
 mod timers;
 
 const VERSION: i32 = 3955;
@@ -204,53 +205,6 @@ fn parse_claim(root: &Tag, relative: &Path) -> Result<Claim> {
     })
 }
 
-fn chunk(world: &Path, claim: &Claim) -> Result<Tag> {
-    let dir = match claim.dimension.as_str() {
-        "minecraft:overworld" => "region",
-        "minecraft:the_nether" => "DIM-1/region",
-        "minecraft:the_end" => "DIM1/region",
-        _ => return Err("unsupported custom dimension".into()),
-    };
-    let [x, _, z] = claim.pos;
-    let (cx, cz) = (x.div_euclid(16), z.div_euclid(16));
-    let path = world
-        .join(dir)
-        .join(format!("r.{}.{}.mca", cx.div_euclid(32), cz.div_euclid(32)));
-    let mut file = open(world, &path).map_err(|e| format!("region unavailable: {e}"))?;
-    let index = cx.rem_euclid(32) + 32 * cz.rem_euclid(32);
-    file.seek(SeekFrom::Start(index as u64 * 4))
-        .map_err(io_err)?;
-    let mut entry = [0; 4];
-    file.read_exact(&mut entry).map_err(io_err)?;
-    let offset = u64::from(u32::from_be_bytes([0, entry[0], entry[1], entry[2]])) * 4096;
-    let span = u32::from(entry[3]) * 4096;
-    if offset < 8192 || span == 0 {
-        return Err("missing chunk or invalid sector entry".into());
-    }
-    file.seek(SeekFrom::Start(offset)).map_err(io_err)?;
-    let mut header = [0; 5];
-    file.read_exact(&mut header).map_err(io_err)?;
-    let len = u32::from_be_bytes(header[..4].try_into().unwrap());
-    if len < 2 || len > span - 4 {
-        return Err("invalid Anvil chunk length".into());
-    }
-    let mut bytes = vec![0; len as usize - 1];
-    file.read_exact(&mut bytes).map_err(io_err)?;
-    let chunk = match header[4] {
-        1 => read_nbt(GzDecoder::new(bytes.as_slice())),
-        2 => read_nbt(ZlibDecoder::new(bytes.as_slice())),
-        3 => read_nbt(bytes.as_slice()),
-        _ => return Err("unsupported Anvil compression or external chunk".into()),
-    }?;
-    if int(&chunk, "DataVersion")? != VERSION
-        || int(&chunk, "xPos")? != cx
-        || int(&chunk, "zPos")? != cz
-    {
-        return Err("chunk version or position mismatch".into());
-    }
-    Ok(chunk)
-}
-
 fn verify_block(chunk: &Tag, claim: &Claim) -> Result<String> {
     let mut rows = list(chunk, "block_entities")?.iter().filter(|b| {
         ["x", "y", "z"]
@@ -320,20 +274,20 @@ fn audit(world: &Path, mut out: impl Write) -> Result<bool> {
             "world DataVersion {version} is not {VERSION} (Java 1.21.1)"
         ));
     }
-    let dir = world
-        .join("data/lootr")
-        .canonicalize()
-        .map_err(|e| format!("missing Java Lootr data: {e}"))?;
-    if !dir.starts_with(&world) {
-        return Err("Lootr data directory is outside the world".into());
-    }
+    let dir = world.join("data/lootr");
     let mut files = Vec::new();
-    discover(&dir, 2, &mut files)?;
+    match dir.canonicalize() {
+        Ok(resolved) if resolved.starts_with(&world) => discover(&dir, 2, &mut files)?,
+        Ok(_) => return Err("Lootr data directory is outside the world".into()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+        Err(e) => return Err(format!("cannot examine Java Lootr data: {e}")),
+    }
     files.sort();
     let mut timers = timers::Timers::default();
     let (mut matched, mut blocked, mut timer_files, mut planned_timers, mut metadata) =
         (0, 0, 0, 0, 0);
     let mut claims = Vec::new();
+    let mut matches = BTreeSet::new();
     for file in files {
         let relative = file.strip_prefix(&dir).unwrap();
         if let Some(section) = timers::Kind::identify(relative) {
@@ -358,12 +312,13 @@ fn audit(world: &Path, mut out: impl Write) -> Result<bool> {
         let report = saved(&world, &file)
             .and_then(|root| parse_claim(&root, relative))
             .and_then(|claim| {
-                let state = verify_block(&chunk(&world, &claim)?, &claim)?;
+                let state = verify_block(&region::locate(&world, &claim)?, &claim)?;
                 Ok((claim, state))
             });
         match report {
             Ok((c, state)) => {
                 matched += 1;
+                matches.insert((c.dimension.clone(), c.pos, c.id));
                 let [claims, empty, stacks] = c.counts;
                 write!(
                     out,
@@ -383,6 +338,8 @@ fn audit(world: &Path, mut out: impl Write) -> Result<bool> {
             }
         }
     }
+    let scan = region::audit(&world, &matches, &mut out)?;
+    blocked += scan.refusals;
     let unmatched_timers = timers.unmatched_active();
     if unmatched_timers != 0 {
         blocked += unmatched_timers;
@@ -393,6 +350,12 @@ fn audit(world: &Path, mut out: impl Write) -> Result<bool> {
         .map_err(io_err)?;
     }
     writeln!(out, "Read-only preflight: matched={matched} blocked={blocked} timer_files={timer_files} planned_timers={planned_timers} other_metadata={metadata}; no conversion performed.").map_err(io_err)?;
+    writeln!(
+        out,
+        "Region audit: {} chunk(s) read; {} unmatched Lootr block entity record(s).",
+        scan.chunks, scan.unmatched
+    )
+    .map_err(io_err)?;
     Ok(matched > 0 && blocked == 0)
 }
 

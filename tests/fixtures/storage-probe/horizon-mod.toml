@@ -5,6 +5,7 @@ description = "Read-only third-party integration fixture for disposable Lootr wo
 authors = ["allenplay7"]
 api = "0.2"
 side = "server"
+capabilities = ["registries"]
 
 [native]
 game = "26.3"

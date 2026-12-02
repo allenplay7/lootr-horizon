@@ -327,6 +327,7 @@ impl Hooks for Lootr {
     ) {
         event.commands.extend([
             api::Command::op("lootr status <pos:block_pos>", 2),
+            api::Command::op("lootr inspect-claim <pos:block_pos> <uuid:word>", 2),
             api::Command::op("lootr reset-all <pos:block_pos>", 2),
             api::Command::op("lootr reset-player <pos:block_pos> <player:player>", 2),
             api::Command::op("lootr reset-uuid <pos:block_pos> <uuid:word>", 2),
@@ -418,7 +419,7 @@ impl Hooks for Lootr {
                     respond(host, "The Lootr reset could not be saved.".into());
                 }
             }
-            "reset-player" | "reset-uuid" => {
+            "inspect-claim" | "reset-player" | "reset-uuid" => {
                 let uuid = if action == "reset-player" {
                     let Some(api::CommandArgumentValue::Player(player)) =
                         event.command.argument("player")
@@ -440,7 +441,9 @@ impl Hooks for Lootr {
                     };
                     uuid
                 };
-                if !storage::remove_inventory(&mut data, uuid) {
+                if action == "inspect-claim" {
+                    respond(host, claim_status(&data, uuid).into());
+                } else if !storage::remove_inventory(&mut data, uuid) {
                     respond(host, "That player has not claimed this container.".into());
                 } else if storage::replace(host, entity, data).is_ok() {
                     self.close_container_menus(host, container, Some(uuid));
@@ -702,6 +705,16 @@ fn center(pos: [i32; 3]) -> [f64; 3] {
     pos.map(|coordinate| f64::from(coordinate) + 0.5)
 }
 
+// Inspect the saved marker only. A depleted claim still exists, and inspection
+// must never decode its contents, roll an inventory, or open a menu as its owner.
+fn claim_status(data: &api::Compound, uuid: u128) -> &'static str {
+    if storage::has_inventory(data, uuid) {
+        "That UUID has a saved Lootr claim."
+    } else {
+        "That UUID does not have a saved Lootr claim."
+    }
+}
+
 fn parse_player_uuid(input: &str) -> Option<u128> {
     let bytes = input.as_bytes();
     if bytes.len() == 36
@@ -846,7 +859,7 @@ fn open(
 #[cfg(test)]
 mod command_tests {
     use super::*;
-    use api::testing::FakeHost;
+    use api::{prelude::PlayersHost, testing::FakeHost};
 
     #[test]
     fn operator_commands_are_registered_at_level_two() {
@@ -858,7 +871,7 @@ mod command_tests {
                 commands: &mut commands,
             },
         );
-        assert_eq!(commands.len(), 7);
+        assert_eq!(commands.len(), 8);
         assert!(commands.iter().all(|command| command.level == 2));
         assert!(
             commands.iter().any(
@@ -870,6 +883,11 @@ mod command_tests {
                 .iter()
                 .any(|command| command.usage == "lootr reset-uuid <pos:block_pos> <uuid:word>")
         );
+        assert!(
+            commands
+                .iter()
+                .any(|command| command.usage == "lootr inspect-claim <pos:block_pos> <uuid:word>")
+        );
         for action in ["schedule-refresh", "schedule-decay", "decay"] {
             assert!(
                 commands
@@ -877,6 +895,83 @@ mod command_tests {
                     .any(|command| command.usage == format!("lootr {action} <pos:block_pos>"))
             );
         }
+    }
+
+    #[test]
+    fn non_operators_are_denied_inspection_and_claim_mutation_before_lookup() {
+        let mut host = FakeHost::new();
+        let dimension = host.level.level().dimension();
+        host.join(2, 2);
+        host.join(1, 1);
+        let player = host.player(2).unwrap();
+        let owner = host.player(1).unwrap();
+        let uuid = api::CommandArgument::new(
+            "uuid".into(),
+            api::CommandArgumentValue::String(format!("{:032x}", owner.uuid())),
+        );
+        let target =
+            api::CommandArgument::new("player".into(), api::CommandArgumentValue::Player(owner));
+        let pos = api::CommandArgument::new(
+            "pos".into(),
+            api::CommandArgumentValue::BlockPos([1, 64, 1]),
+        );
+        let lootr = Lootr::default();
+
+        for permission in [api::PermissionLevel::All, api::PermissionLevel::Moderators] {
+            for (action, arguments) in [
+                ("inspect-claim", vec![pos.clone(), uuid.clone()]),
+                ("reset-uuid", vec![pos.clone(), uuid.clone()]),
+                ("reset-player", vec![pos.clone(), target.clone()]),
+                ("reset-all", vec![pos.clone()]),
+            ] {
+                let command = api::CommandInvocation::new(
+                    vec!["lootr".into(), action.into()],
+                    arguments,
+                    dimension,
+                    [0.0, 64.0, 0.0],
+                );
+                let result = lootr.run_mod_command(
+                    &mut host,
+                    &mut api::RunModCommandEvent {
+                        source: &api::CommandSource::Player { player, permission },
+                        command: &command,
+                        cancelled: false,
+                    },
+                );
+                assert!(matches!(result, Flow::Cancel));
+                assert_eq!(
+                    host.commands.feedback.pop(),
+                    Some(Text::literal("Lootr commands require operator level 2.")),
+                    "{action}"
+                );
+            }
+        }
+        assert!(host.messages.broadcast_lines().is_empty());
+    }
+
+    #[test]
+    fn claim_status_is_read_only_and_distinguishes_an_empty_claim_from_absence() {
+        let mut data = api::Compound::new();
+        let host = FakeHost::new();
+        storage::set_inventory(&host, &mut data, 1, &[]).unwrap();
+        // A saved marker can be inspected without decoding any private slots.
+        data.insert(
+            "lootr_player_00000000000000000000000000000002".into(),
+            Tag::Int(7),
+        );
+        let before = data.clone();
+
+        for uuid in [1, 2] {
+            assert_eq!(
+                claim_status(&data, uuid),
+                "That UUID has a saved Lootr claim."
+            );
+        }
+        assert_eq!(
+            claim_status(&data, 3),
+            "That UUID does not have a saved Lootr claim."
+        );
+        assert_eq!(data, before);
     }
 
     #[test]

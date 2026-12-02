@@ -35,6 +35,38 @@ Capture the candidate commit and package checksum, Horizon build, the operator a
 command results, and both private menu states after restart. Do not attach real saves or
 real player inventories.
 
+## Explicit conversion without opening a claim
+
+Use a separate copy of the disposable world. Give the guest no elevated
+permissions. Create eligible unopened chests using the one-emerald pack:
+
+```mcfunction
+/setblock <pos> minecraft:chest[facing=east,waterlogged=true]{LootTable:"lootr_qa:chests/sample",LootTableSeed:-1234567890123L}
+/lootr prepare <pos>
+/lootr status <pos>
+```
+
+1. Have the level-0 guest try `prepare` before the operator does. The target
+   must stay vanilla, with its original pending table and seed. Repeat at
+   level 1 if possible. After the operator runs it, verify the block is Lootr,
+   with the same facing, waterlogging, table and seed, zero claims and no
+   timer deadlines. Neither player opens a menu or receives an item from the
+   command. Repeating the command must refuse the converted block.
+2. Add negative controls using a normal chest with a manually inserted
+   diamond, a locked table chest, a named chest, a paired chest, and a
+   pending chest whose table is blacklisted. Confirm each refusal preserves
+   the block and data. Open the normal chest as both players and confirm
+   it remains shared vanilla storage. Do not open unopened table controls
+   during the byte or NBT comparison.
+3. Save and restart before either owner opens the prepared chest. Verify
+   both owners are still unclaimed. Have each take exactly one emerald
+   from their own menu, reopen both depleted claims, and restart again.
+   Neither owner receives a duplicate. Confirm the denied controls still
+   have their original data.
+4. Verify an unloaded position is refused with no changed or generated
+   chunks and check a prepared vanilla barrel, trapped chest and
+   uncoloured shulker box on the pinned build as additional type controls.
+
 ## Upstream command scope
 
 - Java Lootr's `open_as` and `open_as_uuid` open the stored inventory under a different
@@ -42,7 +74,8 @@ real player inventories.
   saved claim, without making another identity's slots available for clicks.
 - Java Lootr's `custom-chest` and area convert commands use placed items as a reference
   inventory. That is separate from converting a pending loot table and requires a defined
-  reference-inventory format and explicit safe conversion semantics in this port.
+  reference-inventory format and explicit safe conversion semantics in this port. The
+  single loaded target accepted by `prepare` is not a reference-inventory or area job.
 - Java Lootr's `custom-map` name refers to converting generated chunks across a dimension,
   not filling a held map. Its job enumerates generated chunks from region files, including
   unloaded chunks. Horizon's SDK can enumerate **loaded** chunks but does not provide an

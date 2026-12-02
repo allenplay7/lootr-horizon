@@ -328,6 +328,7 @@ impl Hooks for Lootr {
         event.commands.extend([
             api::Command::op("lootr status <pos:block_pos>", 2),
             api::Command::op("lootr inspect-claim <pos:block_pos> <uuid:word>", 2),
+            api::Command::op("lootr prepare <pos:block_pos>", 2),
             api::Command::op("lootr reset-all <pos:block_pos>", 2),
             api::Command::op("lootr reset-player <pos:block_pos> <player:player>", 2),
             api::Command::op("lootr reset-uuid <pos:block_pos> <uuid:word>", 2),
@@ -372,10 +373,20 @@ impl Hooks for Lootr {
             respond(host, "The target block is not loaded.".into());
             return Flow::Cancel;
         };
-        if !matches!(
-            block.id(host).as_str(),
-            CHEST | TRAPPED_CHEST | BARREL | SHULKER
-        ) {
+        let block = block.id(host);
+        if action == "prepare" {
+            let settings = self.settings.lock().unwrap().clone();
+            let message = match prepare_conversion(host, level, *pos, &block, &settings) {
+                Ok(()) => format!(
+                    "Prepared Lootr at {dimension} {} {} {}. No claim was created.",
+                    pos[0], pos[1], pos[2]
+                ),
+                Err(reason) => reason.into(),
+            };
+            respond(host, message);
+            return Flow::Cancel;
+        }
+        if !matches!(block.as_str(), CHEST | TRAPPED_CHEST | BARREL | SHULKER) {
             respond(
                 host,
                 "The target is not a converted Lootr container.".into(),
@@ -739,6 +750,76 @@ fn parse_player_uuid(input: &str) -> Option<u128> {
     u128::from_str_radix(&hex, 16).ok()
 }
 
+/// Operator pre-conversion is deliberately narrower than automatic conversion:
+/// it must not touch the neighbor of a paired chest or discard custom data.
+fn prepare_target(block: &str, pairing: Option<&str>) -> Result<&'static str, &'static str> {
+    match block {
+        "minecraft:chest" | "minecraft:trapped_chest" if pairing != Some("single") => {
+            Err("Prepare requires an unpaired chest.")
+        }
+        "minecraft:chest"
+        | "minecraft:trapped_chest"
+        | "minecraft:barrel"
+        | "minecraft:shulker_box" => replacement(block).ok_or("No Lootr replacement is available."),
+        _ => Err("Prepare requires a supported vanilla container, not an existing Lootr block."),
+    }
+}
+
+fn validate_prepare_data(
+    data: &api::Compound,
+    dimension: &str,
+    settings: &Settings,
+) -> Result<(), &'static str> {
+    for (field, value) in data {
+        let safe = match field.to_string_lossy().as_str() {
+            "LootTable" => matches!(value, Tag::String(_)),
+            "LootTableSeed" => matches!(value, Tag::Long(_)),
+            "Items" => matches!(value, Tag::List(items) if items.is_empty()),
+            "components" => matches!(value, Tag::Compound(parts) if parts.is_empty()),
+            "keepPacked" => matches!(value, Tag::Byte(0)),
+            // Do not re-create custom names, locks, mod data or arbitrary
+            // contents on a different block type during an operator command.
+            _ => false,
+        };
+        if !safe {
+            return Err(
+                "Prepare will not replace shared items, custom data, or malformed metadata.",
+            );
+        }
+    }
+    let table = storage::table(data, "LootTable")
+        .ok_or("Prepare requires a valid, unopened vanilla loot table.")?;
+    settings
+        .allows_conversion(dimension, &table)
+        .then_some(())
+        .ok_or("Lootr conversion filters exclude this container.")
+}
+
+fn prepare_conversion(
+    host: &mut dyn ServerHost,
+    level: LevelRef,
+    pos: [i32; 3],
+    block: &str,
+    settings: &Settings,
+) -> Result<(), &'static str> {
+    if !level.is_loaded(host, pos) {
+        return Err("Prepare requires a loaded block.");
+    }
+    let target = prepare_target(block, level.block_property(host, pos, "type").as_deref())?;
+    let entity = host
+        .block_entity(level, pos)
+        .ok_or("The target block entity is unavailable.")?;
+    let data = entity
+        .data(host)
+        .ok_or("The target block data could not be read.")?;
+    validate_prepare_data(&data, level.dimension_id(), settings)?;
+    // Reuse the existing pending-table conversion. No call to open or roll
+    // loot, no pending menu, and no timer or owner claim is created here.
+    convert(host, level, pos, target, settings)
+        .map(|_| ())
+        .ok_or("Lootr could not prepare the target block.")
+}
+
 fn convert(
     host: &mut dyn ServerHost,
     level: LevelRef,
@@ -871,7 +952,7 @@ mod command_tests {
                 commands: &mut commands,
             },
         );
-        assert_eq!(commands.len(), 8);
+        assert_eq!(commands.len(), 9);
         assert!(commands.iter().all(|command| command.level == 2));
         assert!(
             commands.iter().any(
@@ -888,7 +969,7 @@ mod command_tests {
                 .iter()
                 .any(|command| command.usage == "lootr inspect-claim <pos:block_pos> <uuid:word>")
         );
-        for action in ["schedule-refresh", "schedule-decay", "decay"] {
+        for action in ["prepare", "schedule-refresh", "schedule-decay", "decay"] {
             assert!(
                 commands
                     .iter()
@@ -923,6 +1004,7 @@ mod command_tests {
                 ("reset-uuid", vec![pos.clone(), uuid.clone()]),
                 ("reset-player", vec![pos.clone(), target.clone()]),
                 ("reset-all", vec![pos.clone()]),
+                ("prepare", vec![pos.clone()]),
             ] {
                 let command = api::CommandInvocation::new(
                     vec!["lootr".into(), action.into()],
@@ -972,6 +1054,82 @@ mod command_tests {
             "That UUID does not have a saved Lootr claim."
         );
         assert_eq!(data, before);
+    }
+
+    #[test]
+    fn prepare_only_targets_single_plain_vanilla_containers() {
+        for (source, pairing, target) in [
+            ("minecraft:chest", Some("single"), CHEST),
+            ("minecraft:trapped_chest", Some("single"), TRAPPED_CHEST),
+            ("minecraft:barrel", None, BARREL),
+            ("minecraft:shulker_box", None, SHULKER),
+        ] {
+            assert_eq!(prepare_target(source, pairing), Ok(target));
+        }
+        for (source, pairing) in [
+            ("minecraft:chest", Some("left")),
+            ("minecraft:trapped_chest", Some("right")),
+            ("minecraft:chest", None),
+            ("minecraft:red_shulker_box", None),
+            ("minecraft:hopper", None),
+            (CHEST, Some("single")),
+        ] {
+            assert!(prepare_target(source, pairing).is_err(), "{source}");
+        }
+    }
+
+    #[test]
+    fn prepare_requires_pending_table_and_refuses_shared_or_unpreserved_data() {
+        let table = "lootr_qa:chests/sample";
+        let dimension = "minecraft:overworld";
+        let stock = Settings::default();
+        let mut data = api::Compound::from([
+            ("LootTable".into(), Tag::String(table.into())),
+            ("LootTableSeed".into(), Tag::Long(-1234567890123)),
+            ("Items".into(), Tag::List(vec![])),
+            ("components".into(), Tag::Compound(api::Compound::new())),
+            ("keepPacked".into(), Tag::Byte(0)),
+        ]);
+        assert_eq!(validate_prepare_data(&data, dimension, &stock), Ok(()));
+        let filtered = Settings::parse(&format!("loot_table_blacklist = {table}")).unwrap();
+        assert!(validate_prepare_data(&data, dimension, &filtered).is_err());
+        let disabled = Settings::parse("disable_conversion = true").unwrap();
+        assert!(validate_prepare_data(&data, dimension, &disabled).is_err());
+
+        for (key, value) in [
+            (
+                "Items",
+                Tag::List(vec![Tag::Compound(api::Compound::new())]),
+            ),
+            ("Items", Tag::Int(0)),
+            ("lock", Tag::Compound(api::Compound::new())),
+            ("Lock", Tag::String("key".into())),
+            ("CustomName", Tag::String("Keep this".into())),
+            ("LootTableSeed", Tag::Int(-99)),
+            ("keepPacked", Tag::Byte(1)),
+            (
+                "components",
+                Tag::Compound(api::Compound::from([(
+                    "minecraft:custom_data".into(),
+                    Tag::Compound(api::Compound::new()),
+                )])),
+            ),
+            (
+                "lootr_player_00000000000000000000000000000001",
+                Tag::Compound(api::Compound::new()),
+            ),
+        ] {
+            let mut changed = data.clone();
+            changed.insert(key.into(), value);
+            let before = changed.clone();
+            assert!(
+                validate_prepare_data(&changed, dimension, &stock).is_err(),
+                "{key}"
+            );
+            assert_eq!(changed, before);
+        }
+        data.remove(&"LootTable".into());
+        assert!(validate_prepare_data(&data, dimension, &stock).is_err());
     }
 
     #[test]

@@ -16,11 +16,12 @@ Converted blocks expose zero shared item slots to hoppers and other automation. 
 
 ## Operator commands
 
-These commands require operator level 2. The position is in the command's execution dimension and must refer to a loaded, converted Lootr container. They work from chat, functions, and the server console.
+These commands require operator level 2. The position is in the command's execution dimension and must be loaded. With the exception of `prepare`, the target must already be a converted Lootr container. Commands work from chat, functions, and the server console.
 
 ```text
 /lootr status <pos>
 /lootr inspect-claim <pos> <player-uuid>
+/lootr prepare <pos>
 /lootr reset-all <pos>
 /lootr reset-player <pos> <online-player>
 /lootr reset-uuid <pos> <player-uuid>
@@ -32,6 +33,8 @@ These commands require operator level 2. The position is in the command's execut
 `status` reports the number of players who claimed loot and the saved timer deadlines in game ticks. `reset-all` clears all personal inventories; `reset-player` clears one online player's claim; `reset-uuid` accepts a canonical or 32-digit hex UUID so an offline player's claim can be cleared. Affected open menus close immediately. Reset commands keep the container's loot table and existing timer deadlines. The next open rolls fresh loot. `decay` removes the block without dropping its private inventories; a waterlogged chest leaves water behind.
 
 `inspect-claim` reports only whether the specified UUID has a saved claim. It works for offline players and accepts the same UUID forms as `reset-uuid`. A fully looted claim still counts as saved. Inspection does not show any items, open a menu, reroll loot, or change the save. See the [operator permission fixture](docs/QA-CLAIM-INSPECTION.md).
+
+`prepare` converts one unopened vanilla single chest, trapped chest, barrel, or uncoloured shulker box that already has a pending loot table. It respects the same conversion filters, preserves the table and signed seed, and does not roll loot, create claims or timers, or open a menu. It refuses paired chests, ordinary storage, locks, custom data, and existing Lootr blocks. It is not Java Lootr's reference-inventory conversion.
 
 `schedule-refresh` and `schedule-decay` save or replace just the selected deadline using the current `refresh_ticks` or `decay_ticks` duration. The command is refused when that duration is zero. Scheduling does not change any loot or close any menus before the deadline. The existing `decay` command remains immediate.
 

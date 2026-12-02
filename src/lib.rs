@@ -192,8 +192,12 @@ impl api::BlockEntityPart for TimerPart {
             return;
         };
         let settings = self.settings.lock().unwrap().clone();
+        // A Changed tick uses Horizon's block-entity write-back path, which
+        // notifies comparators reading this block without changing its state.
+        let power_changed = settings.sync_comparator_power(&mut event.entity.nbt);
         match settings.visit(&mut event.entity.nbt, now, false) {
-            Visit::Ready => *event.reply = api::BlockEntityTickReply::Unchanged,
+            Visit::Ready if !power_changed => *event.reply = api::BlockEntityTickReply::Unchanged,
+            Visit::Ready => *event.reply = api::BlockEntityTickReply::Changed,
             Visit::Changed => close_menus_at(host, &self.menus, level, event.pos, None),
             Visit::Decayed => {
                 if level.remove_block(host, event.pos, false) {

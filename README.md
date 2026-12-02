@@ -44,7 +44,7 @@ power_comparators = true
 
 An enabled timer starts when the container is opened and saves its deadline with the container. Loaded Lootr block entities check their deadlines each server tick; an unloaded one catches up when its chunk loads. Refresh clears the container's old personal inventories so everyone can roll again and closes any open loot menus. Its next deadline starts on the next open. Decay removes the container without dropping its private loot and takes precedence if both timers expire. Changing a duration applies to subsequently scheduled deadlines. A value of zero disables its timer.
 
-Set `power_comparators = false` to make converted-container comparators output 0. An already placed comparator may need a neighboring block update after reloading this setting.
+Set `power_comparators = false` to make converted-container comparators output 0. When Horizon reloads the setting, converted containers notify nearby comparators on their next block-entity tick. Containers outside ticking range catch up when they resume ticking.
 
 ## Conversion filters
 
@@ -76,4 +76,4 @@ cargo install --locked --debug --git https://github.com/Cha0sCollective/Horizon 
 python tools/package.py
 ```
 
-The package command writes `dist/lootr-0.4.2.hmod` and its SHA-256. Pass `--cli PATH` to use an existing build of the pinned CLI. The script validates the actual archive and checks the extracted source for native and WebAssembly builds. [License and notices](NOTICE.md)
+The package command writes `dist/lootr-0.4.3.hmod` and its SHA-256. Pass `--cli PATH` to use an existing build of the pinned CLI. The script validates the actual archive and checks the extracted source for native and WebAssembly builds. [License and notices](NOTICE.md)

@@ -1,6 +1,6 @@
 # Feature and integration matrix
 
-This matrix describes v0.4.1 on Horizon revision `0b14f8acfd97fa2c750e42795249dcc981178ca4` (mod API 0.2). The comparison source is Lootr's `1.21.1` branch at `fef3d548`. Minecraft versions differ, so a supported item here means the Horizon behavior was checked against the port's intended policy, not a byte-for-byte match with Java Lootr.
+This matrix describes v0.4.2 on Horizon revision `0b14f8acfd97fa2c750e42795249dcc981178ca4` (mod API 0.2). The comparison source is Lootr's `1.21.1` branch at `fef3d548`. Minecraft versions differ, so a supported item here means the Horizon behavior was checked against the port's intended policy, not a byte-for-byte match with Java Lootr.
 
 | Area | Horizon port | Evidence or next step |
 | --- | --- | --- |
@@ -10,7 +10,7 @@ This matrix describes v0.4.1 on Horizon revision `0b14f8acfd97fa2c750e42795249dc
 | Comparator output | 1 by default; 0 with `power_comparators = false` | Native Horizon comparator checks in both settings. Config reload may require a neighbor update; [tracked](https://github.com/allenplay7/lootr-horizon/issues/6). |
 | Trapped chest redstone | Opener count, capped at 15 | Native Horizon lamp checks for open, close, and reset. Simultaneous multiplayer viewer behavior is [tracked](https://github.com/allenplay7/lootr-horizon/issues/6). |
 | Refresh and decay | Supported for loaded blocks and overdue unloaded blocks | Native Horizon checks across deadlines, chunk return, and restart. |
-| Operator commands | Status, reset all, reset online player, reset by UUID, immediate decay | Native Horizon checks of commands, open-menu closure, and online/offline UUID claim resets; Rust parsing and claim-key tests. Additional upstream commands are [tracked](https://github.com/allenplay7/lootr-horizon/issues/17). |
+| Operator commands | Status, reset all, reset online player, reset by UUID, scheduled refresh and decay, immediate decay | Native Horizon checks of command behavior and online/offline UUID claim resets. See the [scheduled command fixture](QA-SCHEDULED-COMMANDS.md). Additional upstream commands are [tracked](https://github.com/allenplay7/lootr-horizon/issues/17). |
 | Chest and hopper minecarts, chest boats | Pending | [Issue #2](https://github.com/allenplay7/lootr-horizon/issues/2). |
 | Suspicious sand or gravel, decorated pots | Pending | [Issue #3](https://github.com/allenplay7/lootr-horizon/issues/3). |
 | Personal item frames | Pending | [Issue #13](https://github.com/allenplay7/lootr-horizon/issues/13). |

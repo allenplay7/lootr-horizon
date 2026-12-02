@@ -62,6 +62,12 @@ pub enum Visit {
     Decayed,
 }
 
+#[derive(Clone, Copy)]
+pub enum Timer {
+    Refresh,
+    Decay,
+}
+
 impl Settings {
     pub fn invalid_config() -> Self {
         Self {
@@ -141,6 +147,14 @@ impl Settings {
 
     pub fn allows_conversion(&self, dimension: &str, table: &str) -> bool {
         self.conversion_enabled && self.conversion.allows(dimension, table)
+    }
+
+    pub fn schedule(&self, data: &mut Compound, timer: Timer, now: i64) -> Option<i64> {
+        let (field, ticks) = match timer {
+            Timer::Refresh => (REFRESH_AT, self.refresh_ticks),
+            Timer::Decay => (DECAY_AT, self.decay_ticks),
+        };
+        (ticks > 0).then(|| set_deadline(data, field, now, ticks))
     }
 
     pub fn visit(&self, data: &mut Compound, now: i64, start: bool) -> Visit {
@@ -239,13 +253,52 @@ fn read_tick(data: &Compound, field: &str) -> Option<i64> {
     }
 }
 
-fn set_deadline(data: &mut Compound, field: &str, now: i64, ticks: i64) {
-    data.insert(field.into(), Tag::Long(now.saturating_add(ticks)));
+fn set_deadline(data: &mut Compound, field: &str, now: i64, ticks: i64) -> i64 {
+    let deadline = now.saturating_add(ticks);
+    data.insert(field.into(), Tag::Long(deadline));
+    deadline
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn operator_schedules_replace_only_the_selected_deadline() {
+        let settings = Settings::parse("refresh_ticks = 10\ndecay_ticks = 20").unwrap();
+        let mut data = Compound::new();
+        for uuid in [1, 2] {
+            crate::storage::set_inventory(
+                &crate::api::testing::FakeHost::new(),
+                &mut data,
+                uuid,
+                &[],
+            )
+            .unwrap();
+        }
+        assert_eq!(settings.schedule(&mut data, Timer::Refresh, 100), Some(110));
+        assert_eq!(settings.schedule(&mut data, Timer::Decay, 100), Some(120));
+        assert_eq!(settings.schedule(&mut data, Timer::Refresh, 105), Some(115));
+        assert_eq!(deadlines(&data), (Some(115), Some(120)));
+        assert_eq!(
+            Settings::default().schedule(&mut data, Timer::Decay, 106),
+            None
+        );
+        assert!(matches!(settings.visit(&mut data, 114, true), Visit::Ready));
+        assert_eq!(crate::storage::claimed_players(&data), 2);
+        assert_eq!(generation(&data), 0);
+        assert!(matches!(
+            settings.visit(&mut data, 115, false),
+            Visit::Changed
+        ));
+        assert_eq!(deadlines(&data), (None, Some(120)));
+        assert_eq!(crate::storage::claimed_players(&data), 0);
+        assert_eq!(generation(&data), 1);
+        assert!(matches!(
+            settings.visit(&mut data, 120, false),
+            Visit::Decayed
+        ));
+    }
 
     #[test]
     fn refresh_clears_claims_and_decay_takes_precedence() {

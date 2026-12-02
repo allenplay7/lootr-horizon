@@ -6,6 +6,8 @@ use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+mod block_state;
+
 const VERSION: i32 = 3955;
 const LIMIT: usize = 32 * 1024 * 1024;
 type Result<T> = std::result::Result<T, String>;
@@ -248,7 +250,7 @@ fn chunk(world: &Path, claim: &Claim) -> Result<Tag> {
     Ok(chunk)
 }
 
-fn verify_block(chunk: &Tag, claim: &Claim) -> Result<()> {
+fn verify_block(chunk: &Tag, claim: &Claim) -> Result<String> {
     let mut rows = list(chunk, "block_entities")?.iter().filter(|b| {
         ["x", "y", "z"]
             .iter()
@@ -285,7 +287,7 @@ fn verify_block(chunk: &Tag, claim: &Claim) -> Result<()> {
     {
         return Err("shared items, lock, or custom inventory need separate handling".into());
     }
-    Ok(())
+    block_state::destination(block_state::at(chunk, claim.pos)?, claim.kind)
 }
 
 fn discover(dir: &Path, depth: usize, files: &mut Vec<PathBuf>) -> Result<()> {
@@ -346,16 +348,16 @@ fn audit(world: &Path, mut out: impl Write) -> Result<bool> {
         let report = saved(&world, &file)
             .and_then(|root| parse_claim(&root, relative))
             .and_then(|claim| {
-                verify_block(&chunk(&world, &claim)?, &claim)?;
-                Ok(claim)
+                let state = verify_block(&chunk(&world, &claim)?, &claim)?;
+                Ok((claim, state))
             });
         match report {
-            Ok(c) => {
+            Ok((c, state)) => {
                 matched += 1;
                 let [claims, empty, stacks] = c.counts;
                 writeln!(
                     out,
-                    "MATCH {} {:?} {} seed={} claims={claims} empty={empty} stacks={stacks}",
+                    "MATCH {} {:?} {} seed={} claims={claims} empty={empty} stacks={stacks} state={state}",
                     c.dimension, c.pos, c.table, c.seed
                 )
                 .map_err(io_err)?;

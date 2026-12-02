@@ -15,12 +15,15 @@ cargo run --locked --manifest-path tools/save-preflight/Cargo.toml -- "C:\Path\T
 
 The final argument is the folder containing `level.dat`, `data/lootr`, and
 the Anvil `region` directory. The report shows dimension, position, table,
-signed seed, and aggregate claim, empty-claim, and stack counts. It does
+signed seed, proposed Horizon block state, and aggregate claim, empty-claim,
+and stack counts. It does
 not print player UUIDs or inventory contents.
 
 - `MATCH` means the Java saved-data record agrees with the block entity at
-  its saved location on type, Lootr UUID, loot table, and seed. A private
-  inventory with no remaining stacks still counts as an existing claim.
+  its saved location on type, Lootr UUID, loot table, and seed, and the
+  section palette selects the same kind of Lootr block at that exact
+  position. A private inventory with no remaining stacks still counts as
+  an existing claim.
 - `BLOCKED` means the input is missing, malformed, already has a Horizon
   Lootr payload, or uses an unsupported format. Do not discard such a
   container or re-create its loot from the table.
@@ -37,10 +40,13 @@ The tool checks DataVersion 3955 on the world and relevant records and
 checks the Lootr key/bucket layout. A Minecraft DataVersion does not
 uniquely identify an installed Lootr release. The command follows claim
 files to their recorded locations. It does not inventory unclaimed blocks
-without claim files, verify the block-state palette, classify team-owned
-UUIDs, or establish that the destination can load every component or table.
+without claim files, classify team-owned UUIDs, or establish that the
+destination can load every component or table. Block-state planning
+preserves facing and chest waterlogging. It refuses joined chest halves
+and leaves out the Java barrel's transient `open` property, which has
+no destination equivalent. No block changes are applied.
 
-A writer still needs to validate the destination block state and schema,
+A writer still needs to resolve the proposed state in the live destination registry,
 upgrade Java item components against the pinned Horizon registries, convert
 timer deadlines from the source Overworld's clock, and handle unsupported
 entity, legacy, custom-inventory, and team cases without silently losing
@@ -52,8 +58,9 @@ until that writer and real game verification exist.
 
 The automated Rust test generates compressed Java-layout NBT and a small
 Anvil region, with two owners, a depleted claim, a damaged item, a negative
-seed, and coordinates in a negative chunk. It checks matching and refused
-records and compares bytes before and after the read-only preflight. This
+seed, and coordinates in a negative chunk. Additional tests check Java's
+padded palette packing and refusal of ordinary block states under stale
+Lootr records. The fixture compares bytes before and after the preflight. This
 is synthetic data, not a world exported by an actual Java game.
 
 For live validation, create a fresh 1.21.1 world with upstream Lootr at the

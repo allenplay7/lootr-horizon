@@ -1,6 +1,6 @@
 # Feature and integration matrix
 
-This matrix describes v0.3.1 on Horizon revision `0b14f8acfd97fa2c750e42795249dcc981178ca4` (mod API 0.2). The comparison source is Lootr's `1.21.1` branch at `fef3d548`. Minecraft versions differ, so a supported item here means the Horizon behavior was checked against the port's intended policy, not a byte-for-byte match with Java Lootr.
+This matrix describes v0.4.0 on Horizon revision `0b14f8acfd97fa2c750e42795249dcc981178ca4` (mod API 0.2). The comparison source is Lootr's `1.21.1` branch at `fef3d548`. Minecraft versions differ, so a supported item here means the Horizon behavior was checked against the port's intended policy, not a byte-for-byte match with Java Lootr.
 
 | Area | Horizon port | Evidence or next step |
 | --- | --- | --- |
@@ -15,7 +15,7 @@ This matrix describes v0.3.1 on Horizon revision `0b14f8acfd97fa2c750e42795249dc
 | Suspicious sand or gravel, decorated pots | Pending | [Issue #3](https://github.com/allenplay7/lootr-horizon/issues/3). |
 | Personal item frames | Pending | [Issue #13](https://github.com/allenplay7/lootr-horizon/issues/13). |
 | Team-shared claims | Pending | [Issue #14](https://github.com/allenplay7/lootr-horizon/issues/14). |
-| Dimension, loot-table, and structure conversion policies | Pending | [Issue #15](https://github.com/allenplay7/lootr-horizon/issues/15). |
+| Dimension and loot-table conversion filters | Supported on first manual open | Rust policy tests and a native Horizon blacklist, forced allowance, disable, and restart check. Structure generation policy is [still tracked](https://github.com/allenplay7/lootr-horizon/issues/15). |
 | Existing Java Lootr saves | No migration | [Issue #4](https://github.com/allenplay7/lootr-horizon/issues/4); back up worlds before enabling this port. |
 | Advancements, map commands, textures, particles, and notifications | Pending | [Issue #16](https://github.com/allenplay7/lootr-horizon/issues/16). |
 | Other mods and custom adapters | No compatibility contract yet | Data-pack loot-table IDs work through Horizon's host roll. Upstream Java add-on APIs and Create/Jade/Sherds hooks are not available to Rust mods by default. Track any specific target with [issue #8](https://github.com/allenplay7/lootr-horizon/issues/8). |
@@ -30,6 +30,7 @@ An ordinary vanilla container is unaffected until it converts on a player's firs
 
 - Native Horizon redstone check: opening a converted trapped chest lights an adjacent lamp; closing the menu or resetting it turns the lamp off. A comparator beside the chest powers with the default setting and remains off with `power_comparators = false`.
 - Native Horizon timer check: refresh and decay run at saved deadlines while loaded, and overdue deadlines apply after a chunk returns or a world restarts.
+- Native Horizon conversion check: a blacklisted abandoned-mineshaft chest stayed vanilla; a forced-allowed simple-dungeon chest converted. After restart with conversion disabled, a new chest stayed vanilla and an existing Lootr chest still opened.
 - Native Horizon hopper check: after a converted chest had claimed loot, a hopper below stayed empty through 25 ticks and the owner's loot menu retained its items. A hopper above retained an inserted diamond through 25 ticks. Both hopper states and the owner's menu stayed the same after a world restart.
 
 When adding an integration, test the owner and a second player independently, test after restart, and verify automation never changes either private inventory. For APIs unavailable in the pinned Horizon build, keep the issue open with the missing surface described precisely.

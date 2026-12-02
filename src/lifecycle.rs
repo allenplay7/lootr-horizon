@@ -1,4 +1,6 @@
-use crate::api::{Compound, Tag};
+use crate::api::{Compound, Identifier, Tag};
+use std::collections::HashSet;
+use std::sync::Arc;
 
 pub const CONFIG_FILE: &str = "lootr-server.conf";
 pub const DEFAULT_CONFIG: &str = "# Durations in server ticks. Zero disables the timer.
@@ -7,17 +9,39 @@ refresh_ticks = 0
 decay_ticks = 0
 # Upstream Lootr powers a comparator on a private container by default.
 power_comparators = true
+# Comma-separated namespaced IDs or namespace names. Empty means no restriction.
+disable_conversion = false
+dimension_whitelist =
+dimension_blacklist =
+modid_dimension_whitelist =
+modid_dimension_blacklist =
+loot_table_blacklist =
+loot_modid_blacklist =
+loot_table_forced_whitelist =
 ";
 
 const REFRESH_AT: &str = "lootr_refresh_at";
 const DECAY_AT: &str = "lootr_decay_at";
 const GENERATION: &str = "lootr_generation";
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct Settings {
     refresh_ticks: i64,
     decay_ticks: i64,
     power_comparators: bool,
+    conversion_enabled: bool,
+    conversion: Arc<ConversionPolicy>,
+}
+
+#[derive(Clone, Default)]
+struct ConversionPolicy {
+    dimension_whitelist: HashSet<String>,
+    dimension_blacklist: HashSet<String>,
+    modid_dimension_whitelist: HashSet<String>,
+    modid_dimension_blacklist: HashSet<String>,
+    loot_table_blacklist: HashSet<String>,
+    loot_modid_blacklist: HashSet<String>,
+    loot_table_forced_whitelist: HashSet<String>,
 }
 
 impl Default for Settings {
@@ -26,6 +50,8 @@ impl Default for Settings {
             refresh_ticks: 0,
             decay_ticks: 0,
             power_comparators: true,
+            conversion_enabled: true,
+            conversion: Arc::new(ConversionPolicy::default()),
         }
     }
 }
@@ -37,49 +63,87 @@ pub enum Visit {
 }
 
 impl Settings {
+    pub fn invalid_config() -> Self {
+        Self {
+            conversion_enabled: false,
+            ..Self::default()
+        }
+    }
+
     pub fn parse(input: &str) -> Option<Self> {
-        let mut refresh = None;
-        let mut decay = None;
-        let mut power_comparators = None;
+        let mut settings = Self::default();
+        let mut seen = HashSet::new();
         for line in input.lines() {
             let line = line.split('#').next()?.trim();
             if line.is_empty() {
                 continue;
             }
             let (key, value) = line.split_once('=')?;
-            if key.trim() == "power_comparators" {
-                let enabled = match value.trim() {
-                    "true" => true,
-                    "false" => false,
-                    _ => return None,
-                };
-                if power_comparators.replace(enabled).is_some() {
-                    return None;
-                }
-                continue;
-            }
-            let setting = match key.trim() {
-                "refresh_ticks" => &mut refresh,
-                "decay_ticks" => &mut decay,
-                _ => return None,
-            };
-            let ticks = i64::from(value.trim().parse::<u32>().ok()?);
-            if setting.replace(ticks).is_some() {
+            let key = key.trim();
+            if !seen.insert(key) {
                 return None;
             }
+            let value = value.trim();
+            match key {
+                "refresh_ticks" => settings.refresh_ticks = i64::from(value.parse::<u32>().ok()?),
+                "decay_ticks" => settings.decay_ticks = i64::from(value.parse::<u32>().ok()?),
+                "power_comparators" => {
+                    settings.power_comparators = match value {
+                        "true" => true,
+                        "false" => false,
+                        _ => return None,
+                    };
+                }
+                "disable_conversion" => {
+                    settings.conversion_enabled = match value {
+                        "true" => false,
+                        "false" => true,
+                        _ => return None,
+                    };
+                }
+                "dimension_whitelist" => {
+                    Arc::make_mut(&mut settings.conversion).dimension_whitelist =
+                        parse_list(value, false)?;
+                }
+                "dimension_blacklist" => {
+                    Arc::make_mut(&mut settings.conversion).dimension_blacklist =
+                        parse_list(value, false)?;
+                }
+                "modid_dimension_whitelist" => {
+                    Arc::make_mut(&mut settings.conversion).modid_dimension_whitelist =
+                        parse_list(value, true)?;
+                }
+                "modid_dimension_blacklist" => {
+                    Arc::make_mut(&mut settings.conversion).modid_dimension_blacklist =
+                        parse_list(value, true)?;
+                }
+                "loot_table_blacklist" => {
+                    Arc::make_mut(&mut settings.conversion).loot_table_blacklist =
+                        parse_list(value, false)?;
+                }
+                "loot_modid_blacklist" => {
+                    Arc::make_mut(&mut settings.conversion).loot_modid_blacklist =
+                        parse_list(value, true)?;
+                }
+                "loot_table_forced_whitelist" => {
+                    Arc::make_mut(&mut settings.conversion).loot_table_forced_whitelist =
+                        parse_list(value, false)?;
+                }
+                _ => return None,
+            }
         }
-        Some(Self {
-            refresh_ticks: refresh.unwrap_or_default(),
-            decay_ticks: decay.unwrap_or_default(),
-            power_comparators: power_comparators.unwrap_or(true),
-        })
+        Some(settings)
     }
 
-    pub fn power_comparators(self) -> bool {
+    pub fn power_comparators(&self) -> bool {
         self.power_comparators
     }
 
-    pub fn visit(self, data: &mut Compound, now: i64, start: bool) -> Visit {
+    pub fn allows_conversion(&self, dimension: &str, table: &str) -> bool {
+        self.conversion_enabled && self.conversion.allows(dimension, table)
+    }
+
+    pub fn visit(&self, data: &mut Compound, now: i64, start: bool) -> Visit {
         let decay_at = read_tick(data, DECAY_AT);
         if self.decay_ticks > 0 && decay_at.is_some_and(|at| now >= at) {
             return Visit::Decayed;
@@ -108,6 +172,49 @@ impl Settings {
             Visit::Ready
         }
     }
+}
+
+impl ConversionPolicy {
+    fn allows(&self, dimension: &str, table: &str) -> bool {
+        let Some((dimension_ns, _)) = dimension.split_once(':') else {
+            return false;
+        };
+        let Some((table_ns, _)) = table.split_once(':') else {
+            return false;
+        };
+        (self.dimension_whitelist.is_empty() || self.dimension_whitelist.contains(dimension))
+            && !self.dimension_blacklist.contains(dimension)
+            && (self.modid_dimension_whitelist.is_empty()
+                || self.modid_dimension_whitelist.contains(dimension_ns))
+            && !self.modid_dimension_blacklist.contains(dimension_ns)
+            && (!self.loot_table_blacklist.contains(table)
+                || self.loot_table_forced_whitelist.contains(table))
+            && !self.loot_modid_blacklist.contains(table_ns)
+    }
+}
+
+fn parse_list(value: &str, namespaces: bool) -> Option<HashSet<String>> {
+    if value.is_empty() {
+        return Some(HashSet::new());
+    }
+    value
+        .split(',')
+        .map(|part| {
+            let part = part.trim();
+            if namespaces {
+                let valid = !part.is_empty()
+                    && part.bytes().all(|byte| {
+                        byte.is_ascii_lowercase()
+                            || byte.is_ascii_digit()
+                            || matches!(byte, b'_' | b'-' | b'.')
+                    });
+                valid.then(|| part.to_owned())
+            } else {
+                let id = Identifier::parse(part).ok()?;
+                (part.contains(':') && id.to_string() == part).then(|| part.to_owned())
+            }
+        })
+        .collect()
 }
 
 pub fn generation(data: &Compound) -> i64 {
@@ -184,5 +291,55 @@ mod tests {
                 .power_comparators()
         );
         assert!(Settings::parse("power_comparators = yes").is_none());
+    }
+
+    #[test]
+    fn conversion_filters_keep_excluded_containers_vanilla() {
+        let defaults = Settings::parse(DEFAULT_CONFIG).unwrap();
+        assert!(defaults.allows_conversion("minecraft:overworld", "example:chests/ruins"));
+
+        let settings = Settings::parse(
+            "dimension_whitelist = minecraft:overworld, example:moon\n\
+             dimension_blacklist = example:moon\n\
+             modid_dimension_whitelist = minecraft, example\n\
+             modid_dimension_blacklist = forbidden\n\
+             loot_table_blacklist = example:chests/ruins, minecraft:chests/simple_dungeon\n\
+             loot_table_forced_whitelist = example:chests/ruins\n\
+             loot_modid_blacklist = blocked",
+        )
+        .unwrap();
+        assert!(settings.allows_conversion("minecraft:overworld", "example:chests/ruins"));
+        assert!(
+            !settings.allows_conversion("minecraft:overworld", "minecraft:chests/simple_dungeon")
+        );
+        assert!(!settings.allows_conversion("example:moon", "example:chests/ruins"));
+        assert!(!settings.allows_conversion("forbidden:realm", "example:chests/ruins"));
+        assert!(!settings.allows_conversion("minecraft:the_nether", "example:chests/ruins"));
+        assert!(!settings.allows_conversion("minecraft:overworld", "blocked:chests/ruins"));
+        assert!(!settings.allows_conversion("overworld", "example:chests/ruins"));
+    }
+
+    #[test]
+    fn conversion_filter_config_rejects_invalid_ids_and_duplicate_keys() {
+        assert!(Settings::parse("dimension_whitelist = minecraft:overworld,").is_none());
+        assert!(Settings::parse("dimension_whitelist = Minecraft:overworld").is_none());
+        assert!(Settings::parse("loot_table_blacklist = chests/simple_dungeon").is_none());
+        assert!(Settings::parse("loot_modid_blacklist = minecraft:chests").is_none());
+        assert!(
+            Settings::parse(
+                "dimension_whitelist = minecraft:overworld\n\
+                             dimension_whitelist = minecraft:the_nether"
+            )
+            .is_none()
+        );
+        assert!(
+            !Settings::invalid_config()
+                .allows_conversion("minecraft:overworld", "minecraft:chests/simple_dungeon")
+        );
+        assert!(
+            !Settings::parse("disable_conversion = true")
+                .unwrap()
+                .allows_conversion("minecraft:overworld", "minecraft:chests/simple_dungeon")
+        );
     }
 }

@@ -41,6 +41,23 @@ An enabled timer starts when the container is opened and saves its deadline with
 
 Set `power_comparators = false` to make converted-container comparators output 0. An already placed comparator may need a neighboring block update after reloading this setting.
 
+## Conversion filters
+
+The server config also controls which unopened vanilla loot-table containers convert. The lists use comma-separated, namespaced IDs. Namespace lists use the part before `:`. Empty lists impose no restriction.
+
+```ini
+disable_conversion = false
+dimension_whitelist = minecraft:overworld
+dimension_blacklist =
+modid_dimension_whitelist =
+modid_dimension_blacklist =
+loot_table_blacklist = minecraft:chests/abandoned_mineshaft
+loot_modid_blacklist =
+loot_table_forced_whitelist =
+```
+
+A nonempty dimension whitelist admits only listed dimensions. Either dimension blacklist then rejects its matches. A loot table on the table blacklist stays vanilla unless also on the forced whitelist; a blacklisted loot-table namespace still rejects it. These rules apply only when a vanilla block would convert. Changing them does not revert containers already converted. An invalid startup config pauses new conversions; a rejected reload keeps the last valid settings. Structure generation conversion and upstream's other policy options remain [tracked](https://github.com/allenplay7/lootr-horizon/issues/15).
+
 ## Build locally
 
 Install Rust through rustup and Python 3.12 or newer. Run the commands from the repository root. The bootstrap verifies the included SDK archive against the original SDK index.
@@ -54,4 +71,4 @@ cargo install --locked --debug --git https://github.com/Cha0sCollective/Horizon 
 python tools/package.py
 ```
 
-The package command writes `dist/lootr-0.3.1.hmod` and its SHA-256. Pass `--cli PATH` to use an existing build of the pinned CLI. The script validates the actual archive and checks the extracted source for native and WebAssembly builds. [License and notices](NOTICE.md)
+The package command writes `dist/lootr-0.4.0.hmod` and its SHA-256. Pass `--cli PATH` to use an existing build of the pinned CLI. The script validates the actual archive and checks the extracted source for native and WebAssembly builds. [License and notices](NOTICE.md)

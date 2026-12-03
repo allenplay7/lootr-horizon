@@ -26,6 +26,7 @@ class LanModel:
         self.silent_denial = False
         self.refill_on_reopen = False
         self.keep_guest_diamond = False
+        self.lan_rows = [{"name": self.name, "placed": True}]
 
     def client(self, player):
         return lambda *args: self.request(player, *args)
@@ -44,7 +45,7 @@ class LanModel:
         if op == "lan":
             assert not player and args == ("status",)
             return {"host": self.name, "port": 57575, "open": True,
-                    "guests": [{"name": qa.GUEST, "placed": True}] if self.joined else []}
+                    "guests": self.lan_rows + ([{"name": qa.GUEST, "placed": True}] if self.joined else [])}
         if op == "connect":
             assert player == 1 and args == ("127.0.0.1:57575", qa.GUEST)
             assert not self.joined
@@ -177,6 +178,26 @@ class OperatorDriverTests(unittest.TestCase):
         with self.assertRaisesRegex(qa.FixtureError, "named disposable Survival world"):
             qa.run_case(self.model.client(0), self.model.client(1), "lootr-qa-operator-other")
         self.assertFalse(self.model.joined)
+
+    def test_roster_without_local_host_row_still_works(self):
+        self.model.lan_rows.clear()
+        self.assertEqual(self.run_case()["denials"], 4)
+
+    def test_other_guest_is_refused_before_connecting(self):
+        self.model.lan_rows.append({"name": "OtherPlayer", "placed": True})
+        with self.assertRaisesRegex(qa.FixtureError, "no guests"):
+            self.run_case()
+        self.assertFalse(self.model.joined)
+
+    def test_malformed_or_ambiguous_roster_is_not_an_empty_lan(self):
+        for row, message in (({"name": self.model.name}, "Ambiguous"),
+                             ({"name": self.model.name.lower()}, "Ambiguous"),
+                             ({"placed": True}, "Invalid")):
+            with self.subTest(row=row):
+                self.model.lan_rows = [{"name": self.model.name}, row]
+                with self.assertRaisesRegex(qa.FixtureError, message):
+                    self.run_case()
+                self.assertFalse(self.model.joined)
 
 
 if __name__ == "__main__":

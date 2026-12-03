@@ -114,6 +114,22 @@ def count(client, item):
     return client("inventory")["counts"].get(item, 0)
 
 
+def remote_guests(lan, expected_host):
+    """The pinned integrated server includes its local connection in guests."""
+    if lan.get("open") is not True or lan.get("host") != expected_host:
+        raise FixtureError("The expected host no longer owns this open LAN fixture")
+    rows = lan.get("guests")
+    if not isinstance(rows, list) or any(
+        not isinstance(row, dict) or not isinstance(row.get("name"), str) or not row["name"]
+        for row in rows
+    ):
+        raise FixtureError("Invalid LAN guest roster")
+    local = [row for row in rows if row["name"].casefold() == expected_host.casefold()]
+    if len(local) > 1 or (local and local[0]["name"] != expected_host):
+        raise FixtureError("Ambiguous LAN host identity")
+    return [row for row in rows if row["name"] != expected_host]
+
+
 def compatible_state(state, position):
     actual = (state.get("player") or {}).get("position")
     return (state.get("screen") == "playing" and state.get("gamemode") == "survival"
@@ -131,9 +147,10 @@ def run_case(host, guest, world, previous=None):
         raise FixtureError("Start with the guest at the title screen")
     lan = host("lan", "status")
     name, port = lan.get("host"), lan.get("port")
-    if (lan.get("open") is not True or lan.get("guests") != [] or type(port) is not int
+    if (type(port) is not int
         or not 1 <= port <= 65535 or not isinstance(name, str)
-        or not re.fullmatch("[A-Za-z0-9_]{1,16}", name) or name.casefold() == GUEST.casefold()):
+        or not re.fullmatch("[A-Za-z0-9_]{1,16}", name) or name.casefold() == GUEST.casefold()
+        or remote_guests(lan, name)):
         raise FixtureError("Use a loopback LAN fixture with no guests and a distinct host name")
     loaded_block(host, CLAIM, "lootr:lootr_chest")
     loaded_block(host, VANILLA, "minecraft:chest")
@@ -149,8 +166,8 @@ def run_case(host, guest, world, previous=None):
         raise FixtureError("The previous report does not identify this verified fixture")
 
     guest("connect", f"127.0.0.1:{port}", GUEST)
-    wait_for("named guest placed in this LAN", lambda: host("lan", "status").get("guests"),
-             lambda roster: isinstance(roster, list) and len(roster) == 1
+    wait_for("named guest placed in this LAN", lambda: remote_guests(host("lan", "status"), name),
+             lambda roster: len(roster) == 1
              and roster[0].get("name") == GUEST and roster[0].get("placed") is True)
     host("command", f"tp {GUEST} 2.5 100 1.5")
     wait_for("guest in Survival beside the fixture", lambda: guest("state"),

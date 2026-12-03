@@ -44,6 +44,10 @@ Survival, with commands available to the host but not its LAN guest. Start
 the guest at the title screen with no signed-in account overriding
 `LootrOpGuest`. The driver connects that profile only to the host's loopback LAN
 port. Use a separate game directory and never point the driver at an existing save.
+Use rendered clients because the pinned `screen` command waits for a drawn frame.
+Set `/defaultgamemode survival` before connecting a fresh guest. The pinned server's
+LAN status can list the local host under `guests`. The driver ignores that one exact
+host row and still rejects other connected players.
 
 On v0.4.3, set up the test site with the fixture data pack enabled:
 

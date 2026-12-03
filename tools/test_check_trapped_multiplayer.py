@@ -17,6 +17,11 @@ class LanModel:
         self.diamond = True
         self.power_override = None
         self.actions = []
+        self.trap_missing = False
+        self.seed_text = f"{qa.SEED}L"
+        self.break_drops = {qa.TRAPPED_CHEST: 1}
+        self.duplicate_during_pickup = False
+        self.nearby_items = []
 
     def client(self, player):
         return lambda *args: self.request(player, *args)
@@ -26,7 +31,7 @@ class LanModel:
             if player == 1 and not self.joined:
                 return {"world": None, "screen": "title"}
             return {"world": self.world, "screen": "playing", "gamemode": "survival",
-                    "dimension": "minecraft:overworld", "player": {"position": [2.5, 100, 1.5]}}
+                    "dimension": "minecraft:overworld", "player": {"position": [2.5, 100, 1.5 if player else -1.5]}}
         if cmd == "lan":
             return {"open": True, "port": 25565, "host": "FixtureHost",
                     "guests": [{"name": qa.GUEST, "placed": True}] if self.joined else []}
@@ -38,8 +43,11 @@ class LanModel:
                 block = "minecraft:redstone_wire"
                 return {"loaded": True, "block": block,
                         "state": f"{block}[east=side,power={power},west=none]"}
-            block = ("lootr:lootr_trapped_chest" if self.converted else "minecraft:trapped_chest")
+            block = "minecraft:air" if self.trap_missing else (qa.LOOTR_TRAP if self.converted else qa.TRAPPED_CHEST)
             return {"loaded": True, "block": block if args == qa.TRAP else "minecraft:chest"}
+        if cmd == "entities":
+            assert player == 0 and args == (7, "minecraft:item")
+            return {"type": "minecraft:item", "entities": self.nearby_items}
         if cmd == "inventory":
             return {"counts": dict(self.counts[player])}
         if cmd == "screen":
@@ -58,8 +66,31 @@ class LanModel:
             assert player == 1 and not self.joined and args == ("127.0.0.1:25565", qa.GUEST)
             self.joined = True
         elif cmd == "command":
-            assert player == 0 and args == (f"tp {qa.GUEST} 2.5 100 1.5",)
+            assert player == 0
+            line, = args
+            if line == "data get block 0 100 0 lootr_table_seed":
+                assert self.converted and not self.trap_missing
+                return {"ok": True, "chat": [f"0, 100, 0 has the following block data: {self.seed_text}"]}
+            if line.startswith("setblock "):
+                assert line == ('setblock 0 100 0 minecraft:trapped_chest[facing=north]'
+                                f'{{LootTable:"lootr_qa:chests/sample",LootTableSeed:{qa.SEED}L}}')
+                assert self.trap_missing and self.menus == [None, None]
+                self.converted = self.trap_missing = False
+                self.loot = [True, True]
+            else:
+                assert line in (f"tp {qa.GUEST} 2.5 100 1.5", "tp @s 0.5 100 0.5", "tp @s 2.5 100 -1.5")
+                if line == "tp @s 0.5 100 0.5":
+                    self.counts[0][qa.TRAPPED_CHEST] = self.counts[0].get(qa.TRAPPED_CHEST, 0) + 1
+                    if self.duplicate_during_pickup:
+                        self.counts[1][qa.EMERALD] += 1
+        elif cmd == "break":
+            assert player == 0 and args == qa.TRAP and self.converted and not self.trap_missing
+            assert self.menus == [None, None]
+            self.trap_missing = True
+            return {"ok": True, "pos": list(qa.TRAP), "block_before": qa.LOOTR_TRAP + "[facing=north]",
+                    "block": "minecraft:air", "drops": self.break_drops}
         elif cmd == "interact":
+            assert args != qa.TRAP or not self.trap_missing
             self.menus[player] = args
             self.converted |= args == qa.TRAP
         elif cmd == "click-slot":
@@ -105,6 +136,7 @@ class TestLanDriver(unittest.TestCase):
         self.assertEqual(result["power"], [0, 1, 2, 1, 0])
         self.assertEqual(result["emeralds"], [1, 1])
         self.assertEqual(result["diamonds"], [1, 0])
+        self.assertEqual(result["seed"], qa.SEED)
         self.assertIn("host restart", result["not_covered"])
         actions = self.model.actions
         disconnect = next(i for i, step in enumerate(actions) if step[:2] == (1, "disconnect"))
@@ -119,13 +151,51 @@ class TestLanDriver(unittest.TestCase):
     def test_reopened_world_checks_saved_empties_without_granting_more_loot(self):
         prior = self.run_case()
         self.model.joined = False
-        report = self.run_case(previous=prior)
-        self.assertEqual(report["phase"], "reopened")
-        self.assertIn("host process restart confirmation", report["not_covered"])
-        self.model.joined = False
         self.model.loot[1] = True
         with self.assertRaisesRegex(qa.FixtureError, "guest's saved claim stays depleted"):
             self.run_case(previous=prior)
+        self.model.joined = False
+        self.model.loot[1] = False
+        self.model.menus = [None, None]
+        report = self.run_case(previous=prior)
+        self.assertEqual(report["phase"], "reopened")
+        self.assertIn("host process restart confirmation", report["not_covered"])
+        self.assertEqual(report["seed"], qa.SEED)
+        self.assertEqual(report["destruction_drops"], {
+            "depleted_claims": {qa.TRAPPED_CHEST: 1}, "stocked_claims": {qa.TRAPPED_CHEST: 1},
+        })
+        self.assertEqual(self.model.loot, [True, True])  # The second chest was stocked, neither player took its loot.
+        self.assertEqual(self.model.counts, [{qa.EMERALD: 1, qa.DIAMOND: 1, qa.TRAPPED_CHEST: 2}, {qa.EMERALD: 1}])
+
+    def test_reopened_world_refuses_missing_or_inexact_seed_before_mining(self):
+        prior = self.run_case()
+        self.model.joined = False
+        self.model.seed_text = f"{abs(qa.SEED)}L"
+        with self.assertRaisesRegex(qa.FixtureError, "original signed Long seed"):
+            self.run_case(previous=prior)
+        self.assertFalse(any(step[1] == "break" for step in self.model.actions))
+
+    def test_reopened_world_rejects_private_items_in_break_result(self):
+        prior = self.run_case()
+        self.model.joined = False
+        self.model.break_drops = {qa.TRAPPED_CHEST: 1, qa.EMERALD: 2}
+        with self.assertRaisesRegex(qa.FixtureError, "exactly one vanilla trapped chest"):
+            self.run_case(previous=prior)
+
+    def test_reopened_world_checks_guest_inventory_even_when_break_reports_expected_drop(self):
+        prior = self.run_case()
+        self.model.joined = False
+        self.model.duplicate_during_pickup = True
+        with self.assertRaisesRegex(qa.FixtureError, "exact trapped-chest pickup and no nearby drops"):
+            self.run_case(previous=prior)
+
+    def test_reopened_world_refuses_to_mine_with_unrelated_ground_items(self):
+        prior = self.run_case()
+        self.model.joined = False
+        self.model.nearby_items = [{"id": 42, "kind": "item"}]
+        with self.assertRaisesRegex(qa.FixtureError, "unrelated dropped items"):
+            self.run_case(previous=prior)
+        self.assertFalse(any(step[1] == "break" for step in self.model.actions))
 
     def test_reopened_world_refuses_unrelated_evidence_before_guest_connects(self):
         prior = self.run_case()

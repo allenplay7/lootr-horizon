@@ -45,19 +45,28 @@ python tools/check_trapped_multiplayer.py --ctl C:\Horizon\horizon-ctl.exe --hos
 ```
 
 The driver checks the setup before connecting its guest, then records the
-five wire values, private withdrawal and reconnect checks, and the ordinary
-shared chest. It calls the pinned client's `disconnect` with the guest menu
+five wire values, private withdrawal and reconnect checks, the ordinary
+shared chest, and the saved signed seed. It calls the pinned client's `disconnect` with the guest menu
 still open. That path closes the remote transport without first issuing a
 menu-close input. It does not terminate an existing process. The driver
 leaves the clients open after the shared-chest check. For a fresh evidence
 file after saving, stopping and reopening the host, disconnect the guest
 to its title screen, reopen LAN with no guests, then rerun the same command
 with `--after-restart C:\Fixtures\trap-lan-result.json` and a new `--report`
-path. This rechecks saved claims and shared storage but does not start or
-verify the process restart itself. Run the seed and survival drop checks
-below separately. A JSON report alone is not full
-acceptance, and the CI tests exercise the driver with modeled replies, not
-with running game clients.
+path. Use an initial report from this version of the driver because older
+reports lack the seed. The second phase rechecks saved claims, shared
+storage and the seed before mining the trapped chest in Survival. It then
+uses a new trap at the test position to exercise destruction while **both**
+claims still contain an emerald. Each break must produce exactly one vanilla
+trapped chest, no leftover nearby drops, and no change to either player's
+other item counts. Clear unrelated dropped items from the area before running
+this phase. It deliberately consumes the test trap twice, so keep a stopped
+copy of the fixture if you need to repeat it.
+
+The driver does not start or verify the process restart itself. Place one
+of the recovered chests manually to confirm it is vanilla and empty, and
+record the restart and package details below. The CI tests exercise the
+driver with modeled replies, not with running game clients.
 
 ## Measure power and isolation
 

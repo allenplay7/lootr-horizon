@@ -28,6 +28,7 @@ class LanModel:
         self.consume_recovered_on_place = True
         self.recovered_guest_leak = False
         self.local_lan_rows = [{"name": "FixtureHost", "placed": True}]
+        self.guest_pos = [2.5, 100, 1.5]
 
     def client(self, player):
         return lambda *args: self.request(player, *args)
@@ -37,7 +38,8 @@ class LanModel:
             if player == 1 and not self.joined:
                 return {"world": None, "screen": "title"}
             return {"world": self.world, "screen": "playing", "gamemode": "survival",
-                    "dimension": "minecraft:overworld", "player": {"position": [2.5, 100, 1.5 if player else -1.5]}}
+                    "dimension": "minecraft:overworld",
+                    "player": {"position": self.guest_pos if player else [2.5, 100, -1.5]}}
         if cmd == "lan":
             return {"open": True, "port": 25565, "host": "FixtureHost",
                     "guests": self.local_lan_rows + ([{"name": qa.GUEST, "placed": True}] if self.joined else [])}
@@ -93,8 +95,11 @@ class LanModel:
                 assert self.trap_missing and self.menus == [None, None]
                 self.converted = self.trap_missing = False
                 self.loot = [True, True]
+            elif line.startswith(f"tp {qa.GUEST} "):
+                assert line in (f"tp {qa.GUEST} 2.5 100 1.5", f"tp {qa.GUEST} 6.5 100 3.5")
+                self.guest_pos = list(map(float, line.split()[-3:]))
             else:
-                assert line in (f"tp {qa.GUEST} 2.5 100 1.5", "tp @s 0.1250 100 -0.7500", "tp @s 2.5 100 -1.5")
+                assert line in ("tp @s 0.1250 100 -0.7500", "tp @s 2.5 100 -1.5")
                 if line == "tp @s 0.1250 100 -0.7500":
                     self.counts[0][qa.TRAPPED_CHEST] = self.counts[0].get(qa.TRAPPED_CHEST, 0) + 1
                     self.nearby_items = []
@@ -103,6 +108,7 @@ class LanModel:
         elif cmd == "break":
             assert player == 0 and args == qa.TRAP and self.converted and not self.trap_missing
             assert self.menus == [None, None]
+            assert self.guest_pos == [6.5, 100, 3.5]
             self.trap_missing = True
             self.nearby_items = [{"item": {"item": qa.TRAPPED_CHEST, "count": 1}, "pos": [0.125, 100.1, -0.75]}]
             if self.extra_drop_after_break:
@@ -222,6 +228,7 @@ class TestLanDriver(unittest.TestCase):
         self.assertEqual(report["recovered_chest"], {
             "block": qa.TRAPPED_CHEST, "views_empty": ["host", "guest"], "host_chests_remaining": 1,
         })
+        self.assertEqual(self.model.guest_pos, [2.5, 100, 1.5])
         self.assertEqual(self.model.loot, [True, True])  # The second chest was stocked, neither player took its loot.
         self.assertEqual(self.model.counts, [{qa.EMERALD: 1, qa.DIAMOND: 1, qa.TRAPPED_CHEST: 1}, {qa.EMERALD: 1}])
 

@@ -128,6 +128,16 @@ def break_and_collect(host, guest):
     checked_block(host, TRAP, LOOTR_TRAP)
     if dropped_nearby(host):
         raise FixtureError("Remove unrelated dropped items from the fixture area before mining")
+
+    def position_guest(x, z):
+        host("command", f"tp {GUEST} {x} 100 {z}")
+        wait_for("guest in the expected fixture position", lambda: guest("state"),
+                 lambda state: math.dist((state.get("player") or {}).get("position") or [0, 0, 0],
+                                         (x, 100, z)) < 0.25)
+
+    # A vanilla drop can slide to the guest's normal viewing position.
+    # Keep the guest connected but outside pickup range during the count.
+    position_guest(6.5, 3.5)
     baseline = [client("inventory")["counts"] for client in (host, guest)]
     result = host("break", *TRAP)
     if (result.get("pos") != list(TRAP) or result.get("block_before", "").split("[", 1)[0] != LOOTR_TRAP
@@ -164,6 +174,7 @@ def break_and_collect(host, guest):
     wait_for("host back in position", lambda: host("state"),
              lambda state: math.dist((state.get("player") or {}).get("position") or [0, 0, 0],
                                      (2.5, 100, -1.5)) < 0.25)
+    position_guest(2.5, 1.5)
     return result["drops"]
 
 

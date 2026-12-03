@@ -68,7 +68,10 @@ hotbar. Placement must consume one item, the block must stay vanilla, and
 both players must see empty slots and receive nothing from clicking them.
 Clear unrelated dropped items and remove any pre-existing trapped chests
 from both inventories before this phase. Leave a hotbar slot free on the
-host for the first pickup. The fixture deliberately replaces the test trap,
+host for the first pickup. The driver parks the connected guest at
+`6.5 100 3.5` during each break so a normal vanilla pickup by the guest
+cannot interfere with the host's drop count. Keep the fixture floor there.
+The fixture deliberately replaces the test trap,
 so keep a stopped copy if you need to repeat it.
 
 The driver does not start or verify the process restart itself. Record the

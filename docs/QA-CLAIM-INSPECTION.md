@@ -35,6 +35,52 @@ Capture the candidate commit and package checksum, Horizon build, the operator a
 command results, and both private menu states after restart. Do not attach real saves or
 real player inventories.
 
+### Repeat the isolation checks with `horizon-ctl`
+
+Use two separate Windows test instances, distinct local `--control-socket` JSON
+paths, and English command feedback. Name the disposable host world
+`lootr-qa-operator-<suffix>`. Start the integrated host at `2.5 100 -1.5` in
+Survival, with commands available to the host but not its LAN guest. Start
+the guest at the title screen with no signed-in account overriding
+`LootrOpGuest`. The driver connects that profile only to the host's loopback LAN
+port. Use a separate game directory and never point the driver at an existing save.
+
+On v0.4.3, set up the test site with the fixture data pack enabled:
+
+```mcfunction
+/fill -3 99 -3 6 99 3 minecraft:stone
+/setblock 0 100 0 minecraft:chest{LootTable:"lootr_qa:chests/sample",LootTableSeed:-1234567890123L}
+/setblock 4 100 0 minecraft:chest
+/item replace block 4 100 0 container.0 with minecraft:diamond
+```
+
+Take the host's single Lootr emerald and close the menu. Neither test
+player should have any other emeralds or diamonds. Save, stop, and install
+the candidate. Open the same test world and LAN with no guest connected.
+
+```powershell
+python tools/check_operator_isolation.py --ctl C:\Horizon\horizon-ctl.exe --host-socket C:\Fixtures\op-host.json --guest-socket C:\Fixtures\op-guest.json --world lootr-qa-operator-01 --report C:\Fixtures\op-first.json
+```
+
+The driver checks the two UUIDs, the host's existing depleted claim, the
+guest's absent claim, and the original seed. It requires a fresh denial
+for each of the four guest command attempts. It then verifies the host
+still gets no item and the guest gets exactly one independent emerald.
+Both players open the ordinary chest together. When the host takes its one
+diamond, the guest's view must become empty too.
+
+Disconnect the guest to the title screen and fully restart the host
+process. Reopen the same world, use the same profiles, and open LAN with
+no guest connected. Run the same command with a different `--report` and
+`--after-restart C:\Fixtures\op-first.json`. Both personal claims must still
+be depleted, each player must still own one emerald, and the ordinary
+chest must be empty with its one diamond held by the host.
+
+Record the actual process restart and installed package checksum separately.
+The driver does not automate those steps, the level-1 repeat, the operator's
+intentional reset at the end of the manual case, or the prepare/area fixtures
+below. Its CI tests use modeled replies, not game clients.
+
 ## Explicit conversion without opening a claim
 
 Use a separate copy of the disposable world. Give the guest no elevated

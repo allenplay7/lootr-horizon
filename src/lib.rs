@@ -1138,7 +1138,7 @@ mod command_tests {
     }
 
     #[test]
-    fn non_operators_are_denied_inspection_and_claim_mutation_before_lookup() {
+    fn every_lootr_command_refuses_non_operators_before_world_lookup() {
         let mut host = FakeHost::new();
         let dimension = host.level.level().dimension();
         host.join(2, 2);
@@ -1165,12 +1165,16 @@ mod command_tests {
 
         for permission in [api::PermissionLevel::All, api::PermissionLevel::Moderators] {
             for (action, arguments) in [
+                ("status", vec![pos.clone()]),
                 ("inspect-claim", vec![pos.clone(), uuid.clone()]),
                 ("reset-uuid", vec![pos.clone(), uuid.clone()]),
                 ("reset-player", vec![pos.clone(), target.clone()]),
                 ("reset-all", vec![pos.clone()]),
                 ("prepare", vec![pos.clone()]),
                 ("inspect-area", vec![from.clone(), to.clone()]),
+                ("schedule-refresh", vec![pos.clone()]),
+                ("schedule-decay", vec![pos.clone()]),
+                ("decay", vec![pos.clone()]),
             ] {
                 let command = api::CommandInvocation::new(
                     vec!["lootr".into(), action.into()],

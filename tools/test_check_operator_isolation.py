@@ -1,0 +1,183 @@
+import unittest
+from unittest.mock import patch
+
+import check_operator_isolation as qa
+
+
+class LanModel:
+    """The pinned control reply shapes, without a real client or server."""
+
+    world = "lootr-qa-operator-ci"
+    owner = "c0000000-0000-0000-0000-000000000001"
+    visitor = "d0000000-0000-0000-0000-000000000002"
+    name = "FixtureOp"
+
+    def __init__(self):
+        self.joined = False
+        self.visitor_pos = [40, 70, 40]
+        self.visitor_uuid = "Guest has the following entity data: [I; -805306368, 0, 0, 2]"
+        self.claim = [False, None]
+        self.menu = [None, None]
+        self.diamond = [True, True]
+        self.inventory = [{qa.EMERALD: 1}, {}]
+        self.events = [[], []]
+        self.guest_commands = []
+        self.permission_override = None
+        self.silent_denial = False
+        self.refill_on_reopen = False
+        self.keep_guest_diamond = False
+
+    def client(self, player):
+        return lambda *args: self.request(player, *args)
+
+    def feedback(self, player, line):
+        events = self.events[player]
+        events.append({"event": "chat", "seq": len(events) + 1, "text": line})
+
+    def request(self, player, op, *args):
+        if op == "state":
+            if player == 1 and not self.joined:
+                return {"screen": "title", "world": None}
+            position = self.visitor_pos if player else [2.5, 100, -1.5]
+            return {"world": self.world, "screen": "playing", "gamemode": "survival",
+                    "dimension": "minecraft:overworld", "player": {"position": position}}
+        if op == "lan":
+            assert not player and args == ("status",)
+            return {"host": self.name, "port": 57575, "open": True,
+                    "guests": [{"name": qa.GUEST, "placed": True}] if self.joined else []}
+        if op == "connect":
+            assert player == 1 and args == ("127.0.0.1:57575", qa.GUEST)
+            assert not self.joined
+            self.joined = True
+        elif op == "inventory":
+            return {"counts": dict(self.inventory[player])}
+        elif op == "block":
+            block = {qa.CLAIM: "lootr:lootr_chest", qa.VANILLA: "minecraft:chest"}[args]
+            return {"loaded": True, "block": block}
+        elif op == "events":
+            events = self.events[player]
+            rows = events[-1:] if args == ("--limit", 1) else events[args[1]:]
+            return {"last": len(events), "events": rows}
+        elif op == "command":
+            line, = args
+            if player == 1:
+                self.guest_commands.append(line)
+                if self.permission_override and self.permission_override[0] in line:
+                    self.feedback(player, self.permission_override[1])
+                elif not self.silent_denial:
+                    self.feedback(player, "Unknown or incomplete command. See below for error")
+                return {"ok": True}
+            if line == "data get entity @s UUID":
+                self.feedback(0, "Owner has the following entity data: [I; -1073741824,0,0,1]")
+            elif line == f"data get entity {qa.GUEST} UUID":
+                self.feedback(0, self.visitor_uuid)
+            elif line == f"tp {qa.GUEST} 2.5 100 1.5":
+                self.visitor_pos = [2.5, 100, 1.5]
+            elif line == "data get block 0 100 0 lootr_table_seed":
+                self.feedback(0, f"0, 100, 0 has the following block data: {qa.SEED}L")
+            else:
+                prefix, action, x, y, z, uuid = line.split()
+                assert (prefix, action, x, y, z) == ("lootr", "inspect-claim", "0", "100", "0")
+                claim = {self.owner.replace("-", ""): self.claim[0],
+                         self.visitor.replace("-", ""): self.claim[1]}[uuid.replace("-", "")]
+                self.feedback(0, qa.PRESENT if claim is not None else qa.ABSENT)
+        elif op == "interact":
+            assert args in (qa.CLAIM, qa.VANILLA) and self.menu[player] is None
+            self.menu[player] = args
+            if args == qa.CLAIM and (self.claim[player] is None or self.refill_on_reopen):
+                self.claim[player] = True
+        elif op == "screen":
+            if self.menu[player] is None:
+                return {"screen": "playing", "slots": []}
+            slots = [{"slot": slot, "item": None} for slot in range(300, 327)]
+            if self.menu[player] == qa.CLAIM and self.claim[player]:
+                slots[12].update(item=qa.EMERALD, count=1)
+            if self.menu[player] == qa.VANILLA and self.diamond[player]:
+                slots[0].update(item=qa.DIAMOND, count=1)
+            return {"screen": "container", "slots": slots}
+        elif op == "click-slot":
+            assert args[1:] == ("shift",)
+            if self.menu[player] == qa.CLAIM and args[0] == 312 and self.claim[player]:
+                self.claim[player] = False
+                self.inventory[player][qa.EMERALD] = self.inventory[player].get(qa.EMERALD, 0) + 1
+            if self.menu[player] == qa.VANILLA and args[0] == 300 and self.diamond[player]:
+                self.diamond[player] = False
+                if not self.keep_guest_diamond:
+                    self.diamond[1 - player] = False
+                self.inventory[player][qa.DIAMOND] = 1
+        elif op == "close":
+            self.menu[player] = None
+        else:
+            raise AssertionError((player, op, args))
+        return {"ok": True}
+
+
+class OperatorDriverTests(unittest.TestCase):
+    def setUp(self):
+        self.model = LanModel()
+        original = qa.wait_for
+        stub = patch.object(qa, "wait_for", lambda label, read, accepts:
+                            original(label, read, accepts, timeout=0))
+        stub.start()
+        self.addCleanup(stub.stop)
+
+    def run_case(self, previous=None):
+        return qa.run_case(self.model.client(0), self.model.client(1), self.model.world, previous)
+
+    def test_records_denials_then_shared_storage_and_both_depleted_claims_after_reopen(self):
+        initial = self.run_case()
+        self.assertEqual(initial["denials"], 4)
+        self.assertEqual(initial["owner"], self.model.owner)
+        self.assertEqual(initial["visitor"], self.model.visitor)
+        self.assertEqual(initial["emeralds"], [1, 1])
+        self.assertEqual(initial["diamonds"], [1, 0])
+        self.assertEqual(self.model.guest_commands,
+                         [f"lootr inspect-claim 0 100 0 {self.model.owner}",
+                          f"lootr reset-uuid 0 100 0 {self.model.owner}",
+                          f"lootr reset-player 0 100 0 {self.model.name}",
+                          "lootr reset-all 0 100 0"])
+        self.model.joined = False
+        reopened = self.run_case(previous=initial)
+        self.assertEqual(reopened["phase"], "reopened")
+        self.assertIn("host process restart confirmation", reopened["not_covered"])
+        self.assertEqual(len(self.model.guest_commands), 4)
+
+    def test_fails_if_guest_can_inspect_even_if_count_is_unchanged(self):
+        self.model.permission_override = ("inspect-claim", qa.PRESENT)
+        with self.assertRaisesRegex(qa.FixtureError, "Unexpected successful feedback for inspect-claim"):
+            self.run_case()
+        self.assertEqual(self.model.claim, [False, None])
+
+    def test_stale_unknown_command_is_not_permission_evidence(self):
+        self.model.feedback(1, "Unknown or incomplete command")
+        self.model.silent_denial = True
+        with self.assertRaisesRegex(qa.FixtureError, "Timed out waiting for inspect-claim permission refusal"):
+            self.run_case()
+
+    def test_rejects_a_different_guest_uuid_after_reopen(self):
+        first = self.run_case()
+        self.model.joined = False
+        self.model.visitor_uuid = "Guest has the following entity data: [I; -805306368, 0, 0, 3]"
+        with self.assertRaisesRegex(qa.FixtureError, "match the earlier phase"):
+            self.run_case(previous=first)
+
+    def test_refilled_claim_after_reopen_is_detected(self):
+        first = self.run_case()
+        self.model.joined = False
+        self.model.refill_on_reopen = True
+        with self.assertRaisesRegex(qa.FixtureError, "host's existing claim stays depleted"):
+            self.run_case(previous=first)
+
+    def test_detects_ordinary_chest_that_no_longer_shares_inventory(self):
+        self.model.keep_guest_diamond = True
+        with self.assertRaisesRegex(qa.FixtureError, "ordinary chest depleted for guest"):
+            self.run_case()
+
+    def test_wrong_world_is_refused_without_connecting_the_guest(self):
+        with self.assertRaisesRegex(qa.FixtureError, "named disposable Survival world"):
+            qa.run_case(self.model.client(0), self.model.client(1), "lootr-qa-operator-other")
+        self.assertFalse(self.model.joined)
+
+
+if __name__ == "__main__":
+    unittest.main()

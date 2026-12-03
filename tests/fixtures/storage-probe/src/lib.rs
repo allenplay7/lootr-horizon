@@ -50,6 +50,20 @@ fn accepts_page(expected: Expected, quantities: &[u64], more: bool) -> bool {
         }
 }
 
+fn require_access(
+    permission: u8,
+    write_probe: bool,
+    test_mode: impl FnOnce() -> bool,
+) -> Result<(), &'static str> {
+    if permission < 2 {
+        return Err("operator level 2 required");
+    }
+    if write_probe && !test_mode() {
+        return Err("the rollback probe requires --game-tests in a disposable instance");
+    }
+    Ok(())
+}
+
 fn probe(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3]) -> Result<Expected, String> {
     if !level.in_place(host) || !level.is_loaded(host, pos) {
         return Err("target is not loaded in the current server dimension".into());
@@ -167,14 +181,9 @@ impl Hooks for Fixture {
             return Flow::Continue;
         }
         let result = (|| {
-            if event.source.permission().level() < 2 {
-                return Err("operator level 2 required".into());
-            }
-            if rollback && !host.game_tests_enabled() {
-                return Err(
-                    "the rollback probe requires --game-tests in a disposable instance".into(),
-                );
-            }
+            require_access(event.source.permission().level(), rollback, || {
+                host.game_tests_enabled()
+            })?;
             let Some(CommandArgumentValue::BlockPos(pos)) = event.command.argument("pos") else {
                 return Err("expected a block position".into());
             };
@@ -353,35 +362,20 @@ mod tests {
 
     #[test]
     fn write_probe_refuses_unprivileged_calls_and_operator_calls_outside_test_mode() {
-        use api::{CommandArgument, CommandInvocation, CommandSource, PermissionLevel};
-        let mut host = FakeHost::new();
-        let command = CommandInvocation::new(
-            vec!["lootr-storage-rollback".into()],
-            vec![CommandArgument::new(
-                "pos".into(),
-                CommandArgumentValue::BlockPos([0, 64, 0]),
-            )],
-            host.level.level().dimension(),
-            [0.0, 64.0, 0.0],
-        );
-        let fixture = Fixture::default();
-        for (permission, expected) in [
-            (PermissionLevel::All, "FAIL: operator level 2 required"),
-            (
-                PermissionLevel::Gamemasters,
-                "FAIL: the rollback probe requires --game-tests in a disposable instance",
-            ),
-        ] {
-            let result = fixture.run_mod_command(
-                &mut host,
-                &mut RunModCommandEvent {
-                    source: &CommandSource::Console { permission },
-                    command: &command,
-                    cancelled: false,
-                },
+        for permission in [0, 1] {
+            assert_eq!(
+                require_access(permission, true, || panic!("must reject operator first")),
+                Err("operator level 2 required")
             );
-            assert!(matches!(result, Flow::Cancel));
-            assert_eq!(host.commands.feedback.pop(), Some(Text::literal(expected)));
         }
+        assert_eq!(
+            require_access(2, true, || false),
+            Err("the rollback probe requires --game-tests in a disposable instance")
+        );
+        assert_eq!(require_access(2, true, || true), Ok(()));
+        assert_eq!(
+            require_access(2, false, || panic!("no flag needed for read-only probes")),
+            Ok(())
+        );
     }
 }

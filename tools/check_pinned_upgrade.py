@@ -60,10 +60,12 @@ def check(horizon, java_inputs, fixture_export=None, fixture_owners=None):
         horizon_lock = horizon / "Cargo.lock"
         shutil.copyfile(horizon_lock, lock)
         world = json.dumps((horizon / "crates/horizon-world").as_posix())
+        core = json.dumps((horizon / "crates/horizon-core").as_posix())
         (root / "Cargo.toml").write_text(
             '[package]\nname = "lootr-fixture-datafixer"\n'
             'version = "0.1.0"\nedition = "2024"\n\n'
             f"[dependencies]\nhorizon-world = {{ path = {world} }}\n"
+            f"horizon-core = {{ path = {core} }}\n"
             + host_patches(horizon),
             encoding="utf-8",
         )
@@ -85,7 +87,7 @@ def check(horizon, java_inputs, fixture_export=None, fixture_owners=None):
         env = {**os.environ, "LOOTR_FIXTURE_DATAFIXER": str(executable)}
         run(
             [*cargo, "test", "--locked", "--manifest-path", str(preflight),
-             "pinned_offline_datafix_then_lootr_overlay", "--", "--ignored", "--nocapture"],
+             "pinned_offline_datafix_", "--", "--ignored", "--nocapture"],
             ROOT, env=env,
         )
         if java_inputs is not None:

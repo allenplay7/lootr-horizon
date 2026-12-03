@@ -3,7 +3,7 @@ use flate2::{
     Compression,
     write::{GzEncoder, ZlibEncoder},
 };
-use horizon_core::nbt::{Compound, NamedTag, write_named};
+use horizon_core::nbt::{Compound, NamedTag, read_named, write_named};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -692,6 +692,118 @@ fn pinned_offline_datafix_then_lootr_overlay() {
     assert_eq!(block_state::at(&patched, neighbor).unwrap(), before_overlay);
 }
 
+#[test]
+fn portable_items_use_their_specific_stack_bounds() {
+    let mut seen = std::collections::BTreeSet::new();
+    for &(name, cap) in stage::PORTABLE_STACK_LIMITS {
+        assert!(seen.insert(name));
+        for count in [0, 1, cap, cap + 1] {
+            let tag = Tag::compound([("id", text(name)), ("count", Tag::Int(count))]);
+            assert_eq!(
+                stage::portable_stack(&tag).is_ok(),
+                (1..=cap).contains(&count),
+                "{name}"
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires an executable linked to the pinned Horizon DataFixer"]
+fn pinned_offline_datafix_checks_portable_item_shapes() {
+    use std::io::Write as _;
+    use std::process::{Command, Stdio};
+
+    let stack = |id: &str, count| Tag::compound([("id", text(id)), ("count", Tag::Int(count))]);
+    let mut samples: Compound = stage::PORTABLE_STACK_LIMITS
+        .iter()
+        .map(|&(id, cap)| (id.into(), stack(id, cap)))
+        .collect();
+    for damage in [0, 37, 1560] {
+        let Tag::Compound(mut pick) = stack("minecraft:diamond_pickaxe", 1) else {
+            unreachable!()
+        };
+        pick.insert(
+            "components".into(),
+            Tag::compound([("minecraft:damage", Tag::Int(damage))]),
+        );
+        samples.insert(
+            format!("damage_{damage}").as_str().into(),
+            Tag::Compound(pick),
+        );
+    }
+    let enchanted = Tag::compound([
+        ("id", text("minecraft:diamond_pickaxe")),
+        ("count", Tag::Int(1)),
+        (
+            "components",
+            Tag::compound([(
+                "minecraft:enchantments",
+                Tag::compound([
+                    (
+                        "levels",
+                        Tag::compound([("minecraft:efficiency", Tag::Int(3))]),
+                    ),
+                    ("show_in_tooltip", Tag::Byte(1)),
+                ]),
+            )]),
+        ),
+    ]);
+    assert!(stage::portable_stack(&enchanted).is_err());
+    samples.insert("needs_fix".into(), enchanted);
+    let samples = NamedTag {
+        name: "generated_item_samples".into(),
+        tag: Tag::Compound(samples),
+    };
+    let limit = Limits {
+        max_bytes: 65536,
+        max_depth: 16,
+        ..Limits::default()
+    };
+    let bytes = write_named(&samples, limit).unwrap();
+    let mut child = Command::new(std::env::var_os("LOOTR_FIXTURE_DATAFIXER").unwrap())
+        .arg("--item-samples")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(&bytes).unwrap();
+    let result = child.wait_with_output().unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let (fixed, used) = read_named(&result.stdout, limit).unwrap();
+    assert_eq!(used, result.stdout.len());
+    let Tag::Compound(source) = samples.tag else {
+        unreachable!()
+    };
+    for (name, item) in source {
+        let name = name.to_string_lossy();
+        let actual = fixed.tag.get(&name).unwrap();
+        if name == "needs_fix" {
+            // The negative control proves the real upgrade ran and why copying
+            // arbitrary Java component NBT into a private slot is unsafe.
+            assert_ne!(&item, actual);
+            assert_eq!(
+                actual
+                    .get("components")
+                    .unwrap()
+                    .get("minecraft:enchantments"),
+                Some(&Tag::compound([("minecraft:efficiency", Tag::Int(3))]))
+            );
+        } else {
+            assert_eq!(
+                &stage::portable_stack(&item).unwrap(),
+                actual,
+                "sample {name}"
+            );
+        }
+    }
+}
+
 fn fixture_files(root: &Path, dir: &Path, files: &mut BTreeMap<PathBuf, Vec<u8>>) {
     for entry in fs::read_dir(dir).unwrap() {
         let entry = entry.unwrap();
@@ -789,7 +901,7 @@ fn upstream_java_gametest_then_lootr_overlay() {
     let Some(Tag::Compound(items)) = entity.get(&stocked) else {
         panic!("missing second claim");
     };
-    assert_eq!(items.len(), 1);
+    assert_eq!(items.len(), 2);
     let stack = items.get(&"7".into()).unwrap();
     assert_eq!(string(stack, "id").unwrap(), "minecraft:diamond_pickaxe");
     assert_eq!(int(stack, "count"), Ok(1));
@@ -797,6 +909,9 @@ fn upstream_java_gametest_then_lootr_overlay() {
         int(stack.get("components").unwrap(), "minecraft:damage"),
         Ok(37)
     );
+    let buckets = items.get(&"8".into()).unwrap();
+    assert_eq!(string(buckets, "id").unwrap(), "minecraft:bucket");
+    assert_eq!(int(buckets, "count"), Ok(16));
     assert_eq!(
         block_state::at(&patched, neighbor).unwrap(),
         block_state::at(&original, neighbor).unwrap()

@@ -39,6 +39,7 @@ public final class JavaLootrFixture implements FabricGameTest {
             var stack = new class_1799(class_1802.field_8377);
             stack.method_7974(37);
             inventory.method_5447(7, stack);
+            inventory.method_5447(8, new class_1799(class_1802.field_8550, 16));
         });
         var saved = test.method_36052(pos);
         // The next cell must be in the same chunk even at an arbitrary test origin.

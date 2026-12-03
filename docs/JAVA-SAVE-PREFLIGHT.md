@@ -62,13 +62,16 @@ block-entity payload. Depleted claims remain empty saved compounds rather
 than being dropped. Table IDs and signed seeds are preserved, and timer
 values remain offsets until a writer can rebase them on destination time.
 
-Staging accepts plain emeralds, diamonds, gold or iron ingots, coal, and
-diamond pickaxes with at most their integer damage component. Named or
-otherwise custom block payloads, other items and component patches need a
-destination mapping and are refused, even if the read-only audit can
-count them. Any refusal blocks the entire output. This limited payload
-is not a substitute for the pinned host's item data upgrades or registry
-checks.
+Staging accepts the plain items from the 1.21.1 `simple_dungeon` loot table
+other than its enchantable book entry, plus plain emeralds and diamonds and
+diamond pickaxes with at most their integer damage component. Item-specific
+stack limits must agree with the Java 1.21.1 and 26.3 defaults. Out-of-range
+counts, named or custom block payloads, other items, and unsupported component
+patches are refused even if the read-only audit can count them. Any refusal
+blocks the entire output. For example, enchantment data needs conversion
+from Java's nested `levels` field before the pinned host can read it. The
+offline item test compares every accepted shape with the pinned DataFixer and
+checks that the enchantment sample changes rather than getting copied as-is.
 
 ## Build replacement regions for a controlled fixture
 
@@ -168,9 +171,10 @@ overlay writer.
 python tools/check_pinned_upgrade.py "C:\Path\To\Pinned Horizon Source"
 ```
 
-The offline executable reports whether Horizon's optional resource tables
-were available. A pass without them only covers the tested holder and item,
-not asset-table fixes for all Java items or loading a world in the host.
+The offline executable reports whether Horizon's resource tables were
+available. Set `HORIZON_RESOURCES` to the pinned prepared resources directory,
+including `datafix-tables.json`, to repeat with Horizon's exported tables.
+These offline tests do not resolve all item types or load a world in the host.
 
 ### Reproduce with an upstream Java save
 
@@ -178,7 +182,7 @@ The opt-in GameTest generates a world with the published Java Lootr Fabric
 `1.11.38.127` build on Minecraft Java 1.21.1. This is a compatibility sample,
 not a build of the reference source revision `1.11.38.128` documented above.
 It uses Lootr's private-inventory API to create a depleted claim and a
-second claim with a damaged pickaxe. An ordinary chest beside it holds two
+second claim with a damaged pickaxe and a full 16-bucket stack. An ordinary chest beside it holds two
 iron ingots. Java and Lootr write the save normally and stop before the
 Horizon DataFixer copies and upgrades it. The Rust test checks the signed
 seed, the exact private stacks, unchanged vanilla storage, and byte-for-byte
@@ -236,16 +240,17 @@ the two chest coordinates and assigned owners from `fixture.json`, and
 teleport both test players near the chests in the Overworld if needed.
 
 1. Open the migrated chest as each owner. The depleted owner sees an empty
-   menu. The other owner sees one diamond pickaxe with damage 37 in slot 7.
-   Leave the pickaxe in place. The ordinary chest is shared and contains
+   menu. The other owner sees one diamond pickaxe with damage 37 in slot 7
+   and 16 empty buckets in slot 8. Leave both stacks in place for the first
+   restart. The ordinary chest is shared and contains
    two iron ingots in slot 3.
 2. Save and restart. Reopen both menus with the same identities and check
-   that the empty menu and the pickaxe remain separate. Move the pickaxe
-   into its owner's inventory and check that the other player's menu stays
+   that the empty menu and the stocked menu remain separate. Move both stacks
+   into their owner's inventory and check that the other player's menu stays
    empty. Move one iron ingot as one player and verify that the other sees
    the remaining shared ingot.
 3. Save and restart again. Both Lootr menus stay empty even after reopening.
-   The pickaxe owner's inventory contains exactly the one removed pickaxe,
+   The stocked player's inventory contains exactly one pickaxe and 16 buckets,
    and the ordinary chest still contains its one remaining iron ingot.
 
 The export and these expected results do not substitute for running those

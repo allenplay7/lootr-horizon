@@ -34,8 +34,11 @@ Horizon clients. It only connects to the host's loopback LAN port. On one
 Windows machine, launch the host and guest from separate test instances, with
 distinct `--control-socket` paths ending in `.json`. Name the host world
 `lootr-qa-trapped-<suffix>` and start it with cheats available. Build the test
-site above, put the host at `2.5 100 -1.5` in Survival, and open LAN with no
-guests connected. Leave the second client on the title screen. Use separate
+site above, set `/defaultgamemode survival` so a newly joining guest is in
+Survival, put the host at `2.5 100 -1.5` in Survival, and open LAN with no
+guests connected. On the pinned host, `horizon-ctl lan status` can include the
+local host in `guests`. The driver excludes that one local row, not any remote
+players. Leave the second client on the title screen. Use separate
 player profiles so the guest can join as the offline fixture identity
 `LootrTrapGuest`. Do not use a signed-in guest profile that overrides this
 name, an existing world, or the host's control endpoint for both roles.

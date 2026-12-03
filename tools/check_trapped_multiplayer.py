@@ -81,6 +81,22 @@ def inventory(client, item):
     return client("inventory")["counts"].get(item, 0)
 
 
+def remote_guests(lan, expected_host):
+    """The pinned integrated server lists its local client in the LAN roster."""
+    if lan.get("open") is not True or lan.get("host") != expected_host:
+        raise FixtureError("The expected host no longer owns this open LAN fixture")
+    roster = lan.get("guests")
+    if not isinstance(roster, list) or any(
+        not isinstance(row, dict) or not isinstance(row.get("name"), str) or not row["name"]
+        for row in roster
+    ):
+        raise FixtureError("The LAN roster did not contain valid player names")
+    local = [row for row in roster if row["name"].casefold() == expected_host.casefold()]
+    if len(local) > 1 or (local and local[0]["name"] != expected_host):
+        raise FixtureError("The LAN roster contains an ambiguous local host identity")
+    return [row for row in roster if row["name"] != expected_host]
+
+
 def saved_seed(host):
     x, y, z = TRAP
     cursor = host("events", "--limit", 1).get("last")
@@ -190,9 +206,10 @@ def run_case(host, guest, world, previous=None):
         raise FixtureError("Guest must be at the title screen before this runner connects it")
     lan = host("lan", "status")
     port = lan.get("port")
-    if (lan.get("open") is not True or lan.get("guests") != []
-        or type(port) is not int or not 1 <= port <= 65535
-        or not lan.get("host") or lan["host"].casefold() == GUEST.casefold()):
+    host_name = lan.get("host")
+    if (type(port) is not int or not 1 <= port <= 65535
+        or not isinstance(host_name, str) or not host_name or host_name.casefold() == GUEST.casefold()
+        or remote_guests(lan, host_name) != []):
         raise FixtureError("Use an open LAN fixture with no other guests and a different host name")
     if previous is not None and (not isinstance(previous, dict) or previous.get("phase") != "initial"
         or previous.get("world") != world or previous.get("host") != lan["host"]
@@ -222,7 +239,7 @@ def run_case(host, guest, world, previous=None):
 
     def connect():
         guest("connect", f"127.0.0.1:{port}", GUEST)
-        wait_for("one named remote guest", lambda: host("lan", "status").get("guests"),
+        wait_for("one named remote guest", lambda: remote_guests(host("lan", "status"), host_name),
                  lambda guests: bool(guests) and len(guests) == 1
                  and guests[0].get("name") == GUEST and guests[0].get("placed") is True)
         locate(guest, "guest moved beside the test chests", remote=True)
@@ -300,7 +317,7 @@ def run_case(host, guest, world, previous=None):
     emerald_slot(guest, "guest's still-open claim before disconnect")
     guest("disconnect")  # Pinned host leaves the transport without issuing a menu-close input.
     read_power("power after guest disconnects with menu open", 0)
-    wait_for("guest removed from LAN roster", lambda: host("lan", "status").get("guests"),
+    wait_for("guest removed from LAN roster", lambda: remote_guests(host("lan", "status"), host_name),
              lambda roster: roster == [])
     wait_for("guest returns to title", lambda: guest("state").get("screen"), lambda s: s == "title")
     connect()

@@ -27,6 +27,7 @@ class LanModel:
         self.trap_recovered = False
         self.consume_recovered_on_place = True
         self.recovered_guest_leak = False
+        self.local_lan_rows = [{"name": "FixtureHost", "placed": True}]
 
     def client(self, player):
         return lambda *args: self.request(player, *args)
@@ -39,7 +40,7 @@ class LanModel:
                     "dimension": "minecraft:overworld", "player": {"position": [2.5, 100, 1.5 if player else -1.5]}}
         if cmd == "lan":
             return {"open": True, "port": 25565, "host": "FixtureHost",
-                    "guests": [{"name": qa.GUEST, "placed": True}] if self.joined else []}
+                    "guests": self.local_lan_rows + ([{"name": qa.GUEST, "placed": True}] if self.joined else [])}
         if cmd == "block":
             if args == qa.WIRE:
                 power = sum(menu == qa.TRAP for menu in self.menus)
@@ -181,6 +182,26 @@ class TestLanDriver(unittest.TestCase):
         with self.assertRaisesRegex(qa.FixtureError, "named disposable"):
             self.run_case("lootr-qa-trapped-other")
         self.assertEqual(self.model.actions, [])
+
+    def test_accepts_the_roster_without_a_local_transport_row(self):
+        self.model.local_lan_rows.clear()
+        self.assertEqual(self.run_case()["power"], [0, 1, 2, 1, 0])
+
+    def test_refuses_an_unrelated_lan_player_before_connecting(self):
+        self.model.local_lan_rows.append({"name": "UnrelatedPlayer", "placed": True})
+        with self.assertRaisesRegex(qa.FixtureError, "no other guests"):
+            self.run_case()
+        self.assertEqual(self.model.actions, [])
+
+    def test_refuses_ambiguous_or_malformed_lan_rosters(self):
+        for extra, error in (({"name": "fixturehost"}, "ambiguous local"),
+                             ({"name": "FixtureHost"}, "ambiguous local"),
+                             ({"placed": True}, "valid player names")):
+            with self.subTest(extra=extra):
+                self.model.local_lan_rows = [{"name": "FixtureHost"}, extra]
+                with self.assertRaisesRegex(qa.FixtureError, error):
+                    self.run_case()
+                self.assertEqual(self.model.actions, [])
 
     def test_reopened_world_checks_saved_empties_without_granting_more_loot(self):
         prior = self.run_case()

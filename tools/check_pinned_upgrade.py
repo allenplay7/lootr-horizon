@@ -40,7 +40,8 @@ def host_patches(horizon):
     return "\n".join(lines) + "\n"
 
 
-def check(horizon, java_inputs, fixture_export=None, fixture_owners=None, fixture_timers=False):
+def check(horizon, java_inputs, fixture_export=None, fixture_owners=None, fixture_timers=False,
+          fixture_container="chest"):
     actual = run(["git", "rev-parse", "HEAD"], horizon, capture_output=True, text=True)
     if actual.stdout.strip() != REV:
         raise SystemExit("Horizon source must be at the repository's pinned revision")
@@ -94,12 +95,13 @@ def check(horizon, java_inputs, fixture_export=None, fixture_owners=None, fixtur
             from java_save_fixture import OFFLINE_NAMES, default_owners, generate
 
             owners = fixture_owners or default_owners()
-            world, pos = generate(java_inputs, root / "java-game-test", owners, fixture_timers)
+            world, pos = generate(java_inputs, root / "java-game-test", owners, fixture_timers, fixture_container)
             checked = root / "checked-world"
             env.update(LOOTR_JAVA_FIXTURE=str(world), LOOTR_JAVA_FIXTURE_POS=pos,
                        LOOTR_FIXTURE_EMPTY=owners[0].hex, LOOTR_FIXTURE_STOCKED=owners[1].hex,
                        LOOTR_FIXTURE_CHECKED_WORLD=str(checked),
-                       LOOTR_FIXTURE_TIMERS="yes" if fixture_timers else "no")
+                       LOOTR_FIXTURE_TIMERS="yes" if fixture_timers else "no",
+                       LOOTR_FIXTURE_CONTAINER=fixture_container)
             run(
                 [*cargo, "test", "--locked", "--manifest-path", str(preflight),
                  "upstream_java_gametest_then_lootr_overlay", "--", "--ignored", "--nocapture"],
@@ -112,13 +114,16 @@ def check(horizon, java_inputs, fixture_export=None, fixture_owners=None, fixtur
                     "horizon_revision": REV,
                     "horizon_data_version": 5023,
                     "source": "Minecraft Java 1.21.1 with Lootr Fabric 1.11.38.127",
-                    "lootr_chest": [x, y, z],
+                    "lootr_container": [x, y, z],
+                    "lootr_kind": fixture_container,
                     "vanilla_chest": [x + (-1 if x & 15 == 15 else 1), y, z],
                     "owners": {"depleted": str(owners[0]), "pickaxe": str(owners[1])},
                     "offline_names": list(OFFLINE_NAMES) if fixture_owners is None else None,
                     "timers": {"refresh_initial_delay_ticks": 1200, "decay_due": True}
                     if fixture_timers else None,
                 }
+                if fixture_container == "chest":
+                    manifest["lootr_chest"] = [x, y, z]
                 fixture_export.mkdir()  # Exclusive. Never merge into an existing world.
                 shutil.copytree(checked, fixture_export / "test-world")
                 (fixture_export / "fixture.json").write_text(json.dumps(manifest, indent=2) + "\n",
@@ -137,12 +142,15 @@ if __name__ == "__main__":
                         help="two distinct disposable-test owner UUIDs, in that order")
     parser.add_argument("--fixture-timers", action="store_true",
                         help="add an upstream future refresh and a due decay to the fixture")
+    parser.add_argument("--fixture-container", choices=("chest", "trapped-chest", "barrel", "shulker"),
+                        default="chest", help="upstream Lootr container type to generate")
     args = parser.parse_args()
-    if (args.export_fixture or args.fixture_owners or args.fixture_timers) and not args.java_fixture_inputs:
-        parser.error("--export-fixture, --fixture-owners and --fixture-timers require --java-fixture-inputs")
+    if (args.export_fixture or args.fixture_owners or args.fixture_timers
+        or args.fixture_container != "chest") and not args.java_fixture_inputs:
+        parser.error("fixture options require --java-fixture-inputs")
     if args.fixture_owners and (len(set(args.fixture_owners)) != 2 or any(not u.int for u in args.fixture_owners)):
         parser.error("fixture owners must be distinct non-nil UUIDs")
     if args.export_fixture and (args.export_fixture.exists() or args.export_fixture.is_symlink()):
         parser.error("the fixture export directory already exists")
     check(args.horizon_source.resolve(strict=True), args.java_fixture_inputs,
-          args.export_fixture, args.fixture_owners, args.fixture_timers)
+          args.export_fixture, args.fixture_owners, args.fixture_timers, args.fixture_container)

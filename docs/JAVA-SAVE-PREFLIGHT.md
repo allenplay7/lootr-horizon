@@ -215,6 +215,15 @@ The harness takes binaries and pinned source, not a save. It cleans up the
 generated world and its copies when it exits unless asked to retain the
 checked Horizon copy.
 
+The default GameTest writes a single Lootr chest. Run it again with
+`--fixture-container trapped-chest`, `--fixture-container barrel`, or
+`--fixture-container shulker` to exercise each of the other supported holders
+with the same two claims and neighboring vanilla chest. Each invocation
+generates one disposable world. The Rust check confirms that facing survives
+the upgrade, that the trapped chest stays waterlogged and single, and that the
+barrel keeps its facing without the Java-only `open` property. It also checks
+that the neighboring vanilla chest's state and contents are unchanged.
+
 ### Hand the checked fixture to two Horizon players
 
 Use `--export-fixture` with a **new** directory to retain the checked
@@ -241,11 +250,13 @@ Use a fresh Horizon instance and install Lootr before importing a copy of
 `test-world`. The fixture uses the gameplay format in
 [Lootr v0.4.3](https://github.com/allenplay7/lootr-horizon/releases/tag/v0.4.3)
 on the pinned host revision. Start with refresh and decay disabled. Read
-the two chest coordinates and assigned owners from `fixture.json`, and
-teleport both test players near the chests in the Overworld if needed.
+`lootr_container`, `lootr_kind`, `vanilla_chest`, and the assigned owners from
+`fixture.json`. Teleport both test players to the fixture in the Overworld if
+needed. The steps below use the default chest. For a different kind, repeat
+the same menu and restart checks on a fresh export of that container.
 
 1. Open the migrated chest as each owner. The depleted owner sees an empty
-   menu. The other owner sees one diamond pickaxe with damage 37 in slot 7
+   menu. The other owner sees one diamond pickaxe with damage 37 in slot 7,
    16 empty buckets in slot 8, and one enchanted book with the enchantment
    tooltip hidden in slot 9. Leave all three stacks in place for the first
    restart. The ordinary chest is shared and contains

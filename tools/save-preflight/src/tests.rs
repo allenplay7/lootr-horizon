@@ -935,6 +935,14 @@ fn upstream_java_gametest_then_lootr_overlay() {
         Ok("no") => false,
         _ => panic!("fixture generator must set its timer mode"),
     };
+    let (kind, facing, chest_waterlogged) =
+        match std::env::var("LOOTR_FIXTURE_CONTAINER").as_deref() {
+            Ok("chest") => ("lootr:lootr_chest", "north", Some("false")),
+            Ok("trapped-chest") => ("lootr:lootr_trapped_chest", "east", Some("true")),
+            Ok("barrel") => ("lootr:lootr_barrel", "up", None),
+            Ok("shulker") => ("lootr:lootr_shulker", "east", None),
+            _ => panic!("fixture generator must set a supported container kind"),
+        };
     let owner_key = |variable| {
         let raw = std::env::var(variable).unwrap();
         let id = u128::from_str_radix(&raw, 16).unwrap();
@@ -993,6 +1001,31 @@ fn upstream_java_gametest_then_lootr_overlay() {
     };
     let original = read(&upgraded.0);
     let patched = read(&output);
+    let state_before = block_state::at(&original, pos).unwrap();
+    let state_after = block_state::at(&patched, pos).unwrap();
+    assert_eq!(string(state_after, "id").unwrap(), kind);
+    let properties = state_after.get("properties").unwrap();
+    assert_eq!(string(properties, "facing").unwrap(), facing);
+    if kind == "lootr:lootr_barrel" {
+        let before = state_before.get("properties").unwrap();
+        assert!(
+            before.get("open").is_some(),
+            "Java barrel should have saved its open property"
+        );
+        assert!(
+            properties.get("open").is_none(),
+            "Horizon barrel must omit the Java open property"
+        );
+    } else {
+        assert_eq!(
+            state_after, state_before,
+            "overlay changed the durable block state"
+        );
+    }
+    if let Some(waterlogged) = chest_waterlogged {
+        assert_eq!(string(properties, "type").unwrap(), "single");
+        assert_eq!(string(properties, "waterlogged").unwrap(), waterlogged);
+    }
     let entity = block_entity(&patched, pos).unwrap();
     assert_eq!(string(entity, "id").unwrap(), "lootr:personal_loot");
     assert_eq!(entity.get("lootr_table_seed"), Some(&Tag::Long(SEED)));

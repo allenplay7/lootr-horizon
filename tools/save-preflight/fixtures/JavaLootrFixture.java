@@ -7,18 +7,21 @@ import net.minecraft.class_1802;
 import net.minecraft.class_1890;
 import net.minecraft.class_1893;
 import net.minecraft.class_2246;
+import net.minecraft.class_2350;
 import net.minecraft.class_2338;
 import net.minecraft.class_2595;
+import net.minecraft.class_2741;
 import net.minecraft.class_2960;
 import net.minecraft.class_4516;
 import net.minecraft.class_5321;
 import net.minecraft.class_6302;
 import net.minecraft.class_7924;
+import net.minecraft.class_8934;
 import net.minecraft.class_9304;
 import noobanidus.mods.lootr.common.api.LootrAPI;
 import noobanidus.mods.lootr.common.api.data.NewTickingData;
+import noobanidus.mods.lootr.common.api.data.blockentity.ILootrBlockEntity;
 import noobanidus.mods.lootr.common.api.registry.LootrRegistry;
-import noobanidus.mods.lootr.common.block.entity.LootrChestBlockEntity;
 
 /**
  * Compiled against Fabric's 1.21.1 intermediary names, so no Gradle workspace
@@ -28,18 +31,31 @@ public final class JavaLootrFixture implements FabricGameTest {
     @class_6302(method_35936 = FabricGameTest.EMPTY_STRUCTURE)
     public void claims(class_4516 test) {
         var pos = new class_2338(1, 2, 1);
-        test.method_35984(pos, LootrRegistry.getChestBlock());
-        var chest = (LootrChestBlockEntity)test.method_36014(pos);
-        chest.method_54867(class_5321.method_29179(class_7924.field_50079,
+        var state = switch (System.getProperty("lootr.fixture.container", "chest")) {
+            case "chest" -> LootrRegistry.getChestBlock().method_9564();
+            case "trapped-chest" -> LootrRegistry.getTrappedChestBlock().method_9564()
+                .method_11657(class_2741.field_12481, class_2350.field_11034)
+                .method_11657(class_2741.field_12508, true);
+            case "barrel" -> LootrRegistry.getBarrelBlock().method_9564()
+                .method_11657(class_2741.field_12525, class_2350.field_11036)
+                .method_11657(class_2741.field_12537, true);
+            case "shulker" -> LootrRegistry.getShulkerBlock().method_9564()
+                .method_11657(class_2741.field_12525, class_2350.field_11034);
+            default -> throw new IllegalArgumentException("unknown fixture container kind");
+        };
+        test.method_35986(pos, state);
+        var blockEntity = test.method_36014(pos);
+        var holder = (ILootrBlockEntity)blockEntity;
+        ((class_8934)blockEntity).method_54867(class_5321.method_29179(class_7924.field_50079,
             class_2960.method_60654("minecraft:chests/simple_dungeon")), -4000000000L);
-        var data = LootrAPI.getData(chest);
+        var data = LootrAPI.getData(holder);
         var emptyOwner = UUID.fromString(System.getProperty("lootr.fixture.empty"));
         var stockedOwner = UUID.fromString(System.getProperty("lootr.fixture.stocked"));
         if (emptyOwner.equals(stockedOwner)) throw new IllegalArgumentException("fixture owners must differ");
-        var emptied = data.createInventory(chest, emptyOwner, (holder, player, inventory) ->
+        var emptied = data.createInventory(holder, emptyOwner, (container, player, inventory) ->
             inventory.method_5447(0, new class_1799(class_1802.field_8620)));
         emptied.method_5434(0, 1); // Remove the only item through the Lootr inventory API.
-        data.createInventory(chest, stockedOwner, (holder, player, inventory) -> {
+        data.createInventory(holder, stockedOwner, (container, player, inventory) -> {
             var stack = new class_1799(class_1802.field_8377);
             stack.method_7974(37);
             inventory.method_5447(7, stack);
@@ -62,8 +78,8 @@ public final class JavaLootrFixture implements FabricGameTest {
         if (Boolean.getBoolean("lootr.fixture.timers")) {
             // Write the real upstream bucket format against the Overworld clock.
             // A zero delay is a due record, not the -1 cleared-timer marker.
-            NewTickingData.getRefreshData().setCompletesIn(server, chest.getInfoUUID(), 1200);
-            NewTickingData.getDecayData().setCompletesIn(server, chest.getInfoUUID(), 0);
+            NewTickingData.getRefreshData().setCompletesIn(server, holder.getInfoUUID(), 1200);
+            NewTickingData.getDecayData().setCompletesIn(server, holder.getInfoUUID(), 0);
         }
         server.method_39218(true, true, true);
         System.out.printf("LOOTR_FIXTURE_POS=%d,%d,%d%n",

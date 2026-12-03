@@ -1,0 +1,250 @@
+"""Drive two pinned Horizon clients in a prepared, disposable LAN fixture."""
+
+import argparse
+import json
+import math
+from pathlib import Path
+import re
+import subprocess
+import time
+
+
+TRAP = (0, 100, 0)
+WIRE = (1, 100, 0)
+CHEST = (4, 100, 0)
+EMERALD = "minecraft:emerald"
+DIAMOND = "minecraft:diamond"
+GUEST = "LootrTrapGuest"
+
+
+class FixtureError(RuntimeError):
+    pass
+
+
+class Client:
+    def __init__(self, ctl, socket):
+        self.ctl, self.socket = ctl, socket
+
+    def __call__(self, *args):
+        result = subprocess.run(
+            [str(self.ctl), "--socket", str(self.socket), "--timeout", "15", *map(str, args)],
+            capture_output=True, text=True, encoding="utf-8", timeout=20,
+        )
+        try:
+            reply = json.loads(result.stdout)
+        except ValueError as exc:
+            raise FixtureError(f"{args[0]} did not return JSON") from exc
+        if not isinstance(reply, dict) or result.returncode or reply.get("error") or reply.get("ok") is False:
+            raise FixtureError(f"{args[0]} failed: {reply}")
+        return reply
+
+
+def wait_for(label, read, accept, timeout=12):
+    end = time.monotonic() + timeout
+    while True:
+        value = read()
+        if accept(value):
+            return value
+        if time.monotonic() >= end:
+            raise FixtureError(f"Timed out waiting for {label}. Last observation: {value}")
+        time.sleep(0.15)
+
+
+def checked_block(client, pos, kind):
+    block = client("block", *pos)
+    if block.get("loaded") is not True or block.get("block") != kind:
+        raise FixtureError(f"Expected loaded {kind} at {pos}, got {block}")
+    return block
+
+
+def power(client):
+    wire = checked_block(client, WIRE, "minecraft:redstone_wire")
+    value = re.search(r"(?:\[|,)power=(\d+)(?=,|\])", wire["state"])
+    if not value or not 0 <= int(value[1]) <= 15:
+        raise FixtureError(f"Cannot read wire power from {wire['state']}")
+    return int(value[1])
+
+
+def private_slots(client):
+    screen = client("screen")
+    slots = {s["slot"]: (s["item"], s.get("count", 0)) for s in screen.get("slots", [])
+             if 300 <= s["slot"] <= 326}
+    if set(slots) != set(range(300, 327)):
+        return None
+    return {key: val for key, val in slots.items() if val[0] is not None}
+
+
+def inventory(client, item):
+    return client("inventory")["counts"].get(item, 0)
+
+
+def run_case(host, guest, world, previous=None):
+    if not re.fullmatch(r"lootr-qa-trapped-[a-z0-9-]+", world):
+        raise FixtureError("Use a new world named lootr-qa-trapped-<suffix>")
+    hs, gs = host("state"), guest("state")
+    if (hs.get("world") != world or hs.get("screen") != "playing"
+        or hs.get("dimension") != "minecraft:overworld" or hs.get("gamemode") != "survival"):
+        raise FixtureError("Host must be playing in the named disposable Survival Overworld")
+    if gs.get("screen") != "title" or gs.get("world") is not None:
+        raise FixtureError("Guest must be at the title screen before this runner connects it")
+    lan = host("lan", "status")
+    port = lan.get("port")
+    if (lan.get("open") is not True or lan.get("guests") != []
+        or type(port) is not int or not 1 <= port <= 65535
+        or not lan.get("host") or lan["host"].casefold() == GUEST.casefold()):
+        raise FixtureError("Use an open LAN fixture with no other guests and a different host name")
+    if previous is not None and (not isinstance(previous, dict) or previous.get("phase") != "initial"
+        or previous.get("world") != world or previous.get("host") != lan["host"]
+        or previous.get("guest") != GUEST or previous.get("power") != [0, 1, 2, 1, 0]):
+        raise FixtureError("The first-phase report does not match this world and its players")
+    checked_block(host, TRAP, "lootr:lootr_trapped_chest" if previous is not None else "minecraft:trapped_chest")
+    checked_block(host, CHEST, "minecraft:chest")
+    expected_host = [1, 1] if previous is not None else [0, 0]
+    if [inventory(host, item) for item in (EMERALD, DIAMOND)] != expected_host:
+        raise FixtureError(f"Expected host emerald and diamond counts {expected_host} before the check")
+    observed = []
+
+    def read_power(label, expected):
+        actual = wait_for(label, lambda: power(host), lambda n: n == expected)
+        observed.append(actual)
+
+    def locate(client, label, *, remote=False):
+        if remote:
+            host("command", f"tp {GUEST} 2.5 100 1.5")
+        def ready(state):
+            position = (state.get("player") or {}).get("position")
+            return (state.get("screen") == "playing" and state.get("gamemode") == "survival"
+                    and state.get("dimension") == "minecraft:overworld" and position is not None
+                    and math.dist(position, (2.5, 100, 0.5)) <= 2.5)
+        wait_for(label, lambda: client("state"), ready)
+
+    def connect():
+        guest("connect", f"127.0.0.1:{port}", GUEST)
+        wait_for("one named remote guest", lambda: host("lan", "status").get("guests"),
+                 lambda guests: bool(guests) and len(guests) == 1
+                 and guests[0].get("name") == GUEST and guests[0].get("placed") is True)
+        locate(guest, "guest moved beside the test chests", remote=True)
+
+    def menu(client, label, matcher):
+        return wait_for(label, lambda: private_slots(client),
+                        lambda slots: slots is not None and matcher(slots))
+
+    def empty(client, label):
+        menu(client, label, lambda slots: slots == {})
+
+    def emerald_slot(client, label):
+        slots = menu(client, label, lambda slots: list(slots.values()) == [(EMERALD, 1)])
+        return next(iter(slots))
+
+    def take(client, slot, item):
+        client("click-slot", slot, "shift")
+        wait_for(f"one {item} in inventory", lambda: inventory(client, item), lambda n: n == 1)
+
+    locate(host, "host positioned between the two fixture chests")
+    read_power("initial power", 0)
+    connect()
+    if previous is not None:
+        for client, label, expected in [(host, "host", [1, 1]), (guest, "guest", [1, 0])]:
+            if [inventory(client, item) for item in (EMERALD, DIAMOND)] != expected:
+                raise FixtureError(f"Expected {label} emerald and diamond counts {expected} on reopen")
+            client("interact", *TRAP)
+            empty(client, f"{label}'s saved claim stays depleted on reopen")
+            client("click-slot", 300, "shift")
+            empty(client, f"{label}'s saved claim stays depleted after an empty click")
+            client("close")
+            client("interact", *CHEST)
+            empty(client, f"ordinary chest stays empty for {label}")
+            client("close")
+            if [inventory(client, item) for item in (EMERALD, DIAMOND)] != expected:
+                raise FixtureError(f"Unexpected {label} item counts after reopening both chests")
+        wait_for("wire returns to zero", lambda: power(host), lambda n: n == 0)
+        return {"phase": "reopened", "world": world, "host": lan["host"], "guest": GUEST,
+                "emeralds": [1, 1], "diamonds": [1, 0],
+                "covered": "saved depleted claims and ordinary chest after operator reopens the world",
+                "not_covered": ["host process restart confirmation", "destruction drops",
+                                "seed metadata", "package installation and checksum"]}
+    if any(inventory(guest, item) for item in (EMERALD, DIAMOND)):
+        raise FixtureError("Guest inventory must not contain emeralds or diamonds before the check")
+    host("interact", *TRAP)
+    read_power("host viewing", 1)
+    checked_block(host, TRAP, "lootr:lootr_trapped_chest")
+    take(host, emerald_slot(host, "host's first claim"), EMERALD)
+    empty(host, "host's depleted menu")
+
+    guest("interact", *TRAP)
+    read_power("both viewing", 2)
+    emerald_slot(guest, "guest's first claim")
+    empty(host, "host remains depleted with both players viewing")
+    host("close")
+    read_power("only guest viewing", 1)
+    emerald_slot(guest, "guest's still-open claim before disconnect")
+    guest("disconnect")  # Pinned host leaves the transport without issuing a menu-close input.
+    read_power("power after guest disconnects with menu open", 0)
+    wait_for("guest removed from LAN roster", lambda: host("lan", "status").get("guests"),
+             lambda roster: roster == [])
+    wait_for("guest returns to title", lambda: guest("state").get("screen"), lambda s: s == "title")
+    connect()
+    guest("interact", *TRAP)
+    take(guest, emerald_slot(guest, "guest's saved claim after reconnect"), EMERALD)
+    empty(guest, "guest's depleted menu")
+    guest("click-slot", 300, "shift")
+    empty(guest, "guest's claim stays depleted after clicking again")
+    guest("close")
+    host("interact", *TRAP)
+    empty(host, "host's claim stays depleted on reopen")
+    host("close")
+    wait_for("wire returns to zero", lambda: power(host), lambda n: n == 0)
+
+    host("interact", *CHEST)
+    menu(host, "host sees the shared diamond", lambda slots: slots == {300: (DIAMOND, 1)})
+    guest("interact", *CHEST)
+    menu(guest, "guest sees the same shared diamond", lambda slots: slots == {300: (DIAMOND, 1)})
+    take(host, 300, DIAMOND)
+    empty(guest, "guest observes the shared slot emptied by the host")
+    empty(host, "ordinary chest empty on host")
+    host("close")
+    guest("close")
+    checked_block(host, CHEST, "minecraft:chest")
+    host_counts, guest_counts = host("inventory")["counts"], guest("inventory")["counts"]
+    if [host_counts.get(EMERALD, 0), guest_counts.get(EMERALD, 0),
+        host_counts.get(DIAMOND, 0), guest_counts.get(DIAMOND, 0)] != [1, 1, 1, 0]:
+        raise FixtureError("Unexpected final emerald or diamond counts")
+    return {"phase": "initial", "world": world, "host": lan["host"], "guest": GUEST,
+            "power": observed, "emeralds": [1, 1], "diamonds": [1, 0],
+            "covered": "LAN viewers, guest disconnect/reconnect, private claims and shared vanilla chest",
+            "not_covered": ["host restart", "destruction drops", "package installation and checksum"]}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--ctl", type=Path, required=True)
+    parser.add_argument("--host-socket", type=Path, required=True)
+    parser.add_argument("--guest-socket", type=Path, required=True)
+    parser.add_argument("--world", required=True)
+    parser.add_argument("--report", type=Path, required=True)
+    parser.add_argument("--after-restart", type=Path, metavar="INITIAL_REPORT",
+                        help="recheck saved claims after the operator restarts the disposable host")
+    a = parser.parse_args()
+    try:
+        ctl = a.ctl.resolve(strict=True)
+        host, guest = a.host_socket.resolve(strict=True), a.guest_socket.resolve(strict=True)
+        if host == guest or host.suffix != ".json" or guest.suffix != ".json":
+            raise FixtureError("Use two different local .json control endpoints")
+        if a.report.exists() or a.report.is_symlink():
+            raise FixtureError("Choose a new report path")
+        previous = None
+        if a.after_restart:
+            previous = json.loads(a.after_restart.read_text(encoding="utf-8"))
+            if not isinstance(previous, dict):
+                raise FixtureError("Expected an initial LAN report object")
+        result = run_case(Client(ctl, host), Client(ctl, guest), a.world, previous)
+        with a.report.open("x", encoding="utf-8") as file:
+            json.dump(result, file, indent=2)
+            file.write("\n")
+        print(f"LAN checks passed. Evidence saved to {a.report}.")
+    except (FixtureError, ValueError, OSError, subprocess.TimeoutExpired) as error:
+        raise SystemExit(f"Fixture stopped: {error}") from error
+
+
+if __name__ == "__main__":
+    main()

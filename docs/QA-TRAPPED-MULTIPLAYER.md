@@ -27,6 +27,38 @@ Do not mark the issue done until the live fixture passes.
    /item replace block 4 100 0 container.0 with minecraft:diamond
    ```
 
+### Run the LAN checks with `horizon-ctl`
+
+The driver uses the pinned build's local JSON control endpoints and two actual
+Horizon clients. It only connects to the host's loopback LAN port. On one
+Windows machine, launch the host and guest from separate test instances, with
+distinct `--control-socket` paths ending in `.json`. Name the host world
+`lootr-qa-trapped-<suffix>` and start it with cheats available. Build the test
+site above, put the host at `2.5 100 -1.5` in Survival, and open LAN with no
+guests connected. Leave the second client on the title screen. Use separate
+player profiles so the guest can join as the offline fixture identity
+`LootrTrapGuest`. Do not use a signed-in guest profile that overrides this
+name, an existing world, or the host's control endpoint for both roles.
+
+```powershell
+python tools/check_trapped_multiplayer.py --ctl C:\Horizon\horizon-ctl.exe --host-socket C:\Fixtures\trap-host.json --guest-socket C:\Fixtures\trap-guest.json --world lootr-qa-trapped-01 --report C:\Fixtures\trap-lan-result.json
+```
+
+The driver checks the setup before connecting its guest, then records the
+five wire values, private withdrawal and reconnect checks, and the ordinary
+shared chest. It calls the pinned client's `disconnect` with the guest menu
+still open. That path closes the remote transport without first issuing a
+menu-close input. It does not terminate an existing process. The driver
+leaves the clients open after the shared-chest check. For a fresh evidence
+file after saving, stopping and reopening the host, disconnect the guest
+to its title screen, reopen LAN with no guests, then rerun the same command
+with `--after-restart C:\Fixtures\trap-lan-result.json` and a new `--report`
+path. This rechecks saved claims and shared storage but does not start or
+verify the process restart itself. Run the seed and survival drop checks
+below separately. A JSON report alone is not full
+acceptance, and the CI tests exercise the driver with modeled replies, not
+with running game clients.
+
 ## Measure power and isolation
 
 Read the dust at `1 100 0` with Horizon's block inspector (`horizon-ctl block 1 100 0`) or

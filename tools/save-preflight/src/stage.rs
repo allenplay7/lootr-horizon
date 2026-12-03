@@ -46,6 +46,16 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
 
 const ENCHANTED_BOOK: &str = "minecraft:enchanted_book";
 const STORED_ENCHANTMENTS: &str = "minecraft:stored_enchantments";
+const DIAMOND_PICKAXE: &str = "minecraft:diamond_pickaxe";
+const APPLIED_ENCHANTMENTS: &str = "minecraft:enchantments";
+const PICKAXE_ENCHANTMENT_LIMITS: &[(&str, i32)] = &[
+    ("efficiency", 5),
+    ("fortune", 3),
+    ("mending", 1),
+    ("silk_touch", 1),
+    ("unbreaking", 3),
+    ("vanishing_curse", 1),
+];
 
 // All built-in Java 1.21.1 enchantment IDs and max_level values agree with
 // 26.3's data pack. Do not guess about custom IDs or command-created levels.
@@ -283,13 +293,10 @@ pub(super) fn portable_stack(item: &Tag) -> Result<Tag> {
             return Err("invalid item component patch".into());
         };
         if !patch.is_empty() {
-            if id != "minecraft:diamond_pickaxe"
-                || patch.len() != 1
-                || !matches!(components.get("minecraft:damage"), Some(Tag::Int(0..=1560)))
-            {
+            if id != DIAMOND_PICKAXE {
                 return Err("item components need host data-fixing".into());
             }
-            stack.insert("components".into(), components.clone());
+            stack.insert("components".into(), migrate_pickaxe_components(patch)?);
         }
     }
     Ok(Tag::Compound(stack))
@@ -299,34 +306,66 @@ fn migrate_book_components(patch: Option<&Tag>) -> Result<Tag> {
     let Some(Tag::Compound(patch)) = patch else {
         return Err("an enchanted book needs its Java stored enchantments".into());
     };
-    let Some(stored_tag @ Tag::Compound(stored)) = patch.get(&STORED_ENCHANTMENTS.into()) else {
+    let Some(stored) = patch.get(&STORED_ENCHANTMENTS.into()) else {
         return Err("an enchanted book needs its Java stored enchantments".into());
     };
-    let Some(Tag::Compound(levels)) = stored_tag.get("levels") else {
-        return Err("invalid Java stored enchantment levels".into());
+    if patch.len() != 1 {
+        return Err("unsupported Java enchanted-book fields".into());
+    }
+    migrate_enchantments(stored, STORED_ENCHANTMENTS, BOOK_ENCHANTMENT_LIMITS).map(Tag::Compound)
+}
+
+fn migrate_pickaxe_components(patch: &Compound) -> Result<Tag> {
+    let mut converted = Compound::new();
+    for (key, value) in patch {
+        match key.to_string_lossy().as_str() {
+            "minecraft:damage" if matches!(value, Tag::Int(0..=1560)) => {
+                converted.insert(key.clone(), value.clone());
+            }
+            APPLIED_ENCHANTMENTS => {
+                converted.extend(migrate_enchantments(
+                    value,
+                    APPLIED_ENCHANTMENTS,
+                    PICKAXE_ENCHANTMENT_LIMITS,
+                )?);
+            }
+            _ => return Err("unsupported Java pickaxe component".into()),
+        }
+    }
+    Ok(Tag::Compound(converted))
+}
+
+fn migrate_enchantments(source: &Tag, component: &str, limits: &[(&str, i32)]) -> Result<Compound> {
+    let (Tag::Compound(fields), Some(Tag::Compound(levels))) = (source, source.get("levels"))
+    else {
+        return Err("invalid Java enchantment levels".into());
     };
-    if patch.len() != 1
-        || levels.is_empty()
-        || stored
+    if levels.is_empty()
+        || fields
             .keys()
             .any(|key| !matches!(key.to_string_lossy().as_str(), "levels" | "show_in_tooltip"))
     {
-        return Err("unsupported Java enchanted-book fields".into());
+        return Err("unsupported Java enchantment fields".into());
     }
     for (name, level) in levels {
         let name = name.to_string_lossy();
         let max = name.strip_prefix("minecraft:").and_then(|id| {
-            BOOK_ENCHANTMENT_LIMITS
+            limits
                 .iter()
                 .find_map(|&(key, max)| (key == id).then_some(max))
         });
         if !matches!((level, max), (Tag::Int(level), Some(max)) if (1..=max).contains(level)) {
-            return Err("book enchantment is not a supported vanilla ID and level".into());
+            return Err("enchantment is not a supported vanilla ID and level for this item".into());
         }
     }
-    let mut converted =
-        Compound::from([(STORED_ENCHANTMENTS.into(), Tag::Compound(levels.clone()))]);
-    match stored_tag.get("show_in_tooltip") {
+    if component == APPLIED_ENCHANTMENTS
+        && levels.contains_key(&"minecraft:fortune".into())
+        && levels.contains_key(&"minecraft:silk_touch".into())
+    {
+        return Err("pickaxe cannot combine fortune and silk touch".into());
+    }
+    let mut converted = Compound::from([(component.into(), Tag::Compound(levels.clone()))]);
+    match source.get("show_in_tooltip") {
         None | Some(Tag::Byte(1)) => {}
         Some(Tag::Byte(0)) => {
             converted.insert(
@@ -335,14 +374,14 @@ fn migrate_book_components(patch: Option<&Tag>) -> Result<Tag> {
                     ("hide_tooltip", Tag::Byte(0)),
                     (
                         "hidden_components",
-                        Tag::List(vec![Tag::String(STORED_ENCHANTMENTS.into())]),
+                        Tag::List(vec![Tag::String(component.into())]),
                     ),
                 ]),
             );
         }
         _ => return Err("invalid Java enchantment tooltip flag".into()),
     }
-    Ok(Tag::Compound(converted))
+    Ok(converted)
 }
 
 fn create_bundle(source: &Path, output: &Path, bytes: &[u8]) -> Result<()> {

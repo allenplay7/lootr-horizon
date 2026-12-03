@@ -775,6 +775,62 @@ fn book_conversion_preserves_valid_levels_and_tooltip_but_refuses_ambiguous_data
     assert!(stage::portable_stack(&custom).is_err());
 }
 
+fn java_pickaxe(levels: Tag, tooltip: Tag, damage: Tag) -> Tag {
+    Tag::compound([
+        ("id", text("minecraft:diamond_pickaxe")),
+        ("count", Tag::Int(1)),
+        (
+            "components",
+            Tag::compound([
+                ("minecraft:damage", damage),
+                (
+                    "minecraft:enchantments",
+                    Tag::compound([("levels", levels), ("show_in_tooltip", tooltip)]),
+                ),
+            ]),
+        ),
+    ])
+}
+
+#[test]
+fn pickaxe_conversion_keeps_damage_and_valid_enchantments_only() {
+    let levels = Tag::compound([
+        ("minecraft:efficiency", Tag::Int(5)),
+        ("minecraft:silk_touch", Tag::Int(1)),
+        ("minecraft:unbreaking", Tag::Int(3)),
+    ]);
+    let sample = |tooltip, damage| java_pickaxe(levels.clone(), tooltip, damage);
+    let visible = stage::portable_stack(&sample(Tag::Byte(1), Tag::Int(37))).unwrap();
+    let patch = visible.get("components").unwrap();
+    assert_eq!(patch.get("minecraft:enchantments"), Some(&levels));
+    assert_eq!(patch.get("minecraft:damage"), Some(&Tag::Int(37)));
+    assert!(patch.get("minecraft:tooltip_display").is_none());
+    for damage in [Tag::Int(-1), Tag::Int(1561), Tag::Byte(37)] {
+        assert!(stage::portable_stack(&sample(Tag::Byte(1), damage)).is_err());
+    }
+    assert!(stage::portable_stack(&sample(Tag::Byte(2), Tag::Int(37))).is_err());
+    for bad_enchants in [
+        Tag::compound([("minecraft:sharpness", Tag::Int(1))]),
+        Tag::compound([("custom:unbreaking", Tag::Int(1))]),
+        Tag::compound([("minecraft:efficiency", Tag::Int(6))]),
+        Tag::compound([
+            ("minecraft:fortune", Tag::Int(3)),
+            ("minecraft:silk_touch", Tag::Int(1)),
+        ]),
+    ] {
+        assert!(
+            stage::portable_stack(&java_pickaxe(bad_enchants, Tag::Byte(1), Tag::Int(37))).is_err()
+        );
+    }
+    let mut custom = sample(Tag::Byte(0), Tag::Int(37));
+    if let Some(Tag::Compound(patch)) = custom.get_mut("components") {
+        patch.insert("minecraft:repair_cost".into(), Tag::Int(2));
+    } else {
+        unreachable!();
+    }
+    assert!(stage::portable_stack(&custom).is_err());
+}
+
 #[test]
 #[ignore = "requires an executable linked to the pinned Horizon DataFixer"]
 fn pinned_offline_datafix_checks_portable_item_shapes() {
@@ -799,25 +855,32 @@ fn pinned_offline_datafix_checks_portable_item_shapes() {
             Tag::Compound(pick),
         );
     }
-    let enchanted = Tag::compound([
-        ("id", text("minecraft:diamond_pickaxe")),
-        ("count", Tag::Int(1)),
-        (
-            "components",
-            Tag::compound([(
-                "minecraft:enchantments",
-                Tag::compound([
-                    (
-                        "levels",
-                        Tag::compound([("minecraft:efficiency", Tag::Int(3))]),
-                    ),
-                    ("show_in_tooltip", Tag::Byte(1)),
-                ]),
-            )]),
-        ),
+    let enchants = Tag::compound([
+        ("minecraft:efficiency", Tag::Int(5)),
+        ("minecraft:fortune", Tag::Int(3)),
+        ("minecraft:unbreaking", Tag::Int(3)),
+        ("minecraft:mending", Tag::Int(1)),
+        ("minecraft:vanishing_curse", Tag::Int(1)),
     ]);
-    assert!(stage::portable_stack(&enchanted).is_err());
-    samples.insert("needs_fix".into(), enchanted);
+    samples.insert(
+        "visible_pickaxe".into(),
+        java_pickaxe(enchants, Tag::Byte(1), Tag::Int(37)),
+    );
+    samples.insert(
+        "hidden_pickaxe".into(),
+        java_pickaxe(
+            Tag::compound([("minecraft:silk_touch", Tag::Int(1))]),
+            Tag::Byte(0),
+            Tag::Int(1560),
+        ),
+    );
+    let wrong_item_enchant = java_pickaxe(
+        Tag::compound([("minecraft:sharpness", Tag::Int(1))]),
+        Tag::Byte(1),
+        Tag::Int(37),
+    );
+    assert!(stage::portable_stack(&wrong_item_enchant).is_err());
+    samples.insert("unsupported_pickaxe".into(), wrong_item_enchant);
     let levels = Tag::Compound(
         stage::BOOK_ENCHANTMENT_LIMITS
             .iter()
@@ -861,7 +924,7 @@ fn pinned_offline_datafix_checks_portable_item_shapes() {
     for (name, item) in source {
         let name = name.to_string_lossy();
         let actual = fixed.tag.get(&name).unwrap();
-        if name == "needs_fix" {
+        if name == "unsupported_pickaxe" {
             // The negative control proves the real upgrade ran and why copying
             // arbitrary Java component NBT into a private slot is unsafe.
             assert_ne!(&item, actual);
@@ -870,7 +933,7 @@ fn pinned_offline_datafix_checks_portable_item_shapes() {
                     .get("components")
                     .unwrap()
                     .get("minecraft:enchantments"),
-                Some(&Tag::compound([("minecraft:efficiency", Tag::Int(3))]))
+                Some(&Tag::compound([("minecraft:sharpness", Tag::Int(1))]))
             );
         } else {
             assert_eq!(
@@ -1028,6 +1091,10 @@ fn upstream_java_gametest_then_lootr_overlay() {
     }
     let entity = block_entity(&patched, pos).unwrap();
     assert_eq!(string(entity, "id").unwrap(), "lootr:personal_loot");
+    assert_eq!(
+        string(entity, "lootr_table").unwrap(),
+        "minecraft:chests/simple_dungeon"
+    );
     assert_eq!(entity.get("lootr_table_seed"), Some(&Tag::Long(SEED)));
     assert!(entity.get("Items").is_none());
     if with_timers {
@@ -1072,9 +1139,21 @@ fn upstream_java_gametest_then_lootr_overlay() {
     let stack = items.get(&"7".into()).unwrap();
     assert_eq!(string(stack, "id").unwrap(), "minecraft:diamond_pickaxe");
     assert_eq!(int(stack, "count"), Ok(1));
+    let pickaxe_components = stack.get("components").unwrap();
+    assert_eq!(int(pickaxe_components, "minecraft:damage"), Ok(37));
     assert_eq!(
-        int(stack.get("components").unwrap(), "minecraft:damage"),
-        Ok(37)
+        pickaxe_components.get("minecraft:enchantments"),
+        Some(&Tag::compound([("minecraft:efficiency", Tag::Int(4))]))
+    );
+    assert_eq!(
+        pickaxe_components.get("minecraft:tooltip_display"),
+        Some(&Tag::compound([
+            ("hide_tooltip", Tag::Byte(0)),
+            (
+                "hidden_components",
+                Tag::List(vec![text("minecraft:enchantments")])
+            ),
+        ]))
     );
     let buckets = items.get(&"8".into()).unwrap();
     assert_eq!(string(buckets, "id").unwrap(), "minecraft:bucket");
@@ -1251,10 +1330,7 @@ fn staging_refuses_unsafe_outputs_and_nonportable_item_metadata() {
     assert!(!stage_claims(&world.0, &output, &mut log).unwrap());
     assert!(!output.exists());
     let log = String::from_utf8(log).unwrap();
-    assert!(
-        log.contains("item components need host data-fixing"),
-        "{log}"
-    );
+    assert!(log.contains("unsupported Java pickaxe component"), "{log}");
     assert!(!log.contains("old component to fix"), "{log}");
 }
 

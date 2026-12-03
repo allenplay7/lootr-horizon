@@ -56,13 +56,16 @@ public final class JavaLootrFixture implements FabricGameTest {
             inventory.method_5447(0, new class_1799(class_1802.field_8620)));
         emptied.method_5434(0, 1); // Remove the only item through the Lootr inventory API.
         data.createInventory(holder, stockedOwner, (container, player, inventory) -> {
+            var efficiency = test.method_35943().method_30349().method_46762(class_7924.field_41265)
+                .method_46747(class_1893.field_9131);
             var stack = new class_1799(class_1802.field_8377);
             stack.method_7974(37);
+            var pickaxeEnchantments = new class_9304.class_9305(class_9304.field_49385);
+            pickaxeEnchantments.method_57547(efficiency, 4);
+            class_1890.method_57530(stack, pickaxeEnchantments.method_57549().method_58449(false));
             inventory.method_5447(7, stack);
             inventory.method_5447(8, new class_1799(class_1802.field_8550, 16));
             var book = new class_1799(class_1802.field_8598);
-            var efficiency = test.method_35943().method_30349().method_46762(class_7924.field_41265)
-                .method_46747(class_1893.field_9131);
             var enchantments = new class_9304.class_9305(class_9304.field_49385);
             enchantments.method_57547(efficiency, 3);
             class_1890.method_57530(book, enchantments.method_57549().method_58449(false));

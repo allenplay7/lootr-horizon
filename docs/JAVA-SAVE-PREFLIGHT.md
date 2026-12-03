@@ -64,7 +64,7 @@ values remain offsets until a writer can rebase them on destination time.
 
 Staging accepts the plain items from the 1.21.1 `simple_dungeon` loot table,
 standard enchanted books, plain emeralds and diamonds, and diamond pickaxes
-with at most their integer damage component. Item-specific
+with optional damage and vanilla enchantments. Item-specific
 stack limits must agree with the Java 1.21.1 and 26.3 defaults. Out-of-range
 counts, named or custom block payloads, other items, and unsupported component
 patches are refused even if the read-only audit can count them. Any refusal
@@ -72,10 +72,14 @@ blocks the entire output. For a standard enchanted book, the tool verifies
 built-in enchantment IDs and level limits, converts Java's nested `levels`
 map to the 26.3 format, and preserves a hidden enchantment tooltip through
 the 26.3 tooltip component. It refuses custom names, other book components,
-custom enchantments, or out-of-range levels. Enchanted tools are still
-unsupported. The offline item test checks the visible and hidden book
-variants against the pinned DataFixer and keeps an enchanted tool as a
-negative control.
+custom enchantments, or out-of-range levels. For a diamond pickaxe it keeps
+the damage, checks the enchantment IDs and levels against the two vanilla
+registries, and preserves hidden applied enchantments separately from a
+book's stored enchantments. It refuses fortune with silk touch, other tool
+types, and additional pickaxe components such as names and repair cost.
+The offline item test checks visible and hidden books and pickaxes against
+the pinned DataFixer. A sharpness pickaxe is a negative control: the
+DataFixer translates its fields, but the migration still refuses it.
 
 ## Build replacement regions for a controlled fixture
 
@@ -186,9 +190,9 @@ The opt-in GameTest generates a world with the published Java Lootr Fabric
 `1.11.38.127` build on Minecraft Java 1.21.1. This is a compatibility sample,
 not a build of the reference source revision `1.11.38.128` documented above.
 It uses Lootr's private-inventory API to create a depleted claim and a
-second claim with a damaged pickaxe, a full 16-bucket stack, and an Efficiency
-III book with its enchantment tooltip hidden. An ordinary chest beside it
-holds two iron ingots. Java and Lootr write the save normally and stop before the
+second claim with a damaged Efficiency IV pickaxe, a full 16-bucket stack,
+and an Efficiency III book. Both enchantment tooltips are hidden. An ordinary
+chest beside it holds two iron ingots. Java and Lootr write the save normally and stop before the
 Horizon DataFixer copies and upgrades it. The Rust test checks the signed
 seed, the exact private stacks, unchanged vanilla storage, and byte-for-byte
 preservation of both overlay inputs. It does not simulate real players
@@ -256,10 +260,10 @@ needed. The steps below use the default chest. For a different kind, repeat
 the same menu and restart checks on a fresh export of that container.
 
 1. Open the migrated chest as each owner. The depleted owner sees an empty
-   menu. The other owner sees one diamond pickaxe with damage 37 in slot 7,
-   16 empty buckets in slot 8, and one enchanted book with the enchantment
-   tooltip hidden in slot 9. Leave all three stacks in place for the first
-   restart. The ordinary chest is shared and contains
+   menu. The other owner sees one diamond pickaxe with damage 37 and
+   Efficiency IV in slot 7, 16 empty buckets in slot 8, and one Efficiency
+   III book in slot 9. Both enchantment tooltips are hidden. Leave all three
+   stacks in place for the first restart. The ordinary chest is shared and contains
    two iron ingots in slot 3.
 2. Save and restart. Reopen both menus with the same identities and check
    that the empty menu and the stocked menu remain separate. Move all three stacks

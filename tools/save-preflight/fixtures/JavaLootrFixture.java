@@ -29,8 +29,9 @@ public final class JavaLootrFixture implements FabricGameTest {
         chest.method_54867(class_5321.method_29179(class_7924.field_50079,
             class_2960.method_60654("minecraft:chests/simple_dungeon")), -4000000000L);
         var data = LootrAPI.getData(chest);
-        var emptyOwner = new UUID(0, 11);
-        var stockedOwner = new UUID(0, 22);
+        var emptyOwner = UUID.fromString(System.getProperty("lootr.fixture.empty"));
+        var stockedOwner = UUID.fromString(System.getProperty("lootr.fixture.stocked"));
+        if (emptyOwner.equals(stockedOwner)) throw new IllegalArgumentException("fixture owners must differ");
         var emptied = data.createInventory(chest, emptyOwner, (holder, player, inventory) ->
             inventory.method_5447(0, new class_1799(class_1802.field_8620)));
         emptied.method_5434(0, 1); // Remove the only item through the Lootr inventory API.

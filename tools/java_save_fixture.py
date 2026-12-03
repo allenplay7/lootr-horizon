@@ -6,6 +6,7 @@ import re
 import shutil
 import subprocess
 from zipfile import ZipFile
+from uuid import UUID
 
 from sdk import ROOT
 
@@ -14,6 +15,7 @@ LAUNCHER = "fabric-server.jar"
 GAME = "server.jar"
 LOOTR = "lootr-fabric-1.21.1-1.11.38.127.jar"
 GAMETEST = "fabric-gametest-api-v1-2.0.5+1bb677a619.jar"
+OFFLINE_NAMES = ("LootrFixtureA", "LootrFixtureB")
 INPUTS = {
     LAUNCHER: "305d89e545878953a425e998fd02712531f4694a5cff3651bd37d6d76a4f84b7",
     GAME: "e3bc55693e93cda0188f2e60aea28113fc647c5e85a15fa3d1b347349231b4bb",
@@ -22,6 +24,13 @@ INPUTS = {
     "cloth-config-15.0.140-fabric.jar": "33894e95da3af59014b39d126586d5241e07ea39f8618763e30dab637405f95f",
     "fabric-api-0.116.18+1.21.1.jar": "1cb46442dda6d3be9979a2619610eb1c1f6641cd7ed7cb3eec058589ce9eed46",
 }
+
+
+def default_owners():
+    # Matches Horizon's UUID.nameUUIDFromBytes("OfflinePlayer:" + name).
+    return tuple(UUID(bytes=hashlib.md5(f"OfflinePlayer:{name}".encode(),
+                                        usedforsecurity=False).digest(), version=3)
+                 for name in OFFLINE_NAMES)
 
 
 def provision(inputs, root):
@@ -39,7 +48,7 @@ def provision(inputs, root):
         shutil.copyfile(inputs / name, root / "mods" / name)
 
 
-def generate(inputs, root):
+def generate(inputs, root, owners):
     provision(inputs, root)
     fixtures = ROOT / "tools/save-preflight/fixtures"
     java = ["java", "-Xmx2G"]
@@ -64,7 +73,8 @@ def generate(inputs, root):
             bundle.write(clazz, clazz.relative_to(classes))
     world = root / "lootr-generated"
     result = subprocess.run(
-        [*java, "-Dfabric-api.gametest=true", "-jar", LAUNCHER, "--world", world.name, "nogui"],
+        [*java, "-Dfabric-api.gametest=true", f"-Dlootr.fixture.empty={owners[0]}",
+         f"-Dlootr.fixture.stocked={owners[1]}", "-jar", LAUNCHER, "--world", world.name, "nogui"],
         cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
         encoding="utf-8", errors="replace", timeout=180,
     )

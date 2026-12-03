@@ -713,6 +713,15 @@ fn fixture_files(root: &Path, dir: &Path, files: &mut BTreeMap<PathBuf, Vec<u8>>
 #[ignore = "requires the opt-in upstream Java GameTest harness and pinned DataFixer"]
 fn upstream_java_gametest_then_lootr_overlay() {
     let source = PathBuf::from(std::env::var_os("LOOTR_JAVA_FIXTURE").unwrap());
+    let owner_key = |variable| {
+        let raw = std::env::var(variable).unwrap();
+        let id = u128::from_str_radix(&raw, 16).unwrap();
+        assert_ne!(id, 0);
+        format!("lootr_player_{id:032x}")
+    };
+    let empty = owner_key("LOOTR_FIXTURE_EMPTY");
+    let stocked = owner_key("LOOTR_FIXTURE_STOCKED");
+    assert_ne!(empty, stocked);
     let pos: [i32; 3] = std::env::var("LOOTR_JAVA_FIXTURE_POS")
         .unwrap()
         .split(',')
@@ -766,12 +775,18 @@ fn upstream_java_gametest_then_lootr_overlay() {
     assert_eq!(string(entity, "id").unwrap(), "lootr:personal_loot");
     assert_eq!(entity.get("lootr_table_seed"), Some(&Tag::Long(SEED)));
     assert!(entity.get("Items").is_none());
-    let owner_key = |id| format!("lootr_player_{id:032x}");
+    let Tag::Compound(fields) = entity else {
+        panic!("expected migrated block entity");
+    };
     assert_eq!(
-        entity.get(&owner_key(11)),
-        Some(&Tag::Compound(Compound::new()))
+        fields
+            .keys()
+            .filter(|key| key.to_string_lossy().starts_with("lootr_player_"))
+            .count(),
+        2
     );
-    let Some(Tag::Compound(items)) = entity.get(&owner_key(22)) else {
+    assert_eq!(entity.get(&empty), Some(&Tag::Compound(Compound::new())));
+    let Some(Tag::Compound(items)) = entity.get(&stocked) else {
         panic!("missing second claim");
     };
     assert_eq!(items.len(), 1);
@@ -799,6 +814,33 @@ fn upstream_java_gametest_then_lootr_overlay() {
     after.clear();
     fixture_files(&upgraded.0, &upgraded.0, &mut after);
     assert!(fixed == after, "overlay changed the fixed input files");
+
+    // Materialize a third, never-opened copy for the live test. Publish no
+    // stale Java level.dat fallback, transient session lock, or second copy of
+    // the private claims in Java's saved-data files with the fixture.
+    let checked = PathBuf::from(std::env::var_os("LOOTR_FIXTURE_CHECKED_WORLD").unwrap());
+    fs::create_dir(&checked).unwrap();
+    fixed.remove(Path::new("level.dat_old"));
+    fixed.remove(Path::new("session.lock"));
+    let count = fixed.len();
+    fixed.retain(|name, _| !name.starts_with("data/lootr"));
+    assert!(
+        fixed.len() < count,
+        "expected a Java claim file in the upgraded input"
+    );
+    let replacement = fs::read(output.join(&region)).unwrap();
+    assert!(fixed.insert(region, replacement).is_some());
+    for (name, bytes) in &fixed {
+        let file = checked.join(name);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, bytes).unwrap();
+    }
+    after.clear();
+    fixture_files(&checked, &checked, &mut after);
+    assert!(
+        fixed == after,
+        "live fixture did not match the checked overlay"
+    );
 }
 
 #[test]

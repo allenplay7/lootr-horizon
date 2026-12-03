@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import tempfile
 import tomllib
+from uuid import UUID
 
 from sdk import REV, ROOT, install
 
@@ -39,7 +40,7 @@ def host_patches(horizon):
     return "\n".join(lines) + "\n"
 
 
-def check(horizon, java_inputs):
+def check(horizon, java_inputs, fixture_export=None, fixture_owners=None):
     actual = run(["git", "rev-parse", "HEAD"], horizon, capture_output=True, text=True)
     if actual.stdout.strip() != REV:
         raise SystemExit("Horizon source must be at the repository's pinned revision")
@@ -88,15 +89,36 @@ def check(horizon, java_inputs):
             ROOT, env=env,
         )
         if java_inputs is not None:
-            from java_save_fixture import generate
+            from java_save_fixture import OFFLINE_NAMES, default_owners, generate
 
-            world, pos = generate(java_inputs, root / "java-game-test")
-            env.update(LOOTR_JAVA_FIXTURE=str(world), LOOTR_JAVA_FIXTURE_POS=pos)
+            owners = fixture_owners or default_owners()
+            world, pos = generate(java_inputs, root / "java-game-test", owners)
+            checked = root / "checked-world"
+            env.update(LOOTR_JAVA_FIXTURE=str(world), LOOTR_JAVA_FIXTURE_POS=pos,
+                       LOOTR_FIXTURE_EMPTY=owners[0].hex, LOOTR_FIXTURE_STOCKED=owners[1].hex,
+                       LOOTR_FIXTURE_CHECKED_WORLD=str(checked))
             run(
                 [*cargo, "test", "--locked", "--manifest-path", str(preflight),
                  "upstream_java_gametest_then_lootr_overlay", "--", "--ignored", "--nocapture"],
                 ROOT, env=env,
             )
+            if fixture_export is not None:
+                x, y, z = map(int, pos.split(","))
+                manifest = {
+                    "disposable_fixture": True,
+                    "horizon_revision": REV,
+                    "horizon_data_version": 5023,
+                    "source": "Minecraft Java 1.21.1 with Lootr Fabric 1.11.38.127",
+                    "lootr_chest": [x, y, z],
+                    "vanilla_chest": [x + (-1 if x & 15 == 15 else 1), y, z],
+                    "owners": {"depleted": str(owners[0]), "pickaxe": str(owners[1])},
+                    "offline_names": list(OFFLINE_NAMES) if fixture_owners is None else None,
+                }
+                fixture_export.mkdir()  # Exclusive. Never merge into an existing world.
+                shutil.copytree(checked, fixture_export / "test-world")
+                (fixture_export / "fixture.json").write_text(json.dumps(manifest, indent=2) + "\n",
+                                                             encoding="utf-8")
+                print(f"Exported disposable Horizon test world to {fixture_export}")
 
 
 if __name__ == "__main__":
@@ -104,5 +126,16 @@ if __name__ == "__main__":
     parser.add_argument("horizon_source", type=Path, help="a clean checkout of the pinned Horizon source")
     parser.add_argument("--java-fixture-inputs", type=Path,
                         help="directory of the six documented Java fixture JARs, never a save")
+    parser.add_argument("--export-fixture", type=Path,
+                        help="a new directory in which to retain the verified disposable Horizon world")
+    parser.add_argument("--fixture-owners", type=UUID, nargs=2, metavar=("DEPLETED", "PICKAXE"),
+                        help="two distinct disposable-test owner UUIDs, in that order")
     args = parser.parse_args()
-    check(args.horizon_source.resolve(strict=True), args.java_fixture_inputs)
+    if (args.export_fixture or args.fixture_owners) and not args.java_fixture_inputs:
+        parser.error("--export-fixture and --fixture-owners require --java-fixture-inputs")
+    if args.fixture_owners and (len(set(args.fixture_owners)) != 2 or any(not u.int for u in args.fixture_owners)):
+        parser.error("fixture owners must be distinct non-nil UUIDs")
+    if args.export_fixture and (args.export_fixture.exists() or args.export_fixture.is_symlink()):
+        parser.error("the fixture export directory already exists")
+    check(args.horizon_source.resolve(strict=True), args.java_fixture_inputs,
+          args.export_fixture, args.fixture_owners)

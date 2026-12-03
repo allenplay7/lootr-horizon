@@ -203,7 +203,53 @@ python tools/check_pinned_upgrade.py "C:\Path\To\Pinned Horizon Source" --java-f
 ```
 
 The harness takes binaries and pinned source, not a save. It cleans up the
-generated world and its copies when it exits.
+generated world and its copies when it exits unless asked to retain the
+checked Horizon copy.
+
+### Hand the checked fixture to two Horizon players
+
+Use `--export-fixture` with a **new** directory to retain the checked
+`test-world` and its `fixture.json` manifest. This is a third copy: it is not
+the Java source, not the offline upgrade input, and has never been opened
+in Horizon. The harness refuses to reuse an existing export directory.
+The export omits the stale Java `level.dat_old`, its session lock, and the
+old Java claim files under `data/lootr`. The checked region contains the
+Horizon claims. The harness does not remove anything from either input.
+
+```powershell
+python tools/check_pinned_upgrade.py "C:\Path\To\Pinned Horizon Source" --java-fixture-inputs "C:\Fixtures\Java Fixture Jars" --export-fixture "C:\Fixtures\Lootr Migration LAN"
+```
+
+By default the two seeded claims use the offline UUIDs of `LootrFixtureA`
+(depleted) and `LootrFixtureB` (pickaxe). These names only match when the
+test server assigns offline identities. For an authenticated or LAN run,
+append `--fixture-owners <depleted-uuid> <pickaxe-uuid>` with the two UUIDs
+that the test host actually assigns. The GameTest writes those identities
+through upstream Lootr; the exporter does not reassign claims after the
+save. Use a local isolated test instance for offline play.
+
+Use a fresh Horizon instance and install Lootr before importing a copy of
+`test-world`. The fixture uses the gameplay format in
+[Lootr v0.4.3](https://github.com/allenplay7/lootr-horizon/releases/tag/v0.4.3)
+on the pinned host revision. Start with refresh and decay disabled. Read
+the two chest coordinates and assigned owners from `fixture.json`, and
+teleport both test players near the chests in the Overworld if needed.
+
+1. Open the migrated chest as each owner. The depleted owner sees an empty
+   menu. The other owner sees one diamond pickaxe with damage 37 in slot 7.
+   Leave the pickaxe in place. The ordinary chest is shared and contains
+   two iron ingots in slot 3.
+2. Save and restart. Reopen both menus with the same identities and check
+   that the empty menu and the pickaxe remain separate. Move the pickaxe
+   into its owner's inventory and check that the other player's menu stays
+   empty. Move one iron ingot as one player and verify that the other sees
+   the remaining shared ingot.
+3. Save and restart again. Both Lootr menus stay empty even after reopening.
+   The pickaxe owner's inventory contains exactly the one removed pickaxe,
+   and the ordinary chest still contains its one remaining iron ingot.
+
+The export and these expected results do not substitute for running those
+checks on two installed Horizon clients.
 
 ### Remaining live validation
 

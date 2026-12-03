@@ -16,6 +16,7 @@ import net.minecraft.class_4516;
 import net.minecraft.class_5321;
 import net.minecraft.class_6302;
 import net.minecraft.class_7924;
+import net.minecraft.class_7923;
 import net.minecraft.class_8934;
 import net.minecraft.class_9304;
 import noobanidus.mods.lootr.common.api.LootrAPI;
@@ -46,8 +47,14 @@ public final class JavaLootrFixture implements FabricGameTest {
         test.method_35986(pos, state);
         var blockEntity = test.method_36014(pos);
         var holder = (ILootrBlockEntity)blockEntity;
+        var table = System.getProperty("lootr.fixture.table", "simple_dungeon");
+        var mineshaft = switch (table) {
+            case "simple_dungeon" -> false;
+            case "abandoned_mineshaft" -> true;
+            default -> throw new IllegalArgumentException("unknown fixture loot table");
+        };
         ((class_8934)blockEntity).method_54867(class_5321.method_29179(class_7924.field_50079,
-            class_2960.method_60654("minecraft:chests/simple_dungeon")), -4000000000L);
+            class_2960.method_60654("minecraft:chests/" + table)), -4000000000L);
         var data = LootrAPI.getData(holder);
         var emptyOwner = UUID.fromString(System.getProperty("lootr.fixture.empty"));
         var stockedOwner = UUID.fromString(System.getProperty("lootr.fixture.stocked"));
@@ -70,6 +77,20 @@ public final class JavaLootrFixture implements FabricGameTest {
             enchantments.method_57547(efficiency, 3);
             class_1890.method_57530(book, enchantments.method_57549().method_58449(false));
             inventory.method_5447(9, book);
+            if (mineshaft) {
+                var extras = new String[]{"activator_rail", "detector_rail", "glow_berries",
+                    "iron_pickaxe", "lapis_lazuli", "powered_rail", "rail", "torch"};
+                for (int i = 0; i < extras.length; i++) {
+                    var id = class_2960.method_60654("minecraft:" + extras[i]);
+                    var item = class_7923.field_41178.method_10223(id);
+                    var count = extras[i].equals("iron_pickaxe") ? 1 : 64;
+                    var plain = new class_1799(item, count);
+                    if (plain.method_7960() || plain.method_7914() != count) {
+                        throw new IllegalStateException("unexpected source item or stack cap: " + id);
+                    }
+                    inventory.method_5447(10 + i, plain);
+                }
+            }
         });
         var saved = test.method_36052(pos);
         // The next cell must be in the same chunk even at an arbitrary test origin.

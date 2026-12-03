@@ -11,36 +11,44 @@ const MAX_CONTAINERS: usize = 2048;
 const MAX_OWNERS: usize = 4096;
 const MAX_STACKS: usize = 16384;
 
-// Plain simple_dungeon drops and the original fixture items. Both official
-// Java 1.21.1 and 26.3 registries agree on these default caps. The pinned
+// Plain simple_dungeon and abandoned_mineshaft drops and the original fixture
+// items. Both official registries agree on these default caps. The pinned
 // DataFixer fixture checks that their saved item IDs and counts do not change.
 pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
+    ("minecraft:activator_rail", 64),
     ("minecraft:beetroot_seeds", 64),
     ("minecraft:bone", 64),
     ("minecraft:bread", 64),
     ("minecraft:bucket", 16),
     ("minecraft:coal", 64),
+    ("minecraft:detector_rail", 64),
     ("minecraft:diamond", 64),
     ("minecraft:diamond_horse_armor", 1),
     ("minecraft:diamond_pickaxe", 1),
     ("minecraft:emerald", 64),
     ("minecraft:enchanted_golden_apple", 64),
+    ("minecraft:glow_berries", 64),
     ("minecraft:gold_ingot", 64),
     ("minecraft:golden_apple", 64),
     ("minecraft:golden_horse_armor", 1),
     ("minecraft:gunpowder", 64),
     ("minecraft:iron_horse_armor", 1),
     ("minecraft:iron_ingot", 64),
+    ("minecraft:iron_pickaxe", 1),
+    ("minecraft:lapis_lazuli", 64),
     ("minecraft:melon_seeds", 64),
     ("minecraft:music_disc_13", 1),
     ("minecraft:music_disc_cat", 1),
     ("minecraft:music_disc_otherside", 1),
     ("minecraft:name_tag", 64),
+    ("minecraft:powered_rail", 64),
     ("minecraft:pumpkin_seeds", 64),
+    ("minecraft:rail", 64),
     ("minecraft:redstone", 64),
     ("minecraft:rotten_flesh", 64),
     ("minecraft:saddle", 1),
     ("minecraft:string", 64),
+    ("minecraft:torch", 64),
     ("minecraft:wheat", 64),
 ];
 

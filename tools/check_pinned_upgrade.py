@@ -41,7 +41,7 @@ def host_patches(horizon):
 
 
 def check(horizon, java_inputs, fixture_export=None, fixture_owners=None, fixture_timers=False,
-          fixture_container="chest"):
+          fixture_container="chest", fixture_table="simple_dungeon"):
     actual = run(["git", "rev-parse", "HEAD"], horizon, capture_output=True, text=True)
     if actual.stdout.strip() != REV:
         raise SystemExit("Horizon source must be at the repository's pinned revision")
@@ -95,13 +95,15 @@ def check(horizon, java_inputs, fixture_export=None, fixture_owners=None, fixtur
             from java_save_fixture import OFFLINE_NAMES, default_owners, generate
 
             owners = fixture_owners or default_owners()
-            world, pos = generate(java_inputs, root / "java-game-test", owners, fixture_timers, fixture_container)
+            world, pos = generate(java_inputs, root / "java-game-test", owners, fixture_timers,
+                                  fixture_container, fixture_table)
             checked = root / "checked-world"
             env.update(LOOTR_JAVA_FIXTURE=str(world), LOOTR_JAVA_FIXTURE_POS=pos,
                        LOOTR_FIXTURE_EMPTY=owners[0].hex, LOOTR_FIXTURE_STOCKED=owners[1].hex,
                        LOOTR_FIXTURE_CHECKED_WORLD=str(checked),
                        LOOTR_FIXTURE_TIMERS="yes" if fixture_timers else "no",
-                       LOOTR_FIXTURE_CONTAINER=fixture_container)
+                       LOOTR_FIXTURE_CONTAINER=fixture_container,
+                       LOOTR_FIXTURE_TABLE=fixture_table)
             run(
                 [*cargo, "test", "--locked", "--manifest-path", str(preflight),
                  "upstream_java_gametest_then_lootr_overlay", "--", "--ignored", "--nocapture"],
@@ -116,6 +118,7 @@ def check(horizon, java_inputs, fixture_export=None, fixture_owners=None, fixtur
                     "source": "Minecraft Java 1.21.1 with Lootr Fabric 1.11.38.127",
                     "lootr_container": [x, y, z],
                     "lootr_kind": fixture_container,
+                    "loot_table": f"minecraft:chests/{fixture_table}",
                     "vanilla_chest": [x + (-1 if x & 15 == 15 else 1), y, z],
                     "owners": {"depleted": str(owners[0]), "pickaxe": str(owners[1])},
                     "offline_names": list(OFFLINE_NAMES) if fixture_owners is None else None,
@@ -144,13 +147,17 @@ if __name__ == "__main__":
                         help="add an upstream future refresh and a due decay to the fixture")
     parser.add_argument("--fixture-container", choices=("chest", "trapped-chest", "barrel", "shulker"),
                         default="chest", help="upstream Lootr container type to generate")
+    parser.add_argument("--fixture-table", choices=("simple_dungeon", "abandoned_mineshaft"),
+                        default="simple_dungeon", help="pending loot table and saved stack fixture")
     args = parser.parse_args()
     if (args.export_fixture or args.fixture_owners or args.fixture_timers
-        or args.fixture_container != "chest") and not args.java_fixture_inputs:
+        or args.fixture_container != "chest"
+        or args.fixture_table != "simple_dungeon") and not args.java_fixture_inputs:
         parser.error("fixture options require --java-fixture-inputs")
     if args.fixture_owners and (len(set(args.fixture_owners)) != 2 or any(not u.int for u in args.fixture_owners)):
         parser.error("fixture owners must be distinct non-nil UUIDs")
     if args.export_fixture and (args.export_fixture.exists() or args.export_fixture.is_symlink()):
         parser.error("the fixture export directory already exists")
     check(args.horizon_source.resolve(strict=True), args.java_fixture_inputs,
-          args.export_fixture, args.fixture_owners, args.fixture_timers, args.fixture_container)
+          args.export_fixture, args.fixture_owners, args.fixture_timers, args.fixture_container,
+          args.fixture_table)

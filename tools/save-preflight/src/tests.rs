@@ -896,6 +896,46 @@ fn portable_items_use_their_specific_stack_bounds() {
     }
 }
 
+const MINESHAFT_SAMPLE: &[(&str, i32)] = &[
+    ("minecraft:activator_rail", 64),
+    ("minecraft:detector_rail", 64),
+    ("minecraft:glow_berries", 64),
+    ("minecraft:iron_pickaxe", 1),
+    ("minecraft:lapis_lazuli", 64),
+    ("minecraft:powered_rail", 64),
+    ("minecraft:rail", 64),
+    ("minecraft:torch", 64),
+];
+
+#[test]
+fn mineshaft_items_do_not_admit_custom_components_or_26_3_only_loot() {
+    for &(id, count) in MINESHAFT_SAMPLE {
+        let plain = Tag::compound([("id", text(id)), ("count", Tag::Int(count))]);
+        assert_eq!(stage::portable_stack(&plain), Ok(plain), "{id}");
+        let name = Tag::compound([("minecraft:custom_name", text("custom"))]);
+        let item = Tag::compound([
+            ("id", text(id)),
+            ("count", Tag::Int(count)),
+            ("components", name),
+        ]);
+        assert!(stage::portable_stack(&item).is_err(), "{id}");
+    }
+    let worn_iron_tool = Tag::compound([
+        ("id", text("minecraft:iron_pickaxe")),
+        ("count", Tag::Int(1)),
+        (
+            "components",
+            Tag::compound([("minecraft:damage", Tag::Int(1))]),
+        ),
+    ]);
+    assert!(stage::portable_stack(&worn_iron_tool).is_err());
+    let new_disc = Tag::compound([
+        ("id", text("minecraft:music_disc_bounce")),
+        ("count", Tag::Int(1)),
+    ]);
+    assert!(stage::portable_stack(&new_disc).is_err());
+}
+
 fn java_book(levels: Tag, tooltip: Option<Tag>, count: i32) -> Tag {
     let mut stored = Compound::from([("levels".into(), levels)]);
     if let Some(tooltip) = tooltip {
@@ -1181,6 +1221,11 @@ fn upstream_fixture_deadline(world: &Path, kind: &str, id: u128) -> i64 {
 #[ignore = "requires the opt-in upstream Java GameTest harness and pinned DataFixer"]
 fn upstream_java_gametest_then_lootr_overlay() {
     let source = PathBuf::from(std::env::var_os("LOOTR_JAVA_FIXTURE").unwrap());
+    let (table, extra_stacks) = match std::env::var("LOOTR_FIXTURE_TABLE").as_deref() {
+        Ok("simple_dungeon") => (TABLE, &[][..]),
+        Ok("abandoned_mineshaft") => ("minecraft:chests/abandoned_mineshaft", MINESHAFT_SAMPLE),
+        _ => panic!("fixture generator must set a supported loot table"),
+    };
     let with_timers = match std::env::var("LOOTR_FIXTURE_TIMERS").as_deref() {
         Ok("yes") => true,
         Ok("no") => false,
@@ -1280,10 +1325,7 @@ fn upstream_java_gametest_then_lootr_overlay() {
     }
     let entity = block_entity(&patched, pos).unwrap();
     assert_eq!(string(entity, "id").unwrap(), "lootr:personal_loot");
-    assert_eq!(
-        string(entity, "lootr_table").unwrap(),
-        "minecraft:chests/simple_dungeon"
-    );
+    assert_eq!(string(entity, "lootr_table").unwrap(), table);
     assert_eq!(entity.get("lootr_table_seed"), Some(&Tag::Long(SEED)));
     assert!(entity.get("Items").is_none());
     if with_timers {
@@ -1324,7 +1366,16 @@ fn upstream_java_gametest_then_lootr_overlay() {
     let Some(Tag::Compound(items)) = entity.get(&stocked) else {
         panic!("missing second claim");
     };
-    assert_eq!(items.len(), 3);
+    assert_eq!(items.len(), 3 + extra_stacks.len());
+    for (offset, &(id, count)) in extra_stacks.iter().enumerate() {
+        let slot = (10 + offset).to_string();
+        let stack = items.get(&slot.as_str().into()).unwrap();
+        assert_eq!(
+            stack,
+            &Tag::compound([("id", text(id)), ("count", Tag::Int(count))]),
+            "saved plain mineshaft slot {slot}",
+        );
+    }
     let stack = items.get(&"7".into()).unwrap();
     assert_eq!(string(stack, "id").unwrap(), "minecraft:diamond_pickaxe");
     assert_eq!(int(stack, "count"), Ok(1));

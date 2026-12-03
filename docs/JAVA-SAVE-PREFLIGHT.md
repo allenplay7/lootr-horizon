@@ -62,8 +62,9 @@ block-entity payload. Depleted claims remain empty saved compounds rather
 than being dropped. Table IDs and signed seeds are preserved, and timer
 values remain offsets until a writer can rebase them on destination time.
 
-Staging accepts the plain items from the 1.21.1 `simple_dungeon` loot table,
-standard enchanted books, plain emeralds and diamonds, and diamond pickaxes
+Staging accepts the plain items from the 1.21.1 `simple_dungeon` and
+`abandoned_mineshaft` loot tables, standard enchanted books, plain emeralds
+and diamonds, and diamond pickaxes
 with optional damage and vanilla enchantments. Item-specific
 stack limits must agree with the Java 1.21.1 and 26.3 defaults. Out-of-range
 counts, named or custom block payloads, other items, and unsupported component
@@ -77,9 +78,11 @@ the damage, checks the enchantment IDs and levels against the two vanilla
 registries, and preserves hidden applied enchantments separately from a
 book's stored enchantments. It refuses fortune with silk touch, other tool
 types, and additional pickaxe components such as names and repair cost.
-The offline item test checks visible and hidden books and pickaxes against
-the pinned DataFixer. A sharpness pickaxe is a negative control: the
-DataFixer translates its fields, but the migration still refuses it.
+The offline item test checks the allowed plain items and visible and hidden
+books and diamond pickaxes against the pinned DataFixer. Only component-free
+iron pickaxes are accepted. A sharpness diamond pickaxe is a negative
+control. The DataFixer translates its fields, but the migration still refuses
+it. The 26.3-only Bounce disc is not part of the Java 1.21.1 allowlist.
 
 ## Build replacement regions for a controlled fixture
 
@@ -258,6 +261,24 @@ the upgrade, that the trapped chest stays waterlogged and single, and that the
 barrel keeps its facing without the Java-only `open` property. It also checks
 that the neighboring vanilla chest's state and contents are unchanged.
 
+Add `--fixture-table abandoned_mineshaft` to save a mineshaft table ID and
+eight more plain stacks through Java Lootr's inventory API. That case checks
+the source registry's default stack limits, and the overlay must preserve the
+following exact stacks in addition to the default three. The destination
+registry agrees on these limits. This tests saved items, not randomly rolled
+mineshaft loot or minecart conversion.
+
+| Slot | Item | Count |
+| --- | --- | --- |
+| 10 | Activator rail | 64 |
+| 11 | Detector rail | 64 |
+| 12 | Glow berries | 64 |
+| 13 | Unmodified iron pickaxe | 1 |
+| 14 | Lapis lazuli | 64 |
+| 15 | Powered rail | 64 |
+| 16 | Rail | 64 |
+| 17 | Torch | 64 |
+
 ### Hand the checked fixture to two Horizon players
 
 Use `--export-fixture` with a **new** directory to retain the checked
@@ -284,10 +305,12 @@ Use a fresh Horizon instance and install Lootr before importing a copy of
 `test-world`. The fixture uses the gameplay format in
 [Lootr v0.4.3](https://github.com/allenplay7/lootr-horizon/releases/tag/v0.4.3)
 on the pinned host revision. Start with refresh and decay disabled. Read
-`lootr_container`, `lootr_kind`, `vanilla_chest`, and the assigned owners from
+`lootr_container`, `lootr_kind`, `loot_table`, `vanilla_chest`, and the assigned owners from
 `fixture.json`. Teleport both test players to the fixture in the Overworld if
 needed. The steps below use the default chest. For a different kind, repeat
-the same menu and restart checks on a fresh export of that container.
+the same menu and restart checks on a fresh export of that container. If
+`loot_table` is `minecraft:chests/abandoned_mineshaft`, apply each stocked
+inventory check to the eight extra slots above as well.
 
 1. Open the migrated chest as each owner. The depleted owner sees an empty
    menu. The other owner sees one diamond pickaxe with damage 37 and

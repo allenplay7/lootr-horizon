@@ -46,7 +46,7 @@ fn check_control(
     Ok(())
 }
 
-fn resource(host: &dyn ServerHost, id: &str) -> Option<ItemResource> {
+pub(super) fn resource(host: &dyn ServerHost, id: &str) -> Option<ItemResource> {
     let id = Identifier::parse(id).ok()?;
     Some(ItemResource::of(&ItemStack::of(host.item_key(&id)?)))
 }

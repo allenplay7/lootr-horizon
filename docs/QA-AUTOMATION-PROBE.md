@@ -18,8 +18,10 @@ the item types, UUIDs, or inventory contents.
   and unsided. The bulk `STORAGE` lookup must be absent or return a terminal
   empty page.
 - The positive control is a **single ordinary vanilla chest without a pending
-  loot table**, containing one diamond and nothing else. It must expose 27
-  slots and one shared item through the two public capability paths. This
+  loot table**, containing one plain diamond and nothing else. It must expose 27
+  slots and report that exact diamond through both public capability paths.
+  A different item, altered component patch, inconsistent slot quantity, or
+  incomplete bulk page is not a control pass. This
   prevents an unavailable backend from looking like successful isolation.
 
 ### Observe attempted moves and rollback

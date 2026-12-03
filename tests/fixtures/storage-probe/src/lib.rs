@@ -1,6 +1,6 @@
 use api::{
     BlockEntityItemError, ClientChunkLoadEvent, ClientDisconnectingEvent, ClientHost, Command,
-    CommandArgumentValue, CommandEvent, Direction, Flow, Hooks, ITEMS, LevelRef,
+    CommandArgumentValue, CommandEvent, Direction, Flow, Hooks, ITEMS, ItemResource, LevelRef,
     RegisterClientCommandsEvent, RegisterCommandsEvent, Registrar, RegistrationContext,
     RunModCommandEvent, STORAGE, ServerHost, StoragePage, Text,
 };
@@ -43,12 +43,35 @@ fn accepts_slots(expected: Expected, slots: Option<usize>) -> bool {
     }
 }
 
-fn accepts_page(expected: Expected, quantities: &[u64], more: bool) -> bool {
+fn accepts_page(
+    expected: Expected,
+    entries: &[(ItemResource, u64)],
+    more: bool,
+    diamond: Option<&ItemResource>,
+) -> bool {
     !more
         && match expected {
-            Expected::Private => quantities.is_empty(),
-            Expected::VanillaControl => quantities == [1],
+            Expected::Private => entries.is_empty(),
+            Expected::VanillaControl => matches!(
+                (entries, diamond),
+                ([(resource, 1)], Some(diamond)) if diamond.matches(resource.as_stack())
+            ),
         }
+}
+
+fn accepts_control_slots(
+    slots: impl IntoIterator<Item = (Option<ItemResource>, u32)>,
+    diamond: &ItemResource,
+) -> bool {
+    let mut found = false;
+    for (resource, quantity) in slots {
+        match (resource, quantity) {
+            (None, 0) => {}
+            (Some(resource), 1) if !found && diamond.matches(resource.as_stack()) => found = true,
+            _ => return false,
+        }
+    }
+    found
 }
 
 fn require_access(
@@ -101,13 +124,27 @@ fn probe_exports(
     pos: [i32; 3],
     expected: Expected,
 ) -> Result<(), String> {
+    let diamond = if expected == Expected::VanillaControl {
+        Some(rollback::resource(host, "minecraft:diamond").ok_or("fixture diamond unavailable")?)
+    } else {
+        None
+    };
     for side in SIDES {
-        let slots = level
-            .capability(host, &ITEMS, pos, side)
-            .map(|cap| cap.size(host));
+        let items = level.capability(host, &ITEMS, pos, side);
+        let slots = items.as_ref().map(|cap| cap.size(host));
         if !accepts_slots(expected, slots) {
             return Err(format!(
                 "unexpected ITEMS slot count on {side:?}; contents not read"
+            ));
+        }
+        if let (Some(cap), Some(diamond), Some(slots)) = (items, diamond.as_ref(), slots)
+            && !accepts_control_slots(
+                (0..slots).map(|slot| (cap.resource(host, slot), cap.amount(host, slot))),
+                diamond,
+            )
+        {
+            return Err(format!(
+                "ITEMS control must expose exactly one plain diamond on {side:?}; contents not reported"
             ));
         }
         // Horizon's built-in cursor counts visited slots, not returned
@@ -120,8 +157,7 @@ fn probe_exports(
         } else {
             false
         };
-        let amounts: Vec<_> = page.entries().iter().map(|(_, count)| *count).collect();
-        if !accepts_page(expected, &amounts, more) {
+        if !accepts_page(expected, page.entries(), more, diamond.as_ref()) {
             return Err(format!(
                 "unexpected STORAGE listing on {side:?}; contents not reported"
             ));
@@ -327,24 +363,61 @@ mod tests {
 
     #[test]
     fn unavailable_exports_do_not_falsely_pass_the_vanilla_control() {
+        let mut host = FakeHost::new();
+        host.registries
+            .resolve_items(
+                ["minecraft:diamond", "minecraft:emerald"].map(|id| Identifier::parse(id).unwrap()),
+            )
+            .unwrap();
+        let diamond = rollback::resource(&host, "minecraft:diamond").unwrap();
+        let emerald = rollback::resource(&host, "minecraft:emerald").unwrap();
+        let clean = [(diamond.clone(), 1)];
         assert!(accepts_slots(Expected::Private, None));
         assert!(accepts_slots(Expected::Private, Some(0)));
         assert!(!accepts_slots(Expected::Private, Some(1)));
         assert!(!accepts_slots(Expected::VanillaControl, None));
         assert!(accepts_slots(Expected::VanillaControl, Some(27)));
-        assert!(accepts_page(Expected::Private, &[], false));
-        assert!(!accepts_page(Expected::Private, &[], true));
-        assert!(!accepts_page(Expected::Private, &[1], false));
-        assert!(!accepts_page(Expected::VanillaControl, &[], false));
-        assert!(!accepts_page(Expected::VanillaControl, &[1], true));
-        assert!(accepts_page(Expected::VanillaControl, &[1], false));
+        assert!(accepts_page(Expected::Private, &[], false, None));
+        assert!(!accepts_page(Expected::Private, &[], true, None));
+        assert!(!accepts_page(Expected::Private, &clean, false, None));
+        let valid = |entries: &[(ItemResource, u64)], more| {
+            accepts_page(Expected::VanillaControl, entries, more, Some(&diamond))
+        };
+        assert!(!valid(&[], false));
+        assert!(!valid(&clean, true));
+        assert!(valid(&clean, false));
+        assert!(!valid(&[(emerald.clone(), 1)], false));
+        assert!(!valid(&[(diamond.clone(), 2)], false));
+        let mut named = diamond.as_stack().clone();
+        named
+            .set_components(api::Compound::from([(
+                "minecraft:custom_name".into(),
+                Tag::String("Fixture control".into()),
+            )]))
+            .unwrap();
+        let named = ItemResource::of(&named);
+        assert!(!valid(&[(named.clone(), 1)], false));
+        assert!(!accepts_control_slots([(Some(named), 1)], &diamond));
+        assert!(!accepts_control_slots([(Some(emerald), 1)], &diamond));
+        assert!(!accepts_control_slots([(None, 1)], &diamond));
+        assert!(!accepts_control_slots(
+            [(Some(diamond.clone()), 1), (Some(diamond.clone()), 1)],
+            &diamond
+        ));
+        assert!(accepts_control_slots(
+            [(None, 0), (Some(diamond.clone()), 1)],
+            &diamond
+        ));
     }
 
     #[test]
     fn an_actual_capability_reply_is_read_without_changing_the_control() {
         let mut host = FakeHost::new();
         let diamond = Identifier::parse("minecraft:diamond").unwrap();
-        host.registries.resolve_items([diamond.clone()]).unwrap();
+        let emerald = Identifier::parse("minecraft:emerald").unwrap();
+        host.registries
+            .resolve_items([diamond.clone(), emerald.clone()])
+            .unwrap();
         host.registries.item_component(
             "minecraft:diamond",
             "minecraft:max_stack_size",
@@ -374,6 +447,23 @@ mod tests {
                 .unwrap()
                 .slots[3],
             Some(stack)
+        );
+        let wrong = ItemStack::of(host.item_key(&emerald).unwrap());
+        host.level.block_entity(pos).items.as_mut().unwrap().slots[3] = Some(wrong.clone());
+        assert!(
+            probe_exports(&mut host, level, pos, Expected::VanillaControl)
+                .unwrap_err()
+                .contains("exactly one plain diamond")
+        );
+        assert_eq!(
+            host.level
+                .block_entity_at(pos)
+                .unwrap()
+                .items
+                .as_ref()
+                .unwrap()
+                .slots[3],
+            Some(wrong)
         );
     }
 

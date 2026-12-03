@@ -1,7 +1,8 @@
 use api::{
-    BlockEntityItemError, ClientHost, Command, CommandArgumentValue, CommandEvent, Direction, Flow,
-    Hooks, ITEMS, LevelRef, RegisterClientCommandsEvent, RegisterCommandsEvent, Registrar,
-    RegistrationContext, RunModCommandEvent, STORAGE, ServerHost, StoragePage, Text,
+    BlockEntityItemError, ClientChunkLoadEvent, ClientDisconnectingEvent, ClientHost, Command,
+    CommandArgumentValue, CommandEvent, Direction, Flow, Hooks, ITEMS, LevelRef,
+    RegisterClientCommandsEvent, RegisterCommandsEvent, Registrar, RegistrationContext,
+    RunModCommandEvent, STORAGE, ServerHost, StoragePage, Text,
 };
 
 mod packets;
@@ -132,6 +133,36 @@ fn probe_exports(
 #[derive(Default)]
 struct Fixture(packets::Shared);
 
+fn remote_level(host: &dyn ClientHost) -> Option<LevelRef> {
+    let session = host.client_session().client_server()?;
+    if session.integrated_local || session.address.is_none() {
+        return None;
+    }
+    host.local_player()?.level(host)
+}
+
+fn absolute_positions(words: &[&str]) -> Option<[[i32; 3]; 2]> {
+    let &[a, b, c, x, y, z] = words else {
+        return None;
+    };
+    Some([
+        [a.parse().ok()?, b.parse().ok()?, c.parse().ok()?],
+        [x.parse().ok()?, y.parse().ok()?, z.parse().ok()?],
+    ])
+}
+
+fn arm(host: &dyn ClientHost, coordinates: &[&str]) -> Result<packets::Scope, &'static str> {
+    let positions =
+        absolute_positions(coordinates).ok_or("Use six absolute integer coordinates.")?;
+    let level = remote_level(host).ok_or("Arm from the remote TCP fixture guest.")?;
+    let scope = packets::Scope::new(level, positions)
+        .ok_or("The distinct target and control must share a chunk.")?;
+    scope
+        .still_unloaded(host)
+        .then_some(scope)
+        .ok_or("Unload the fixture chunk on this guest before arming.")
+}
+
 #[api::horizon_mod]
 impl Hooks for Fixture {
     fn register(&self, registrar: &mut dyn Registrar, _: &RegistrationContext) {
@@ -154,20 +185,52 @@ impl Hooks for Fixture {
         event.commands.extend([
             Command::new("lootr-packet-probe reset"),
             Command::new("lootr-packet-probe report"),
+            Command::new("lootr-packet-probe arm <control:block_pos> <target:block_pos>"),
         ]);
     }
 
     fn command(&self, host: &mut dyn ClientHost, event: &mut CommandEvent<'_>) -> Flow {
-        let line = match event.command {
-            "lootr-packet-probe reset" => {
+        let words: Vec<_> = event.command.split_whitespace().collect();
+        let line = match words.as_slice() {
+            ["lootr-packet-probe", "reset"] => {
                 *self.0.lock().unwrap() = packets::Evidence::default();
                 "Lootr fixture observations cleared."
             }
-            "lootr-packet-probe report" => self.0.lock().unwrap().report(),
+            ["lootr-packet-probe", "arm", coordinates @ ..] => match arm(host, coordinates) {
+                Ok(scope) => {
+                    *self.0.lock().unwrap() = packets::Evidence::armed(scope);
+                    "Lootr fixture armed for the selected control and target."
+                }
+                Err(reason) => reason,
+            },
+            ["lootr-packet-probe", "report"] => {
+                let seen = *self.0.lock().unwrap();
+                let visible = seen
+                    .scope
+                    .and_then(|scope| scope.visible(host, remote_level(host)?));
+                seen.report(visible)
+            }
             _ => return Flow::Continue,
         };
         let _ = host.chat_line(Text::literal(line));
         Flow::Cancel
+    }
+
+    fn client_chunk_load(&self, host: &mut dyn ClientHost, event: &mut ClientChunkLoadEvent<'_>) {
+        let Some(scope) = self.0.lock().unwrap().scope else {
+            return;
+        };
+        let Some(level) = remote_level(host) else {
+            return;
+        };
+        if scope.matches_chunk(level, event.chunk) {
+            let visible = scope.visible(host, level);
+            self.0.lock().unwrap().after_chunk(visible);
+        }
+    }
+
+    fn client_disconnecting(&self, _: &dyn ClientHost, _: &mut ClientDisconnectingEvent) {
+        *self.0.lock().unwrap() = packets::Evidence::default();
     }
 
     fn run_mod_command(
@@ -249,6 +312,17 @@ mod tests {
             Some(Expected::VanillaControl)
         );
         assert_eq!(expectation("other:lootr_chest"), None);
+    }
+
+    #[test]
+    fn arm_requires_two_exact_absolute_positions() {
+        assert_eq!(
+            absolute_positions(&["-8", "80", "4", "-6", "80", "4"]),
+            Some([[-8, 80, 4], [-6, 80, 4]])
+        );
+        assert!(absolute_positions(&["~", "80", "4", "-6", "80", "4"]).is_none());
+        assert!(absolute_positions(&["2147483648", "80", "4", "-6", "80", "4"]).is_none());
+        assert!(absolute_positions(&["-8", "80", "4"]).is_none());
     }
 
     #[test]

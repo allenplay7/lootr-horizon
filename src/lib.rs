@@ -329,6 +329,7 @@ impl Hooks for Lootr {
             api::Command::op("lootr status <pos:block_pos>", 2),
             api::Command::op("lootr inspect-claim <pos:block_pos> <uuid:word>", 2),
             api::Command::op("lootr prepare <pos:block_pos>", 2),
+            api::Command::op("lootr inspect-area <from:block_pos> <to:block_pos>", 2),
             api::Command::op("lootr reset-all <pos:block_pos>", 2),
             api::Command::op("lootr reset-player <pos:block_pos> <player:player>", 2),
             api::Command::op("lootr reset-uuid <pos:block_pos> <uuid:word>", 2),
@@ -356,10 +357,6 @@ impl Hooks for Lootr {
             respond(host, "Lootr commands require operator level 2.".into());
             return Flow::Cancel;
         }
-        let Some(api::CommandArgumentValue::BlockPos(pos)) = event.command.argument("pos") else {
-            respond(host, "A block position is required.".into());
-            return Flow::Cancel;
-        };
         let dimension = host.dimension().to_owned();
         let Some(level) = host.level(&dimension) else {
             respond(host, "The command dimension is not loaded.".into());
@@ -369,6 +366,31 @@ impl Hooks for Lootr {
             respond(host, "The command dimension is unavailable.".into());
             return Flow::Cancel;
         }
+        if action == "inspect-area" {
+            let argument = |name| match event.command.argument(name) {
+                Some(api::CommandArgumentValue::BlockPos(pos)) => Some(*pos),
+                _ => None,
+            };
+            let (Some(from), Some(to)) = (argument("from"), argument("to")) else {
+                respond(host, "Two block positions are required.".into());
+                return Flow::Cancel;
+            };
+            let Some(area) = InspectArea::new(from, to) else {
+                respond(
+                    host,
+                    format!("Inspect-area is limited to {AREA_BLOCK_LIMIT} block positions."),
+                );
+                return Flow::Cancel;
+            };
+            let settings = self.settings.lock().unwrap().clone();
+            let report = area.inspect(|pos| inspect_prepare_at(host, level, pos, &settings));
+            respond(host, report.summary(&dimension));
+            return Flow::Cancel;
+        }
+        let Some(api::CommandArgumentValue::BlockPos(pos)) = event.command.argument("pos") else {
+            respond(host, "A block position is required.".into());
+            return Flow::Cancel;
+        };
         let Some(block) = level.block(host, *pos) else {
             respond(host, "The target block is not loaded.".into());
             return Flow::Cancel;
@@ -805,6 +827,21 @@ fn prepare_conversion(
     if !level.is_loaded(host, pos) {
         return Err("Prepare requires a loaded block.");
     }
+    let target = check_prepare_candidate(host, level, pos, block, settings)?;
+    // Reuse the existing pending-table conversion. No call to open or roll
+    // loot, no pending menu, and no timer or owner claim is created here.
+    convert(host, level, pos, target, settings)
+        .map(|_| ())
+        .ok_or("Lootr could not prepare the target block.")
+}
+
+fn check_prepare_candidate(
+    host: &dyn ServerHost,
+    level: LevelRef,
+    pos: [i32; 3],
+    block: &str,
+    settings: &Settings,
+) -> Result<&'static str, &'static str> {
     let target = prepare_target(block, level.block_property(host, pos, "type").as_deref())?;
     let entity = host
         .block_entity(level, pos)
@@ -813,11 +850,139 @@ fn prepare_conversion(
         .data(host)
         .ok_or("The target block data could not be read.")?;
     validate_prepare_data(&data, level.dimension_id(), settings)?;
-    // Reuse the existing pending-table conversion. No call to open or roll
-    // loot, no pending menu, and no timer or owner claim is created here.
-    convert(host, level, pos, target, settings)
-        .map(|_| ())
-        .ok_or("Lootr could not prepare the target block.")
+    replacement_state(host, level, pos, target).ok_or("The replacement state is unavailable.")?;
+    Ok(target)
+}
+
+const AREA_BLOCK_LIMIT: i128 = 4096;
+const AREA_PREVIEW_LIMIT: usize = 8;
+
+struct InspectArea {
+    min: [i32; 3],
+    max: [i32; 3],
+}
+
+enum AreaCell {
+    Ready,
+    NotReady,
+    Converted,
+    Other,
+    Unavailable,
+}
+
+#[derive(Default)]
+struct InspectReport {
+    ready: usize,
+    not_ready: usize,
+    converted: usize,
+    other: usize,
+    unavailable: usize,
+    preview: Vec<[i32; 3]>,
+}
+
+impl InspectArea {
+    fn new(from: [i32; 3], to: [i32; 3]) -> Option<Self> {
+        let min = std::array::from_fn(|i| from[i].min(to[i]));
+        let max = std::array::from_fn(|i| from[i].max(to[i]));
+        // Full signed-coordinate widths fit individually and as a volume in i128.
+        let positions: i128 = (0..3)
+            .map(|i| i128::from(max[i]) - i128::from(min[i]) + 1)
+            .product();
+        (positions <= AREA_BLOCK_LIMIT).then_some(Self { min, max })
+    }
+
+    fn inspect(&self, mut inspect: impl FnMut([i32; 3]) -> AreaCell) -> InspectReport {
+        let mut report = InspectReport::default();
+        for x in self.min[0]..=self.max[0] {
+            for y in self.min[1]..=self.max[1] {
+                for z in self.min[2]..=self.max[2] {
+                    let pos = [x, y, z];
+                    match inspect(pos) {
+                        AreaCell::Ready => {
+                            report.ready += 1;
+                            if report.preview.len() < AREA_PREVIEW_LIMIT {
+                                report.preview.push(pos);
+                            }
+                        }
+                        AreaCell::NotReady => report.not_ready += 1,
+                        AreaCell::Converted => report.converted += 1,
+                        AreaCell::Other => report.other += 1,
+                        AreaCell::Unavailable => report.unavailable += 1,
+                    }
+                }
+            }
+        }
+        report
+    }
+}
+
+impl InspectReport {
+    fn summary(&self, dimension: &str) -> String {
+        let mut out = format!(
+            "Lootr area in {dimension}: {} ready, {} ineligible vanilla containers, {} already Lootr, {} other, {} unavailable. No blocks changed.",
+            self.ready, self.not_ready, self.converted, self.other, self.unavailable
+        );
+        if !self.preview.is_empty() {
+            let points = self
+                .preview
+                .iter()
+                .map(|[x, y, z]| format!("{x} {y} {z}"))
+                .collect::<Vec<_>>();
+            out.push_str(&format!(" Prepare candidates: {}.", points.join(" | ")));
+            if self.ready > self.preview.len() {
+                out.push_str(" Only the first eight are listed.");
+            }
+        }
+        out
+    }
+}
+
+fn inspect_prepare_at(
+    host: &dyn ServerHost,
+    level: LevelRef,
+    pos: [i32; 3],
+    settings: &Settings,
+) -> AreaCell {
+    // Do not fetch a block or its NBT when its chunk or Y is unavailable.
+    if !level.is_loaded(host, pos) {
+        return AreaCell::Unavailable;
+    }
+    let Some(block) = level.block(host, pos) else {
+        return AreaCell::Unavailable;
+    };
+    let block = block.id(host);
+    match block.as_str() {
+        CHEST | TRAPPED_CHEST | BARREL | SHULKER => AreaCell::Converted,
+        "minecraft:chest"
+        | "minecraft:trapped_chest"
+        | "minecraft:barrel"
+        | "minecraft:shulker_box" => {
+            if check_prepare_candidate(host, level, pos, &block, settings).is_ok() {
+                AreaCell::Ready
+            } else {
+                AreaCell::NotReady
+            }
+        }
+        _ => AreaCell::Other,
+    }
+}
+
+fn replacement_state(
+    host: &dyn ServerHost,
+    level: LevelRef,
+    pos: [i32; 3],
+    target: &str,
+) -> Option<api::BlockState> {
+    let facing = level.block_property(host, pos, "facing")?;
+    let waterlogged = if matches!(target, CHEST | TRAPPED_CHEST) {
+        format!(
+            ",type=single,waterlogged={}",
+            level.block_property(host, pos, "waterlogged")?
+        )
+    } else {
+        String::new()
+    };
+    host.block_state_id(&format!("{target}[facing={facing}{waterlogged}]"))
 }
 
 fn convert(
@@ -839,19 +1004,10 @@ fn convert(
     {
         return None;
     }
-    let facing = level.block_property(host, pos, "facing")?;
     let previous_state = level.block_state(host, pos)?;
     // Lootr turns each eligible half into a single chest. Neighbor shape updates
     // separate the other half without replacing its pending table or inventory.
-    let waterlogged = if matches!(target, CHEST | TRAPPED_CHEST) {
-        format!(
-            ",type=single,waterlogged={}",
-            level.block_property(host, pos, "waterlogged")?
-        )
-    } else {
-        String::new()
-    };
-    let next_state = host.block_state_id(&format!("{target}[facing={facing}{waterlogged}]"))?;
+    let next_state = replacement_state(host, level, pos, target)?;
     let title = original.name(host);
     let flags = BlockUpdateFlags::CLIENTS
         | BlockUpdateFlags::NEIGHBORS
@@ -952,7 +1108,7 @@ mod command_tests {
                 commands: &mut commands,
             },
         );
-        assert_eq!(commands.len(), 9);
+        assert_eq!(commands.len(), 10);
         assert!(commands.iter().all(|command| command.level == 2));
         assert!(
             commands.iter().any(
@@ -969,6 +1125,9 @@ mod command_tests {
                 .iter()
                 .any(|command| command.usage == "lootr inspect-claim <pos:block_pos> <uuid:word>")
         );
+        assert!(commands.iter().any(|command| {
+            command.usage == "lootr inspect-area <from:block_pos> <to:block_pos>"
+        }));
         for action in ["prepare", "schedule-refresh", "schedule-decay", "decay"] {
             assert!(
                 commands
@@ -996,6 +1155,12 @@ mod command_tests {
             "pos".into(),
             api::CommandArgumentValue::BlockPos([1, 64, 1]),
         );
+        let from = api::CommandArgument::new(
+            "from".into(),
+            api::CommandArgumentValue::BlockPos([0, 64, 0]),
+        );
+        let to =
+            api::CommandArgument::new("to".into(), api::CommandArgumentValue::BlockPos([1, 64, 1]));
         let lootr = Lootr::default();
 
         for permission in [api::PermissionLevel::All, api::PermissionLevel::Moderators] {
@@ -1005,6 +1170,7 @@ mod command_tests {
                 ("reset-player", vec![pos.clone(), target.clone()]),
                 ("reset-all", vec![pos.clone()]),
                 ("prepare", vec![pos.clone()]),
+                ("inspect-area", vec![from.clone(), to.clone()]),
             ] {
                 let command = api::CommandInvocation::new(
                     vec!["lootr".into(), action.into()],
@@ -1029,6 +1195,61 @@ mod command_tests {
             }
         }
         assert!(host.messages.broadcast_lines().is_empty());
+    }
+
+    #[test]
+    fn area_bounds_are_inclusive_reversible_and_safe_at_coordinate_limits() {
+        let mut visited = Vec::new();
+        InspectArea::new([0, 65, 1], [-1, 64, 0])
+            .unwrap()
+            .inspect(|pos| {
+                visited.push(pos);
+                AreaCell::Other
+            });
+        assert_eq!(visited.len(), 8);
+        assert_eq!(visited[0], [-1, 64, 0]);
+        assert_eq!(visited[7], [0, 65, 1]);
+        assert!(InspectArea::new([0, 0, 0], [15, 15, 15]).is_some());
+        assert!(InspectArea::new([0, 0, 0], [15, 16, 15]).is_none());
+        assert!(InspectArea::new([i32::MIN; 3], [i32::MAX; 3]).is_none());
+        for corner in [[i32::MIN; 3], [i32::MAX; 3]] {
+            let result = InspectArea::new(corner, corner).unwrap().inspect(|pos| {
+                assert_eq!(pos, corner);
+                AreaCell::Unavailable
+            });
+            assert_eq!(result.unavailable, 1);
+        }
+    }
+
+    #[test]
+    fn area_preview_only_lists_ready_cells_and_caps_output() {
+        let report = InspectArea::new([0, 64, 0], [14, 64, 0])
+            .unwrap()
+            .inspect(|pos| match pos[0] {
+                0 => AreaCell::NotReady,
+                1 => AreaCell::Converted,
+                2 => AreaCell::Other,
+                3 => AreaCell::Unavailable,
+                _ => AreaCell::Ready,
+            });
+        assert_eq!(
+            (
+                report.ready,
+                report.not_ready,
+                report.converted,
+                report.other,
+                report.unavailable
+            ),
+            (11, 1, 1, 1, 1)
+        );
+        assert_eq!(
+            report.preview,
+            (4..12).map(|x| [x, 64, 0]).collect::<Vec<_>>()
+        );
+        let summary = report.summary("minecraft:overworld");
+        assert!(summary.contains("1 unavailable. No blocks changed."));
+        assert!(summary.contains("Only the first eight are listed."));
+        assert!(!summary.contains("12 64 0"));
     }
 
     #[test]

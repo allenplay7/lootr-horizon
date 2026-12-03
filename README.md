@@ -16,12 +16,13 @@ Converted blocks expose zero shared item slots to hoppers and other automation. 
 
 ## Operator commands
 
-These commands require operator level 2. The position is in the command's execution dimension and must be loaded. With the exception of `prepare`, the target must already be a converted Lootr container. Commands work from chat, functions, and the server console.
+These commands require operator level 2 and use the command's execution dimension. Single-target commands require a loaded Lootr container, except `prepare`, which requires an eligible vanilla container. Commands work from chat, functions, and the server console.
 
 ```text
 /lootr status <pos>
 /lootr inspect-claim <pos> <player-uuid>
 /lootr prepare <pos>
+/lootr inspect-area <from> <to>
 /lootr reset-all <pos>
 /lootr reset-player <pos> <online-player>
 /lootr reset-uuid <pos> <player-uuid>
@@ -35,6 +36,8 @@ These commands require operator level 2. The position is in the command's execut
 `inspect-claim` reports only whether the specified UUID has a saved claim. It works for offline players and accepts the same UUID forms as `reset-uuid`. A fully looted claim still counts as saved. Inspection does not show any items, open a menu, reroll loot, or change the save. See the [operator permission fixture](docs/QA-CLAIM-INSPECTION.md).
 
 `prepare` converts one unopened vanilla single chest, trapped chest, barrel, or uncoloured shulker box that already has a pending loot table. It respects the same conversion filters, preserves the table and signed seed, and does not roll loot, create claims or timers, or open a menu. It refuses paired chests, ordinary storage, locks, custom data, and existing Lootr blocks. It is not Java Lootr's reference-inventory conversion.
+
+`inspect-area` previews `prepare` eligibility in an inclusive box of at most 4,096 block positions. It skips unavailable positions without loading chunks, counts ineligible and already-converted blocks separately, and shows the first eight ready positions. It never changes a block or reveals private loot. Run `prepare` on a listed position to recheck and convert that target separately.
 
 `schedule-refresh` and `schedule-decay` save or replace just the selected deadline using the current `refresh_ticks` or `decay_ticks` duration. The command is refused when that duration is zero. Scheduling does not change any loot or close any menus before the deadline. The existing `decay` command remains immediate.
 

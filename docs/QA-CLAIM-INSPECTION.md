@@ -67,6 +67,40 @@ permissions. Create eligible unopened chests using the one-emerald pack:
    chunks and check a prepared vanilla barrel, trapped chest and
    uncoloured shulker box on the pinned build as additional type controls.
 
+## Preview an area without changing the save
+
+In a new disposable instance with the candidate, place five blocks in one
+loaded row with no adjacent chest halves. Use the fixture's one-emerald
+table for the allowed control and preserve the same signed seed for both
+pending inventories. This test is
+independent from the preceding save-upgrade and multiplayer cases.
+
+| Position | Saved test state | Expected category |
+| --- | --- | --- |
+| `0 100 0` | Single vanilla chest with a pending allowed table | Ready |
+| `1 100 0` | Single vanilla trapped chest with a pending allowed table excluded by its explicit table blacklist | Ineligible |
+| `2 100 0` | Ordinary vanilla barrel containing one diamond | Ineligible |
+| `3 100 0` | Converted Lootr barrel with an existing depleted claim | Already Lootr |
+| `4 100 0` | Stone | Other |
+
+Use two different table IDs for the first two controls so that only the
+second is blacklisted. Issue `/lootr inspect-area 4 100 0 0 100 0` as the
+operator. It should count one ready, two ineligible, one already Lootr,
+one other, and none unavailable. It should list only `0 100 0`.
+
+Replay the command as a level-0 guest and then at level 1 if available.
+Neither should get a preview. Check an area fully outside the loaded chunks
+and a box over 4,096 positions. The first should report only unavailable
+positions without generating chunks. The second should refuse the range.
+Run the original preview twice and compare the pending tables and seeds,
+the barrel's diamond, and the depleted claim. None should change and no
+menu should open. After restarting, repeat the preview in the same chunk.
+Finally, run `prepare` only on `0 100 0`. A fresh preview should now report
+zero ready and two already Lootr. The other controls must remain unchanged.
+
+Keep the operator and guest command results with the install and restart
+evidence. The preview never performs bulk conversion.
+
 ## Upstream command scope
 
 - Java Lootr's `open_as` and `open_as_uuid` open the stored inventory under a different
@@ -76,6 +110,10 @@ permissions. Create eligible unopened chests using the one-emerald pack:
   inventory. That is separate from converting a pending loot table and requires a defined
   reference-inventory format and explicit safe conversion semantics in this port. The
   single loaded target accepted by `prepare` is not a reference-inventory or area job.
+  `inspect-area` is a read-only aid for selecting eligible targets, not Java's area conversion.
+  The pinned host transaction covers block-entity data and item storage, not
+  the block-state replacements an atomic area conversion would need. A safe
+  all-or-nothing apply would need that coverage or a host-owned batch operation.
 - Java Lootr's `custom-map` name refers to converting generated chunks across a dimension,
   not filling a held map. Its job enumerates generated chunks from region files, including
   unloaded chunks. Horizon's SDK can enumerate **loaded** chunks but does not provide an

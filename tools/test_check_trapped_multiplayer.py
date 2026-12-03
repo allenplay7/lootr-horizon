@@ -22,6 +22,7 @@ class LanModel:
         self.break_drops = {qa.TRAPPED_CHEST: 1}
         self.duplicate_during_pickup = False
         self.nearby_items = []
+        self.extra_drop_after_break = False
 
     def client(self, player):
         return lambda *args: self.request(player, *args)
@@ -78,15 +79,19 @@ class LanModel:
                 self.converted = self.trap_missing = False
                 self.loot = [True, True]
             else:
-                assert line in (f"tp {qa.GUEST} 2.5 100 1.5", "tp @s 0.5 100 0.5", "tp @s 2.5 100 -1.5")
-                if line == "tp @s 0.5 100 0.5":
+                assert line in (f"tp {qa.GUEST} 2.5 100 1.5", "tp @s 0.1250 100 -0.7500", "tp @s 2.5 100 -1.5")
+                if line == "tp @s 0.1250 100 -0.7500":
                     self.counts[0][qa.TRAPPED_CHEST] = self.counts[0].get(qa.TRAPPED_CHEST, 0) + 1
+                    self.nearby_items = []
                     if self.duplicate_during_pickup:
                         self.counts[1][qa.EMERALD] += 1
         elif cmd == "break":
             assert player == 0 and args == qa.TRAP and self.converted and not self.trap_missing
             assert self.menus == [None, None]
             self.trap_missing = True
+            self.nearby_items = [{"item": {"item": qa.TRAPPED_CHEST, "count": 1}, "pos": [0.125, 100.1, -0.75]}]
+            if self.extra_drop_after_break:
+                self.nearby_items.append({"item": {"item": qa.EMERALD, "count": 1}, "pos": [0.5, 100.1, -0.5]})
             return {"ok": True, "pos": list(qa.TRAP), "block_before": qa.LOOTR_TRAP + "[facing=north]",
                     "block": "minecraft:air", "drops": self.break_drops}
         elif cmd == "interact":
@@ -115,6 +120,10 @@ class LanModel:
 
 
 def no_retry(label, read, accept, timeout=12):
+    if label == "exact trapped-chest pickup and no nearby drops":
+        value = read()
+        if accept(value):
+            return value
     return WAIT_FOR(label, read, accept, timeout=0)
 
 
@@ -186,7 +195,14 @@ class TestLanDriver(unittest.TestCase):
         prior = self.run_case()
         self.model.joined = False
         self.model.duplicate_during_pickup = True
-        with self.assertRaisesRegex(qa.FixtureError, "exact trapped-chest pickup and no nearby drops"):
+        with self.assertRaisesRegex(qa.FixtureError, "Unexpected inventory change"):
+            self.run_case(previous=prior)
+
+    def test_reopened_world_checks_actual_ground_items_even_if_break_report_missed_one(self):
+        prior = self.run_case()
+        self.model.joined = False
+        self.model.extra_drop_after_break = True
+        with self.assertRaisesRegex(qa.FixtureError, "Unexpected ground items after mining"):
             self.run_case(previous=prior)
 
     def test_reopened_world_refuses_to_mine_with_unrelated_ground_items(self):

@@ -111,9 +111,29 @@ def break_and_collect(host, guest):
     checked_block(host, TRAP, "minecraft:air")
     expected_host = dict(baseline[0])
     expected_host[TRAPPED_CHEST] = expected_host.get(TRAPPED_CHEST, 0) + 1
-    host("command", "tp @s 0.5 100 0.5")
+
+    def pickup_state():
+        actual_host = host("inventory")["counts"]
+        actual_guest = guest("inventory")["counts"]
+        drops = dropped_nearby(host)
+        if actual_guest != baseline[1] or actual_host not in (baseline[0], expected_host):
+            raise FixtureError("Unexpected inventory change while collecting trapped-chest drop")
+        if drops:
+            drop = drops[0]
+            if (len(drops) != 1 or drop.get("item") != {"item": TRAPPED_CHEST, "count": 1}):
+                raise FixtureError(f"Unexpected ground items after mining: {drops}")
+            # Item toss can leave the drop out of pickup reach of the broken
+            # block's center. Follow the actual item within the fixture floor.
+            x, _, z = drop["pos"]
+            if not (-2.5 <= x <= 5.5 and -2.5 <= z <= 2.5):
+                raise FixtureError(f"Trapped-chest drop landed outside the fixture floor: {drop['pos']}")
+            position = (host("state").get("player") or {}).get("position")
+            if position is None or math.dist(position, (x, 100, z)) > 0.35:
+                host("command", f"tp @s {x:.4f} 100 {z:.4f}")
+        return actual_host, actual_guest, drops
+
     wait_for("exact trapped-chest pickup and no nearby drops",
-             lambda: (host("inventory")["counts"], guest("inventory")["counts"], dropped_nearby(host)),
+             pickup_state,
              lambda actual: actual == (expected_host, baseline[1], []))
     host("command", "tp @s 2.5 100 -1.5")
     wait_for("host back in position", lambda: host("state"),

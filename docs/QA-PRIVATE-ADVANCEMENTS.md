@@ -73,6 +73,19 @@ operator can create an objective for observation without displaying it:
 Create the objective before the first qualifying open. No score set yet is
 equivalent to zero for this observation. Do not display the scoreboard to guests.
 
+To record both sets of scores and awards at a checkpoint, name the world
+`lootr-qa-advancement-<suffix>`, use English command output, and leave only
+the named guest connected. Use the host's local JSON control endpoint.
+
+```powershell
+python tools/check_advancement_progress.py --ctl C:\Horizon\horizon-ctl.exe --host-socket C:\Fixtures\adv-host.json --world lootr-qa-advancement-01 --guest LootrAdvGuest
+```
+
+Keep both players idle during each snapshot. The observer queries the registered
+objective and advancement state without granting anything. An unknown objective or advancement fails the check rather
+than looking like a zero score or an unearned award. Save its JSON at each
+checkpoint. It does not inspect slots, render toasts, or prove a process restart.
+
 1. Have A open nine distinct pending one-emerald chests and take the first
    chest's emerald. B opens only that first chest, takes their own emerald, and
    keeps count one. Ordinary storage or a refused menu does not change a count.

@@ -3,8 +3,8 @@
 This tool checks a **stopped copy** of a Java Minecraft 1.21.1 world against the
 Lootr save layout at upstream revision `fef3d548482ce08ba43fa9acaeaac71bc842e9ed`.
 It never edits either input save, loads a world, or generates loot. The
-default invocation is read-only. Two explicit modes can write a new
-staging bundle or a directory of replacement region copies for fixtures.
+default invocation is read-only. Explicit modes can write a new staging
+bundle, a directory of replacement regions, or a new disposable fixture save.
 Keep the original untouched. Do not open the Java source in Horizon
 as a migration test.
 
@@ -111,10 +111,8 @@ stopped `Time` gives each remaining timer its new absolute deadline.
 An already-overlaid container, a wrong UUID or state, a non-full chunk,
 an unsupported region, or an existing output is a refusal.
 
-The output is not an installable save. It contains private claims.
-For a live fixture only, create **another fresh, stopped clone of that exact
-unchanged offline destination**. Check the clone against the new overlay
-before copying anything:
+The overlay is not an installable save. It contains private claims. To check
+an unchanged stopped base without copying anything:
 
 ```powershell
 cargo run --locked --manifest-path tools/save-preflight/Cargo.toml -- --verify-overlay-base "C:\Fixtures\FreshStoppedClone" "C:\Fixtures\NewOverlay"
@@ -125,12 +123,25 @@ each affected original region, and each replacement region against
 `OVERLAY.txt`. It refuses incomplete manifests, extra or missing overlay
 files, and regions that already contain the replacement. This verifies only
 the listed files and is not a signature or a live save lock. Rebuild older
-overlays that lack the versioned SHA-256 manifest. If the check succeeds,
-copy only the listed `.mca` replacements to the same relative paths in the
-clone while it stays stopped. Install the pinned Lootr package before opening
-it. Never reuse an overlay after the clone has ticked or players have touched
-it. Compare the two owners' inventories, normal storage, timers, and
-restart behavior.
+overlays that lack the versioned SHA-256 manifest.
+
+For a **live disposable fixture only**, materialize the overlay and the same
+stopped upgrade in one new directory. Do not point this command at a real save.
+
+```powershell
+cargo run --locked --manifest-path tools/save-preflight/Cargo.toml -- --materialize-fixture "C:\Fixtures\OfflineUpgrade" "C:\Fixtures\NewOverlay" "C:\Fixtures\DisposableHorizonWorld"
+```
+
+This runs the fingerprint check, then writes independent files into a new
+directory outside both inputs. It copies vanilla and other unrelated files,
+uses only the verified region replacements, and omits the old Java
+`data/lootr` files, the `level.dat_old` fallback, and `session.lock` from the
+disposable result. It checks the copied level and replacements again, then
+publishes `level.dat` last so an interrupted copy has no level to open.
+Neither input is written or deleted. An existing output, a mismatched base,
+or an already-patched base is refused. Keep all inputs stopped throughout.
+Install the pinned Lootr package before opening the generated world. Compare
+the owners' inventories, normal storage, timers, and restart behavior.
 If the required offline upgrade cannot preserve the source holders,
 the actual migration path remains blocked.
 

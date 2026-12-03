@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 mod block_state;
+mod fixture_copy;
 mod overlay;
 mod overlay_manifest;
 mod region;
@@ -443,6 +444,9 @@ fn main() -> ExitCode {
             println!(
                 "       lootr-save-preflight --verify-overlay-base <stopped Horizon clone> <overlay directory>"
             );
+            println!(
+                "       lootr-save-preflight --materialize-fixture <stopped Horizon copy> <overlay directory> <new fixture directory>"
+            );
             return ExitCode::SUCCESS;
         }
         (Some(path), None, None, None, None) => audit(Path::new(&path), io::stdout().lock()),
@@ -454,6 +458,16 @@ fn main() -> ExitCode {
                 println!("Verified level.dat and {count} matching base and replacement region file(s). No files were changed.");
                 true
             })
+        }
+        (Some(mode), Some(base), Some(overlay), Some(output), None)
+            if mode == "--materialize-fixture" =>
+        {
+            fixture_copy::create(Path::new(&base), Path::new(&overlay), Path::new(&output)).map(
+                |count| {
+                    println!("Built a new disposable world with {count} replacement region file(s). Both inputs are unchanged.");
+                    true
+                },
+            )
         }
         (Some(mode), Some(source), Some(destination), Some(output), None)
             if mode == "--build-region-overlay" =>

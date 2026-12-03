@@ -22,6 +22,7 @@ pub(super) fn fingerprint(mut input: impl Read) -> Result<String> {
     }
 }
 
+#[derive(PartialEq, Eq)]
 pub(super) struct Manifest {
     pub base_level: String,
     // Path -> SHA-256 of the exact region copied, and of its replacement.
@@ -121,6 +122,10 @@ fn parse(text: &str) -> Result<Manifest> {
 }
 
 pub(super) fn verify(base: &Path, overlay: &Path) -> Result<usize> {
+    Ok(checked(base, overlay)?.2.regions.len())
+}
+
+pub(super) fn checked(base: &Path, overlay: &Path) -> Result<(PathBuf, PathBuf, Manifest)> {
     let base = base.canonicalize().map_err(io_err)?;
     let overlay = overlay.canonicalize().map_err(io_err)?;
     if !base.is_dir()
@@ -165,7 +170,7 @@ pub(super) fn verify(base: &Path, overlay: &Path) -> Result<usize> {
             ));
         }
     }
-    Ok(manifest.regions.len())
+    Ok((base, overlay, manifest))
 }
 
 fn base_file(base: &Path, relative: &Path) -> Result<fs::File> {

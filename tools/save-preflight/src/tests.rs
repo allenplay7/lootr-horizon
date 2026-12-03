@@ -628,6 +628,68 @@ fn overlay_verifies_exact_base_and_refuses_stale_replayed_or_damaged_inputs() {
 }
 
 #[test]
+fn materialized_fixture_has_independent_vanilla_files_and_no_stale_claim_data() {
+    let holder = block("lootr:lootr_chest", ID, SEED);
+    let source = staging_world(vec![inventory(11, Some(vec![item(7)]))], holder.clone());
+    let base = upgraded_world(vec![holder], 1230);
+    let temp = Scratch::new();
+    let overlay = temp.0.join("overlay");
+    let output = temp.0.join("fixture");
+    let (relative, _) = region::upgraded_address("minecraft:overworld", POS).unwrap();
+    let ordinary = relative.with_file_name("r.1.1.mca");
+    fs::write(base.0.join(&ordinary), b"untouched ordinary region").unwrap();
+    fs::create_dir_all(base.0.join("data/lootr")).unwrap();
+    fs::write(base.0.join("data/lootr/fixture.dat"), b"old claim").unwrap();
+    fs::write(base.0.join("data/map_0.dat"), b"ordinary map").unwrap();
+    fs::write(base.0.join("level.dat_old"), b"old level").unwrap();
+    fs::write(base.0.join("session.lock"), b"stale lock").unwrap();
+    assert!(build_region_overlay(&source.0, &base.0, &overlay, io::sink()).unwrap());
+
+    let bytes = |root| {
+        let mut all = BTreeMap::new();
+        fixture_files(root, root, &mut all);
+        all
+    };
+    let before = bytes(&base.0);
+    let before_overlay = bytes(&overlay);
+    assert!(fixture_copy::create(&base.0, &overlay, &source.0.join("nested")).is_err());
+    assert!(!source.0.join("nested").exists());
+    assert!(fixture_copy::create(&base.0, &overlay, &overlay.join("nested")).is_err());
+    assert_eq!(fixture_copy::create(&base.0, &overlay, &output), Ok(1));
+    let mut want = before.clone();
+    for omitted in ["data/lootr/fixture.dat", "level.dat_old", "session.lock"] {
+        assert!(want.remove(Path::new(omitted)).is_some());
+    }
+    want.insert(relative.clone(), before_overlay[&relative].clone());
+    assert_eq!(bytes(&output), want);
+    assert!(fixture_copy::create(&base.0, &overlay, &output).is_err());
+    assert_eq!(bytes(&output), want);
+    assert!(fixture_copy::create(&output, &overlay, &temp.0.join("replayed")).is_err());
+    assert!(!temp.0.join("replayed").exists());
+
+    fs::write(output.join(&ordinary), b"changed after copy").unwrap();
+    assert_eq!(bytes(&base.0), before);
+    assert_eq!(bytes(&overlay), before_overlay);
+
+    let collision = base.0.join(".lootr-level.dat.tmp");
+    fs::write(&collision, b"ordinary source file").unwrap();
+    let late_failure = temp.0.join("late-failure");
+    assert!(fixture_copy::create(&base.0, &overlay, &late_failure).is_err());
+    assert!(!late_failure.exists());
+    assert_eq!(fs::read(&collision).unwrap(), b"ordinary source file");
+    fs::remove_file(collision).unwrap();
+
+    #[cfg(unix)]
+    {
+        let link = base.0.join("outside-link");
+        std::os::unix::fs::symlink(&overlay, &link).unwrap();
+        let failed = temp.0.join("failed");
+        assert!(fixture_copy::create(&base.0, &overlay, &failed).is_err());
+        assert!(!failed.exists());
+    }
+}
+
+#[test]
 fn region_overlay_refuses_the_wrong_or_already_migrated_destination() {
     let holder = block("lootr:lootr_chest", ID, SEED);
     let source = staging_world(vec![inventory(11, None)], holder.clone());
@@ -1257,7 +1319,7 @@ fn upstream_java_gametest_then_lootr_overlay() {
     // stale Java level.dat fallback, transient session lock, or second copy of
     // the private claims in Java's saved-data files with the fixture.
     let checked = PathBuf::from(std::env::var_os("LOOTR_FIXTURE_CHECKED_WORLD").unwrap());
-    fs::create_dir(&checked).unwrap();
+    assert_eq!(fixture_copy::create(&upgraded.0, &output, &checked), Ok(1));
     fixed.remove(Path::new("level.dat_old"));
     fixed.remove(Path::new("session.lock"));
     let count = fixed.len();
@@ -1266,14 +1328,7 @@ fn upstream_java_gametest_then_lootr_overlay() {
         fixed.len() < count,
         "expected a Java claim file in the upgraded input"
     );
-    for (name, bytes) in &fixed {
-        let file = checked.join(name);
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::write(file, bytes).unwrap();
-    }
-    assert_eq!(overlay_manifest::verify(&checked, &output), Ok(1));
     let replacement = fs::read(output.join(&region)).unwrap();
-    fs::write(checked.join(&region), &replacement).unwrap();
     assert!(fixed.insert(region, replacement).is_some());
     assert!(
         overlay_manifest::verify(&checked, &output)

@@ -67,8 +67,10 @@ python tools/check_operator_isolation.py --ctl C:\Horizon\horizon-ctl.exe --host
 ```
 
 The driver checks the two UUIDs, the host's existing depleted claim, the
-guest's absent claim, and the original seed. It requires a fresh denial
-for each of the four guest command attempts. It then verifies the host
+guest's absent claim, and the original seed. It requires eight fresh denials
+by running the four guest commands at permission levels 0 and 1. It changes
+only the disposable guest using the pinned host's `lan op` control and restores
+level 0 before opening menus, even if a refusal check fails. It then verifies the host
 still gets no item and the guest gets exactly one independent emerald.
 Both players open the ordinary chest together. When the host takes its one
 diamond, the guest's view must become empty too.
@@ -76,12 +78,13 @@ diamond, the guest's view must become empty too.
 Disconnect the guest to the title screen and fully restart the host
 process. Reopen the same world, use the same profiles, and open LAN with
 no guest connected. Run the same command with a different `--report` and
-`--after-restart C:\Fixtures\op-first.json`. Both personal claims must still
+`--after-restart C:\Fixtures\op-first.json`. Use a fresh first-phase report
+that includes the two permission levels. Both personal claims must still
 be depleted, each player must still own one emerald, and the ordinary
 chest must be empty with its one diamond held by the host.
 
 Record the actual process restart and installed package checksum separately.
-The driver does not automate those steps, the level-1 repeat, the operator's
+The driver does not automate those steps, the operator's
 intentional reset at the end of the manual case, or the prepare/area fixtures
 below. Its CI tests use modeled replies, not game clients.
 

@@ -23,6 +23,8 @@ DENIED = re.compile(
     re.IGNORECASE,
 )
 SIGNED_LONG = re.compile(rf"(?<![\w+\-]){SEED}[Ll]\s*$")
+DENIAL_LEVELS = (0, 1)
+DENIALS_PER_LEVEL = 4
 
 
 class FixtureError(RuntimeError):
@@ -161,7 +163,9 @@ def run_case(host, guest, world, previous=None):
         not isinstance(previous, dict) or previous.get("phase") != "initial"
         or previous.get("world") != world or previous.get("host") != name
         or previous.get("owner") != owner or previous.get("guest") != GUEST
-        or previous.get("seed") != SEED or previous.get("denials") != 4
+        or previous.get("seed") != SEED
+        or previous.get("denials") != len(DENIAL_LEVELS) * DENIALS_PER_LEVEL
+        or previous.get("denial_levels") != list(DENIAL_LEVELS)
     ):
         raise FixtureError("The previous report does not identify this verified fixture")
 
@@ -199,7 +203,7 @@ def run_case(host, guest, world, previous=None):
     inspect(owner, True)
     inspect(visitor, previous is not None)
     seed()
-    denials = 4
+    denials = len(DENIAL_LEVELS) * DENIALS_PER_LEVEL
     if previous is None:
         commands = (
             f"lootr inspect-claim {pos} {owner}",
@@ -207,10 +211,19 @@ def run_case(host, guest, world, previous=None):
             f"lootr reset-player {pos} {name}",
             f"lootr reset-all {pos}",
         )
-        for line in commands:
-            command(guest, line, line.split()[1] + " permission refusal", DENIED.search,
-                    lambda text: text in (PRESENT, ABSENT)
-                    or text.startswith(("Reset that player's", "Reset all personal loot")))
+        def set_guest_level(level):
+            if host("lan", "op", GUEST, level).get("ok") is not True:
+                raise FixtureError(f"Pinned host did not confirm guest operator level {level}")
+
+        try:
+            for level in DENIAL_LEVELS:
+                set_guest_level(level)
+                for line in commands:
+                    command(guest, line, line.split()[1] + f" permission refusal at level {level}",
+                            DENIED.search, lambda text: text in (PRESENT, ABSENT)
+                            or text.startswith(("Reset that player's", "Reset all personal loot")))
+        finally:
+            set_guest_level(0)
         inspect(owner, True)
         inspect(visitor, False)
         seed()
@@ -251,9 +264,10 @@ def run_case(host, guest, world, previous=None):
         raise FixtureError("Exactly one shared diamond must remain with the host")
     return {"phase": "reopened" if previous is not None else "initial", "world": world,
             "host": name, "guest": GUEST, "owner": owner, "visitor": visitor, "seed": SEED,
-            "denials": denials, "emeralds": [1, 1], "diamonds": [1, 0],
+            "denials": denials, "denial_levels": list(DENIAL_LEVELS),
+            "emeralds": [1, 1], "diamonds": [1, 0],
             "not_covered": ["package installation", "host process restart confirmation",
-                            "level-1 permissions", "prepare and inspect-area gameplay"]}
+                            "prepare and inspect-area gameplay"]}
 
 
 def main():

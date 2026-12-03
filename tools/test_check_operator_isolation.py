@@ -27,6 +27,9 @@ class LanModel:
         self.refill_on_reopen = False
         self.keep_guest_diamond = False
         self.lan_rows = [{"name": self.name, "placed": True}]
+        self.level = 0
+        self.level_changes = []
+        self.guest_command_levels = []
 
     def client(self, player):
         return lambda *args: self.request(player, *args)
@@ -43,7 +46,13 @@ class LanModel:
             return {"world": self.world, "screen": "playing", "gamemode": "survival",
                     "dimension": "minecraft:overworld", "player": {"position": position}}
         if op == "lan":
-            assert not player and args == ("status",)
+            assert not player
+            if args[:2] == ("op", qa.GUEST):
+                assert self.joined
+                self.level = args[2]
+                self.level_changes.append(self.level)
+                return {"ok": True}
+            assert args == ("status",)
             return {"host": self.name, "port": 57575, "open": True,
                     "guests": self.lan_rows + ([{"name": qa.GUEST, "placed": True}] if self.joined else [])}
         if op == "connect":
@@ -63,7 +72,9 @@ class LanModel:
             line, = args
             if player == 1:
                 self.guest_commands.append(line)
-                if self.permission_override and self.permission_override[0] in line:
+                self.guest_command_levels.append(self.level)
+                if (self.permission_override and self.permission_override[0] in line
+                    and (len(self.permission_override) == 2 or self.permission_override[2] == self.level)):
                     self.feedback(player, self.permission_override[1])
                 elif not self.silent_denial:
                     self.feedback(player, "Unknown or incomplete command. See below for error")
@@ -127,7 +138,10 @@ class OperatorDriverTests(unittest.TestCase):
 
     def test_records_denials_then_shared_storage_and_both_depleted_claims_after_reopen(self):
         initial = self.run_case()
-        self.assertEqual(initial["denials"], 4)
+        self.assertEqual(initial["denials"], 8)
+        self.assertEqual(initial["denial_levels"], [0, 1])
+        self.assertEqual(self.model.level_changes, [0, 1, 0])
+        self.assertEqual(self.model.guest_command_levels, [0] * 4 + [1] * 4)
         self.assertEqual(initial["owner"], self.model.owner)
         self.assertEqual(initial["visitor"], self.model.visitor)
         self.assertEqual(initial["emeralds"], [1, 1])
@@ -136,12 +150,12 @@ class OperatorDriverTests(unittest.TestCase):
                          [f"lootr inspect-claim 0 100 0 {self.model.owner}",
                           f"lootr reset-uuid 0 100 0 {self.model.owner}",
                           f"lootr reset-player 0 100 0 {self.model.name}",
-                          "lootr reset-all 0 100 0"])
+                          "lootr reset-all 0 100 0"] * 2)
         self.model.joined = False
         reopened = self.run_case(previous=initial)
         self.assertEqual(reopened["phase"], "reopened")
         self.assertIn("host process restart confirmation", reopened["not_covered"])
-        self.assertEqual(len(self.model.guest_commands), 4)
+        self.assertEqual(len(self.model.guest_commands), 8)
 
     def test_fails_if_guest_can_inspect_even_if_count_is_unchanged(self):
         self.model.permission_override = ("inspect-claim", qa.PRESENT)
@@ -154,6 +168,14 @@ class OperatorDriverTests(unittest.TestCase):
         self.model.silent_denial = True
         with self.assertRaisesRegex(qa.FixtureError, "Timed out waiting for inspect-claim permission refusal"):
             self.run_case()
+
+    def test_refused_run_restores_guest_level_and_does_not_open_any_menu(self):
+        self.model.permission_override = ("inspect-claim", qa.PRESENT, 1)
+        with self.assertRaisesRegex(qa.FixtureError, "permission refusal at level 1"):
+            self.run_case()
+        self.assertEqual(self.model.level_changes, [0, 1, 0])
+        self.assertEqual(self.model.level, 0)
+        self.assertEqual(self.model.menu, [None, None])
 
     def test_rejects_a_different_guest_uuid_after_reopen(self):
         first = self.run_case()
@@ -181,7 +203,7 @@ class OperatorDriverTests(unittest.TestCase):
 
     def test_roster_without_local_host_row_still_works(self):
         self.model.lan_rows.clear()
-        self.assertEqual(self.run_case()["denials"], 4)
+        self.assertEqual(self.run_case()["denials"], 8)
 
     def test_other_guest_is_refused_before_connecting(self):
         self.model.lan_rows.append({"name": "OtherPlayer", "placed": True})

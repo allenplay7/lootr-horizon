@@ -83,12 +83,21 @@ def inventory(client, item):
 
 def saved_seed(host):
     x, y, z = TRAP
-    chat = host("command", f"data get block {x} {y} {z} lootr_table_seed").get("chat")
+    cursor = host("events", "--limit", 1).get("last")
+    if type(cursor) is not int or cursor < 0:
+        raise FixtureError("Missing host event cursor before querying the saved seed")
+    host("command", f"data get block {x} {y} {z} lootr_table_seed")
     # The pinned host renders the queried Long as SNBT at the end of its
-    # feedback line. `ok` alone only confirms that ctl dispatched the command.
+    # feedback line. The integrated server can reply later, and the command's
+    # recent chat can still include the answer from a previous request.
     suffix = re.compile(rf"(?<![\w+\-]){SEED}[Ll]\s*$")
-    if not isinstance(chat, list) or not any(isinstance(line, str) and suffix.search(line) for line in chat):
-        raise FixtureError("Expected the original signed Long seed on the converted trap")
+
+    def fresh_feedback():
+        return [event.get("text", "") for event in host("events", "--since", cursor)["events"]
+                if event.get("event") == "chat" and event.get("seq", 0) > cursor]
+
+    wait_for("the original signed Long seed on the converted trap", fresh_feedback,
+             lambda lines: any(isinstance(line, str) and suffix.search(line) for line in lines))
     return SEED
 
 
@@ -140,6 +149,34 @@ def break_and_collect(host, guest):
              lambda state: math.dist((state.get("player") or {}).get("position") or [0, 0, 0],
                                      (2.5, 100, -1.5)) < 0.25)
     return result["drops"]
+
+
+def place_recovered(host, guest, empty):
+    checked_block(host, TRAP, "minecraft:air")
+    before_host = host("inventory")["counts"]
+    before_guest = guest("inventory")["counts"]
+    if before_host.get(TRAPPED_CHEST) != 2 or before_guest.get(TRAPPED_CHEST, 0) != 0:
+        raise FixtureError("Expected only the two recovered trapped chests in the host inventory")
+
+    result = host("place", *TRAP, "--item", TRAPPED_CHEST)
+    if (result.get("changed") is not True or result.get("inventory_change") != {TRAPPED_CHEST: -1}
+        or result.get("block", {}).get("block") != TRAPPED_CHEST):
+        raise FixtureError(f"Placing one recovered chest must consume one item and place a vanilla chest: {result}")
+    checked_block(host, TRAP, TRAPPED_CHEST)
+
+    for client, label in ((host, "host"), (guest, "guest")):
+        client("interact", *TRAP)
+        empty(client, f"the recovered chest opens empty for the {label}")
+        client("click-slot", 300, "shift")
+        empty(client, f"the recovered chest stays empty after a click by the {label}")
+        client("close")
+    checked_block(host, TRAP, TRAPPED_CHEST)
+    wait_for("recovered chest closed with wire at zero", lambda: power(host), lambda n: n == 0)
+
+    expected_host = {**before_host, TRAPPED_CHEST: 1}
+    if host("inventory")["counts"] != expected_host or guest("inventory")["counts"] != before_guest:
+        raise FixtureError("Reopening the recovered chest changed inventory counts")
+    return {"block": TRAPPED_CHEST, "views_empty": ["host", "guest"], "host_chests_remaining": 1}
 
 
 def run_case(host, guest, world, previous=None):
@@ -224,6 +261,8 @@ def run_case(host, guest, world, previous=None):
             if [inventory(client, item) for item in (EMERALD, DIAMOND)] != expected:
                 raise FixtureError(f"Unexpected {label} item counts after reopening both chests")
         wait_for("wire returns to zero", lambda: power(host), lambda n: n == 0)
+        if any(inventory(client, TRAPPED_CHEST) for client in (host, guest)):
+            raise FixtureError("Remove pre-existing trapped chest items before the destruction tests")
         depleted_drops = break_and_collect(host, guest)
         host("command", 'setblock 0 100 0 minecraft:trapped_chest[facing=north]'
              f'{{LootTable:"lootr_qa:chests/sample",LootTableSeed:{SEED}L}}')
@@ -237,12 +276,13 @@ def run_case(host, guest, world, previous=None):
         stocked_drops = break_and_collect(host, guest)
         if [inventory(client, EMERALD) for client in (host, guest)] != [1, 1]:
             raise FixtureError("Destruction changed the players' emerald counts")
+        recovered = place_recovered(host, guest, empty)
         return {"phase": "reopened", "world": world, "host": lan["host"], "guest": GUEST,
                 "emeralds": [1, 1], "diamonds": [1, 0], "seed": seed,
                 "destruction_drops": {"depleted_claims": depleted_drops, "stocked_claims": stocked_drops},
-                "covered": "reopened saved claims, shared chest, signed seed and survival destruction",
-                "not_covered": ["host process restart confirmation", "placing the recovered chest",
-                                "package installation and checksum"]}
+                "recovered_chest": recovered,
+                "covered": "reopened saved claims, shared chest, signed seed, survival destruction and replacement",
+                "not_covered": ["host process restart confirmation", "package installation and checksum"]}
     if any(inventory(guest, item) for item in (EMERALD, DIAMOND)):
         raise FixtureError("Guest inventory must not contain emeralds or diamonds before the check")
     host("interact", *TRAP)

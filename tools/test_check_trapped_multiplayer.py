@@ -19,10 +19,14 @@ class LanModel:
         self.actions = []
         self.trap_missing = False
         self.seed_text = f"{qa.SEED}L"
+        self.events = []
         self.break_drops = {qa.TRAPPED_CHEST: 1}
         self.duplicate_during_pickup = False
         self.nearby_items = []
         self.extra_drop_after_break = False
+        self.trap_recovered = False
+        self.consume_recovered_on_place = True
+        self.recovered_guest_leak = False
 
     def client(self, player):
         return lambda *args: self.request(player, *args)
@@ -51,12 +55,20 @@ class LanModel:
             return {"type": "minecraft:item", "entities": self.nearby_items}
         if cmd == "inventory":
             return {"counts": dict(self.counts[player])}
+        if cmd == "events":
+            if args == ("--limit", 1):
+                return {"last": len(self.events), "events": self.events[-1:]}
+            assert args[0] == "--since", args
+            return {"last": len(self.events), "events": self.events[args[1]:]}
         if cmd == "screen":
             menu = self.menus[player]
             if menu is None:
                 return {"slots": []}
             slots = [{"slot": i, "item": None} for i in range(300, 327)]
-            if menu == qa.TRAP and self.loot[player]:
+            if menu == qa.TRAP and (
+                (not self.trap_recovered and self.loot[player]) or
+                (self.trap_recovered and player == 1 and self.recovered_guest_leak)
+            ):
                 slots[13].update(item=qa.EMERALD, count=1)
             if menu == qa.CHEST and self.diamond:
                 slots[0].update(item=qa.DIAMOND, count=1)
@@ -71,7 +83,9 @@ class LanModel:
             line, = args
             if line == "data get block 0 100 0 lootr_table_seed":
                 assert self.converted and not self.trap_missing
-                return {"ok": True, "chat": [f"0, 100, 0 has the following block data: {self.seed_text}"]}
+                self.events.append({"event": "chat", "seq": len(self.events) + 1,
+                                    "text": f"0, 100, 0 has the following block data: {self.seed_text}"})
+                return {"ok": True}
             if line.startswith("setblock "):
                 assert line == ('setblock 0 100 0 minecraft:trapped_chest[facing=north]'
                                 f'{{LootTable:"lootr_qa:chests/sample",LootTableSeed:{qa.SEED}L}}')
@@ -94,10 +108,21 @@ class LanModel:
                 self.nearby_items.append({"item": {"item": qa.EMERALD, "count": 1}, "pos": [0.5, 100.1, -0.5]})
             return {"ok": True, "pos": list(qa.TRAP), "block_before": qa.LOOTR_TRAP + "[facing=north]",
                     "block": "minecraft:air", "drops": self.break_drops}
+        elif cmd == "place":
+            assert player == 0 and args == (*qa.TRAP, "--item", qa.TRAPPED_CHEST)
+            assert self.trap_missing and self.menus == [None, None]
+            self.trap_missing = self.converted = False
+            self.trap_recovered = True
+            inventory_change = {}
+            if self.consume_recovered_on_place:
+                self.counts[0][qa.TRAPPED_CHEST] -= 1
+                inventory_change = {qa.TRAPPED_CHEST: -1}
+            return {"ok": True, "changed": True, "inventory_change": inventory_change,
+                    "block": {"block": qa.TRAPPED_CHEST}}
         elif cmd == "interact":
             assert args != qa.TRAP or not self.trap_missing
             self.menus[player] = args
-            self.converted |= args == qa.TRAP
+            self.converted |= args == qa.TRAP and not self.trap_recovered
         elif cmd == "click-slot":
             slot = int(args[0])
             assert args[1:] == ("shift",)
@@ -173,14 +198,40 @@ class TestLanDriver(unittest.TestCase):
         self.assertEqual(report["destruction_drops"], {
             "depleted_claims": {qa.TRAPPED_CHEST: 1}, "stocked_claims": {qa.TRAPPED_CHEST: 1},
         })
+        self.assertEqual(report["recovered_chest"], {
+            "block": qa.TRAPPED_CHEST, "views_empty": ["host", "guest"], "host_chests_remaining": 1,
+        })
         self.assertEqual(self.model.loot, [True, True])  # The second chest was stocked, neither player took its loot.
-        self.assertEqual(self.model.counts, [{qa.EMERALD: 1, qa.DIAMOND: 1, qa.TRAPPED_CHEST: 2}, {qa.EMERALD: 1}])
+        self.assertEqual(self.model.counts, [{qa.EMERALD: 1, qa.DIAMOND: 1, qa.TRAPPED_CHEST: 1}, {qa.EMERALD: 1}])
 
-    def test_reopened_world_refuses_missing_or_inexact_seed_before_mining(self):
+    def test_reopened_world_refuses_inexact_seed_even_with_previous_correct_feedback(self):
         prior = self.run_case()
         self.model.joined = False
+        self.assertTrue(self.model.events[0]["text"].endswith(f"{qa.SEED}L"))
         self.model.seed_text = f"{abs(qa.SEED)}L"
         with self.assertRaisesRegex(qa.FixtureError, "original signed Long seed"):
+            self.run_case(previous=prior)
+        self.assertFalse(any(step[1] == "break" for step in self.model.actions))
+
+    def test_reopened_world_requires_placement_to_consume_the_item(self):
+        prior = self.run_case()
+        self.model.joined = False
+        self.model.consume_recovered_on_place = False
+        with self.assertRaisesRegex(qa.FixtureError, "must consume one item"):
+            self.run_case(previous=prior)
+
+    def test_reopened_world_rejects_a_private_stack_in_the_recovered_guest_view(self):
+        prior = self.run_case()
+        self.model.joined = False
+        self.model.recovered_guest_leak = True
+        with self.assertRaisesRegex(qa.FixtureError, "recovered chest opens empty for the guest"):
+            self.run_case(previous=prior)
+
+    def test_reopened_world_refuses_preexisting_trapped_chest_items(self):
+        prior = self.run_case()
+        self.model.joined = False
+        self.model.counts[0][qa.TRAPPED_CHEST] = 1
+        with self.assertRaisesRegex(qa.FixtureError, "pre-existing trapped chest items"):
             self.run_case(previous=prior)
         self.assertFalse(any(step[1] == "break" for step in self.model.actions))
 

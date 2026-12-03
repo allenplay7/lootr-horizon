@@ -112,11 +112,25 @@ An already-overlaid container, a wrong UUID or state, a non-full chunk,
 an unsupported region, or an existing output is a refusal.
 
 The output is not an installable save. It contains private claims.
-For a live fixture only, copy its region files over **another fresh,
-stopped clone of that exact unchanged offline destination**, then install
-the pinned Lootr package before opening the clone. Do not reuse an overlay
-after the destination has ticked or players have touched it. Compare the
-two owners' inventories, normal storage, timers, and restart behavior.
+For a live fixture only, create **another fresh, stopped clone of that exact
+unchanged offline destination**. Check the clone against the new overlay
+before copying anything:
+
+```powershell
+cargo run --locked --manifest-path tools/save-preflight/Cargo.toml -- --verify-overlay-base "C:\Fixtures\FreshStoppedClone" "C:\Fixtures\NewOverlay"
+```
+
+The read-only check compares SHA-256 fingerprints of the clone's `level.dat`,
+each affected original region, and each replacement region against
+`OVERLAY.txt`. It refuses incomplete manifests, extra or missing overlay
+files, and regions that already contain the replacement. This verifies only
+the listed files and is not a signature or a live save lock. Rebuild older
+overlays that lack the versioned SHA-256 manifest. If the check succeeds,
+copy only the listed `.mca` replacements to the same relative paths in the
+clone while it stays stopped. Install the pinned Lootr package before opening
+it. Never reuse an overlay after the clone has ticked or players have touched
+it. Compare the two owners' inventories, normal storage, timers, and
+restart behavior.
 If the required offline upgrade cannot preserve the source holders,
 the actual migration path remains blocked.
 

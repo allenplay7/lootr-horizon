@@ -8,6 +8,7 @@ use std::process::ExitCode;
 
 mod block_state;
 mod overlay;
+mod overlay_manifest;
 mod region;
 mod stage;
 mod timers;
@@ -439,11 +440,20 @@ fn main() -> ExitCode {
             println!(
                 "       lootr-save-preflight --build-region-overlay <Java copy> <upgraded Horizon copy> <new output directory>"
             );
+            println!(
+                "       lootr-save-preflight --verify-overlay-base <stopped Horizon clone> <overlay directory>"
+            );
             return ExitCode::SUCCESS;
         }
         (Some(path), None, None, None, None) => audit(Path::new(&path), io::stdout().lock()),
         (Some(mode), Some(path), Some(output), None, None) if mode == "--stage-player-claims" => {
             stage_claims(Path::new(&path), Path::new(&output), io::stdout().lock())
+        }
+        (Some(mode), Some(base), Some(overlay), None, None) if mode == "--verify-overlay-base" => {
+            overlay_manifest::verify(Path::new(&base), Path::new(&overlay)).map(|count| {
+                println!("Verified level.dat and {count} matching base and replacement region file(s). No files were changed.");
+                true
+            })
         }
         (Some(mode), Some(source), Some(destination), Some(output), None)
             if mode == "--build-region-overlay" =>

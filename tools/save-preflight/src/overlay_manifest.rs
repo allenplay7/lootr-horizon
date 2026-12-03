@@ -1,0 +1,232 @@
+//! Read-only byte checks for a stopped overlay base and its replacement files.
+use super::{Result, io_err, open, region};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{self, OpenOptions};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+
+const NAME: &str = "OVERLAY.txt";
+const HEADER: &str = "Lootr region overlay v1; not a world.";
+const MAX_BYTES: usize = 1024 * 1024;
+const MAX_REGIONS: usize = 2048;
+
+pub(super) fn fingerprint(mut input: impl Read) -> Result<String> {
+    let mut hash = Sha256::new();
+    let mut bytes = [0; 32 * 1024];
+    loop {
+        match input.read(&mut bytes).map_err(io_err)? {
+            0 => return Ok(format!("{:x}", hash.finalize())),
+            len => hash.update(&bytes[..len]),
+        }
+    }
+}
+
+pub(super) struct Manifest {
+    pub base_level: String,
+    // Path -> SHA-256 of the exact region copied, and of its replacement.
+    pub regions: BTreeMap<PathBuf, (String, String)>,
+}
+
+impl Manifest {
+    pub(super) fn write(&self, overlay: &Path) -> Result<()> {
+        let mut manifest = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(overlay.join(NAME))
+            .map_err(io_err)?;
+        writeln!(manifest, "{HEADER}\nlevel.dat {}", self.base_level).map_err(io_err)?;
+        for (path, (base, patched)) in &self.regions {
+            let path = path.to_str().ok_or("invalid overlay region path")?;
+            let path = path.replace('\\', "/");
+            writeln!(manifest, "{base} {patched} {path}").map_err(io_err)?;
+        }
+        writeln!(manifest, "end {}", self.regions.len()).map_err(io_err)?;
+        manifest.sync_all().map_err(io_err)
+    }
+
+    fn read(overlay: &Path) -> Result<Self> {
+        let mut text = String::new();
+        open(overlay, &overlay.join(NAME))?
+            .take(MAX_BYTES as u64 + 1)
+            .read_to_string(&mut text)
+            .map_err(io_err)?;
+        if text.len() > MAX_BYTES {
+            return Err("overlay manifest exceeds its size limit".into());
+        }
+        parse(&text)
+    }
+}
+
+fn digest(s: &str) -> Result<String> {
+    if s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+        Ok(s.to_owned())
+    } else {
+        Err("invalid SHA-256 in overlay manifest".into())
+    }
+}
+
+fn parse(text: &str) -> Result<Manifest> {
+    let mut lines = text.lines();
+    if lines.next() != Some(HEADER) {
+        return Err("missing or unsupported overlay manifest version".into());
+    }
+    let base_level = digest(
+        lines
+            .next()
+            .and_then(|line| line.strip_prefix("level.dat "))
+            .ok_or("missing destination level.dat fingerprint")?,
+    )?;
+    let mut regions = BTreeMap::new();
+    while let Some(line) = lines.next() {
+        if let Some(count) = line.strip_prefix("end ") {
+            if !regions.is_empty() && count == regions.len().to_string() && lines.next().is_none() {
+                return Ok(Manifest {
+                    base_level,
+                    regions,
+                });
+            }
+            return Err("inconsistent overlay manifest footer".into());
+        }
+        let fields: Vec<_> = line.split(' ').collect();
+        let [base, patched, path] = fields.as_slice() else {
+            return Err("invalid overlay manifest entry".into());
+        };
+        let parts: Vec<_> = path.split('/').collect();
+        let [
+            "dimensions",
+            "minecraft",
+            "overworld" | "the_nether" | "the_end",
+            "region",
+            _,
+        ] = parts.as_slice()
+        else {
+            return Err("invalid overlay region path".into());
+        };
+        let file = Path::new(parts[4]);
+        if file.file_name() != Some(file.as_os_str()) || parts[4].contains(['\\', ':']) {
+            return Err("invalid overlay region filename".into());
+        }
+        region::region_pos(file)?;
+        let relative = parts.into_iter().collect::<PathBuf>();
+        if regions.len() >= MAX_REGIONS
+            || regions
+                .insert(relative, (digest(base)?, digest(patched)?))
+                .is_some()
+        {
+            return Err("too many or duplicate overlay region paths".into());
+        }
+    }
+    Err("incomplete overlay manifest".into())
+}
+
+pub(super) fn verify(base: &Path, overlay: &Path) -> Result<usize> {
+    let base = base.canonicalize().map_err(io_err)?;
+    let overlay = overlay.canonicalize().map_err(io_err)?;
+    if !base.is_dir()
+        || !overlay.is_dir()
+        || base.starts_with(&overlay)
+        || overlay.starts_with(&base)
+    {
+        return Err("use separate stopped-base and overlay directories".into());
+    }
+    let manifest = Manifest::read(&overlay)?;
+    let files: BTreeSet<_> = manifest
+        .regions
+        .keys()
+        .cloned()
+        .chain([PathBuf::from(NAME)])
+        .collect();
+    let dirs = files
+        .iter()
+        .flat_map(|path| path.ancestors().skip(1))
+        .filter(|path| !path.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .collect();
+    let mut present = BTreeSet::new();
+    check_layout(&overlay, Path::new(""), &files, &dirs, &mut present)?;
+    if present != files {
+        return Err("overlay is missing manifest-listed files".into());
+    }
+    if fingerprint(base_file(&base, Path::new("level.dat"))?)? != manifest.base_level {
+        return Err("stopped base level.dat differs from the overlay input".into());
+    }
+    for (relative, (base_hash, overlay_hash)) in &manifest.regions {
+        if fingerprint(base_file(&base, relative)?)? != *base_hash {
+            return Err(format!(
+                "stopped base region differs: {}",
+                relative.display()
+            ));
+        }
+        if fingerprint(open(&overlay, &overlay.join(relative))?)? != *overlay_hash {
+            return Err(format!(
+                "replacement region differs: {}",
+                relative.display()
+            ));
+        }
+    }
+    Ok(manifest.regions.len())
+}
+
+fn base_file(base: &Path, relative: &Path) -> Result<fs::File> {
+    let path = base.join(relative);
+    if path.canonicalize().map_err(io_err)? != path {
+        return Err("stopped base contains an aliased overlay target".into());
+    }
+    open(base, &path)
+}
+
+fn check_layout(
+    root: &Path,
+    dir: &Path,
+    files: &BTreeSet<PathBuf>,
+    dirs: &BTreeSet<PathBuf>,
+    present: &mut BTreeSet<PathBuf>,
+) -> Result<()> {
+    for entry in fs::read_dir(root.join(dir)).map_err(io_err)? {
+        let entry = entry.map_err(io_err)?;
+        let relative = dir.join(entry.file_name());
+        let kind = entry.file_type().map_err(io_err)?;
+        if kind.is_dir() && dirs.contains(&relative) {
+            check_layout(root, &relative, files, dirs, present)?;
+        } else if kind.is_file() && files.contains(&relative) {
+            present.insert(relative);
+        } else {
+            return Err("overlay contains an unlisted path or a link".into());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strict_manifest_accepts_canonical_regions_and_rejects_ambiguous_paths() {
+        let hash = "0".repeat(64);
+        let entry = |path| format!("{hash} {hash} {path}\n");
+        let head = format!("{HEADER}\nlevel.dat {hash}\n");
+        let valid = entry("dimensions/minecraft/the_end/region/r.-12.3.mca");
+        assert_eq!(
+            parse(&format!("{head}{valid}end 1\n"))
+                .unwrap()
+                .regions
+                .len(),
+            1
+        );
+        assert!(parse(&format!("{head}{valid}{valid}end 2\n")).is_err());
+        assert!(parse(&format!("{head}{valid}end 1\nextra\n")).is_err());
+        for path in [
+            "dimensions/minecraft/overworld/region/../r.1.0.mca",
+            "dimensions/minecraft/overworld/region/r.01.0.mca",
+            "dimensions/minecraft/overworld/region/sub\\r.1.0.mca",
+            "dimensions/minecraft/custom/region/r.1.0.mca",
+            "/dimensions/minecraft/overworld/region/r.1.0.mca",
+            "C:/dimensions/minecraft/overworld/region/r.1.0.mca",
+        ] {
+            let line = entry(path);
+            assert!(parse(&format!("{head}{line}end 1\n")).is_err(), "{path}");
+        }
+    }
+}

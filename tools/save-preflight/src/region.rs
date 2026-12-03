@@ -100,7 +100,7 @@ impl Region {
     }
 }
 
-fn region_pos(path: &Path) -> Result<[i32; 2]> {
+pub(super) fn region_pos(path: &Path) -> Result<[i32; 2]> {
     let name = path
         .file_name()
         .and_then(|n| n.to_str())

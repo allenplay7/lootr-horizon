@@ -570,6 +570,64 @@ fn region_overlay_rebases_deadlines_and_leaves_vanilla_and_both_inputs_unchanged
 }
 
 #[test]
+fn overlay_verifies_exact_base_and_refuses_stale_replayed_or_damaged_inputs() {
+    let holder = block("lootr:lootr_chest", ID, SEED);
+    let source = staging_world(vec![inventory(11, Some(vec![item(7)]))], holder.clone());
+    let dest = upgraded_world(vec![holder], 1230);
+    let tmp = Scratch::new();
+    let output = tmp.0.join("overlay");
+    assert!(build_region_overlay(&source.0, &dest.0, &output, io::sink()).unwrap());
+    let (relative, _) = region::upgraded_address("minecraft:overworld", POS).unwrap();
+    let base_level = fs::read(dest.0.join("level.dat")).unwrap();
+    let base_region = fs::read(dest.0.join(&relative)).unwrap();
+    let patched = output.join(&relative);
+    let replacement = fs::read(&patched).unwrap();
+    let manifest = output.join("OVERLAY.txt");
+    let full_manifest = fs::read_to_string(&manifest).unwrap();
+
+    let clone = Scratch::new();
+    let level = clone.0.join("level.dat");
+    let region = clone.0.join(&relative);
+    fs::create_dir_all(region.parent().unwrap()).unwrap();
+    fs::write(&level, &base_level).unwrap();
+    fs::write(&region, &base_region).unwrap();
+    let verify = || overlay_manifest::verify(&clone.0, &output);
+    assert_eq!(verify(), Ok(1));
+    assert_eq!(fs::read(&level).unwrap(), base_level);
+    assert_eq!(fs::read(&region).unwrap(), base_region);
+    assert_eq!(fs::read(&patched).unwrap(), replacement);
+
+    fs::write(&level, [&base_level[..], &[0]].concat()).unwrap();
+    assert!(verify().unwrap_err().contains("level.dat differs"));
+    fs::write(&level, &base_level).unwrap();
+    fs::write(&region, [&base_region[..], &[0]].concat()).unwrap();
+    assert!(verify().unwrap_err().contains("base region differs"));
+    fs::write(&region, &replacement).unwrap();
+    assert!(verify().unwrap_err().contains("base region differs"));
+    fs::write(&region, &base_region).unwrap();
+    fs::write(&patched, &base_region).unwrap();
+    assert!(verify().unwrap_err().contains("replacement region differs"));
+    fs::remove_file(&patched).unwrap();
+    assert!(verify().unwrap_err().contains("missing manifest-listed"));
+    fs::write(&patched, &replacement).unwrap();
+    let extra = patched.with_file_name("r.0.0.mca");
+    fs::write(&extra, &replacement).unwrap();
+    assert!(verify().unwrap_err().contains("unlisted path"));
+    fs::remove_file(extra).unwrap();
+    fs::write(&manifest, full_manifest.strip_suffix("end 1\n").unwrap()).unwrap();
+    assert!(verify().unwrap_err().contains("incomplete"));
+    fs::write(&manifest, full_manifest).unwrap();
+    assert_eq!(verify(), Ok(1));
+    #[cfg(unix)]
+    {
+        let alias_target = clone.0.join("level-original.dat");
+        fs::rename(&level, &alias_target).unwrap();
+        std::os::unix::fs::symlink(&alias_target, &level).unwrap();
+        assert!(verify().unwrap_err().contains("aliased overlay target"));
+    }
+}
+
+#[test]
 fn region_overlay_refuses_the_wrong_or_already_migrated_destination() {
     let holder = block("lootr:lootr_chest", ID, SEED);
     let source = staging_world(vec![inventory(11, None)], holder.clone());
@@ -1051,6 +1109,7 @@ fn upstream_java_gametest_then_lootr_overlay() {
     let mut report = Vec::new();
     let completed = build_region_overlay(&source, &upgraded.0, &output, &mut report);
     assert_eq!(completed, Ok(true), "{}", String::from_utf8_lossy(&report));
+    assert_eq!(overlay_manifest::verify(&upgraded.0, &output), Ok(1));
     let (region, index) = region::upgraded_address(dimension, pos).unwrap();
     assert_eq!(
         region::upgraded_address(dimension, neighbor).unwrap(),
@@ -1207,13 +1266,21 @@ fn upstream_java_gametest_then_lootr_overlay() {
         fixed.len() < count,
         "expected a Java claim file in the upgraded input"
     );
-    let replacement = fs::read(output.join(&region)).unwrap();
-    assert!(fixed.insert(region, replacement).is_some());
     for (name, bytes) in &fixed {
         let file = checked.join(name);
         fs::create_dir_all(file.parent().unwrap()).unwrap();
         fs::write(file, bytes).unwrap();
     }
+    assert_eq!(overlay_manifest::verify(&checked, &output), Ok(1));
+    let replacement = fs::read(output.join(&region)).unwrap();
+    fs::write(checked.join(&region), &replacement).unwrap();
+    assert!(fixed.insert(region, replacement).is_some());
+    assert!(
+        overlay_manifest::verify(&checked, &output)
+            .unwrap_err()
+            .contains("base region differs"),
+        "an already-converted export cannot be the base for another overlay"
+    );
     after.clear();
     fixture_files(&checked, &checked, &mut after);
     assert!(

@@ -1,7 +1,8 @@
 //! Build copy-only region replacements for a stopped, already upgraded fixture.
 use super::{
-    Claim, LIMIT, Result, block_state, int, io_err, region, saved, stage, string, uuid,
-    verify_block_entity,
+    Claim, LIMIT, Result, block_state, int, io_err, open,
+    overlay_manifest::{Manifest, fingerprint},
+    region, saved, stage, string, uuid, verify_block_entity,
 };
 use flate2::{Compression, write::ZlibEncoder};
 use horizon_core::nbt::{Limits, NamedTag, Tag, write_named};
@@ -35,6 +36,10 @@ pub(super) fn write(
     if *now < 0 {
         return Err("invalid destination game time".into());
     }
+    let mut manifest = Manifest {
+        base_level: fingerprint(open(&destination, &destination.join("level.dat"))?)?,
+        regions: BTreeMap::new(),
+    };
 
     let output = output_path(output, &source, &destination)?;
     let mut regions = BTreeMap::<PathBuf, BTreeMap<usize, Vec<Tag>>>::new();
@@ -77,6 +82,8 @@ pub(super) fn write(
                 .open(dest)
                 .map_err(io_err)?;
             input.copy_to(&mut copy)?;
+            copy.rewind().map_err(io_err)?;
+            let original = fingerprint(&mut copy)?;
             for (&index, records) in chunks {
                 let mut chunk = input.chunk_version(index, HORIZON_DATA_VERSION)?;
                 if string(&chunk, "Status")? != "minecraft:full" {
@@ -88,15 +95,12 @@ pub(super) fn write(
                 append_chunk(&mut copy, index, &chunk)?;
             }
             copy.sync_all().map_err(io_err)?;
+            copy.rewind().map_err(io_err)?;
+            manifest
+                .regions
+                .insert(relative.clone(), (original, fingerprint(&mut copy)?));
         }
-        let mut manifest = File::create(output.join("OVERLAY.txt")).map_err(io_err)?;
-        writeln!(
-            manifest,
-            "Lootr region overlay; not a world.\nDestination game time: {now}\nChanged regions: {}",
-            regions.len()
-        )
-        .map_err(io_err)?;
-        manifest.sync_all().map_err(io_err)?;
+        manifest.write(&output)?;
         Ok(regions.len())
     })();
     if result.is_err() {

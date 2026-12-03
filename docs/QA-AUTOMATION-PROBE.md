@@ -1,0 +1,117 @@
+# Third-party storage probe
+
+The probe is a separate test mod. It does not register or change Lootr blocks,
+read claims, commit item moves, or ship in the Lootr release. Use it only with an
+isolated Horizon 26.3 fixture at the revision in [the manifest](../horizon-mod.toml).
+
+```powershell
+python tools/storage_probe.py --cli C:\path\to\cargo-horizon-mod.exe
+```
+
+Install `dist/lootr_storage_probe.hmod` on the fixture server along with the
+candidate Lootr package. Give the observer operator level 2. Use
+`/lootr-storage-probe <pos>` on each target. It reports pass or fail, never
+the item types, UUIDs, or inventory contents.
+
+- For a converted block, the internal SDK slot read must report zero declared
+  slots. The external `ITEMS` lookup must be absent or zero-slot on every face
+  and unsided. The bulk `STORAGE` lookup must be absent or return a terminal
+  empty page.
+- The positive control is a **single ordinary vanilla chest without a pending
+  loot table**, containing one plain diamond and nothing else. It must expose 27
+  slots and report that exact diamond through both public capability paths.
+  A different item, altered component patch, inconsistent slot quantity, or
+  incomplete bulk page is not a control pass. This
+  prevents an unavailable backend from looking like successful isolation.
+
+### Observe attempted moves and rollback
+
+Launch the disposable fixture with `--game-tests` to enable the separate
+level-2 `/lootr-storage-rollback <pos>` command. The ordinary storage and
+packet read probes do not require that option. Do not enable this write
+probe in a world you intend to keep.
+
+1. Run it on the single ordinary chest with one plain diamond and no pending
+   loot table. For both `ITEMS` and `STORAGE` on every face and unsided, the
+   probe must see one item extracted or inserted **inside** an aborted
+   transaction and exactly the original quantity after the abort. It tests
+   extraction and insertion in separate transactions. A handler that
+   only reports success without moving anything does not pass.
+2. Run it while each Lootr type contains a full one-emerald claim for A and
+   a depleted claim for B. Where there is an exported handler, the probe
+   attempts to extract an emerald and insert a diamond. Every write must
+   move zero items, and the ordinary read-only checks must still pass
+   afterward. An absent handler is accepted only on Lootr, not on the
+   ordinary control.
+3. Recheck the actual owners' menus and item counts. No owner should have
+   a diamond in their claim, A's emerald must still be there, and B's claim
+   must stay empty. Repeat after saving and restarting the disposable host.
+   Also check that a non-operator is denied, and that even an operator is
+   denied if the host is restarted without game-test mode.
+
+The fixture trusts the pinned SDK's transaction rollback for public item
+storage. It is not a way to run arbitrary third-party handlers on real saves.
+
+## Disposable multiplayer check
+
+1. Use the [one-emerald pack](../tests/fixtures/custom-loot-pack) and make a
+   converted chest, trapped chest, barrel, and shulker. Probe the ordinary
+   control as well as each converted target. For the latter, keep player A's
+   full claim, player B's depleted claim, and a never-opened owner distinct.
+2. Probe after conversion, after the first take, and after save and restart.
+   Probe while a private menu is open and closed. After each set of probes,
+   verify that the control still contains its diamond, A and B can access
+   only their own items, and opening a depleted claim does not create new loot.
+3. Place extraction and insertion hoppers at the converted chest using known
+   controls. Verify no extraction from the private claim and no insertion into
+   it. Check the comparable ordinary chest still accepts ordinary automation.
+4. As a non-operator, try the server command and confirm that it returns
+   no probe output. Break a disposable converted chest after its checks and
+   confirm it drops no private loot. Record the mod, probe and host revisions.
+
+## Scope
+
+This tests the public item-consumer contract, including the Horizon bulk
+adapter over sided slots. It is not a sandbox for trusted server mods that
+can call the raw block-entity NBT API. Java Create, Jade, and Sherds are not
+Horizon capability consumers and are not exercised by this probe.
+
+## Guest block-entity synchronization
+
+Install the same probe on the host and on the **remote guest**. The probe
+listens to accepted block-entity tags after decoding. It stores flags and
+the fixture positions and handles, never tags, private items, or UUIDs. It does not
+capture menu traffic, wire bytes, or malformed packets dropped by the host.
+Current Lootr publishes no block-entity tag fields, so the expected result
+for its blocks is no accepted nonempty tag. A golden control block proves
+both tested routes are active instead of assuming silence means isolation.
+
+1. In a disposable world, the host places
+   `/setblock <pos> lootr_storage_probe:sync_control` beside the Lootr target,
+   in the **same chunk**. Convert the target **before** the guest loads that
+   chunk. Use a remote TCP guest, not the host window or a local splitscreen
+   player. Start the guest well outside the chunk in the same dimension.
+   Run `/lootr-packet-probe arm <control-x> <control-y> <control-z> <target-x> <target-y> <target-z>`
+   using absolute integer coordinates, then approach until both blocks render.
+   The guest's `/lootr-packet-probe report` is initially inconclusive.
+2. While the guest can see both blocks, the host runs
+   `/lootr-packet-pulse <control-pos>`. It queues a sync of the control's
+   fixed, harmless marker. A pass needs the specific control's canary in
+   the chunk and update routes, the target's block entity present at the
+   end of that same chunk load, and both entities still present at report.
+   Tags at other positions or in another dimension cannot satisfy this check.
+   If the report remains inconclusive, fix the fixture setup before drawing
+   any privacy conclusion.
+3. With the guest still watching, the host creates a claim and takes
+   its item. The guest's report must not flip to failure. Repeat with a
+   guest claim and separate inventories. Record that result, have the
+   guest unload the chunk, and arm it again before revisiting and pulsing the
+   control to inspect the saved-claim load route. Probe server storage and
+   count item totals using the steps above.
+4. Save and restart before both players reopen existing claims. Repeat
+   from step 1's out-of-range position and arm command, then compare the report
+   and item counts. Use screenshots or plain pass/fail results, not NBT
+   dumps. A pass covers accepted block-entity sync tags for this fixture,
+   not all network packet types or every third-party integration. Repeat for
+   each Lootr block type. Disconnecting or explicitly resetting the probe
+   clears any previous evidence.

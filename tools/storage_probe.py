@@ -30,6 +30,7 @@ def run(cli):
             with zipfile.ZipFile(archive) as package:
                 for required in (
                     "src/packets.rs",
+                    "src/rollback.rs",
                     "data/lootr_storage_probe/horizon/block/sync_control.json",
                 ):
                     package.getinfo(required)

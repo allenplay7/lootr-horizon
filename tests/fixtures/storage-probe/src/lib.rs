@@ -5,6 +5,7 @@ use api::{
 };
 
 mod packets;
+mod rollback;
 use mod_api as api;
 
 const SIDES: [Option<Direction>; 7] = [
@@ -59,6 +60,14 @@ fn probe(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3]) -> Result<Ex
     let entity = host
         .block_entity(level, pos)
         .ok_or("missing target block entity")?;
+    if expected == Expected::VanillaControl
+        && (level.block_property(host, pos, "type").as_deref() != Some("single")
+            || entity
+                .data(host)
+                .is_none_or(|data| data.contains_key(&"LootTable".into())))
+    {
+        return Err("control must be a single vanilla chest without pending loot".into());
+    }
     if expected == Expected::Private
         && !matches!(
             entity.item_slot(host, 0),
@@ -118,6 +127,7 @@ impl Hooks for Fixture {
     fn register_commands(&self, _: &mut dyn ServerHost, event: &mut RegisterCommandsEvent<'_>) {
         event.commands.extend([
             Command::op("lootr-storage-probe <pos:block_pos>", 2),
+            Command::op("lootr-storage-rollback <pos:block_pos>", 2),
             Command::op("lootr-packet-pulse <pos:block_pos>", 2),
         ]);
     }
@@ -152,12 +162,18 @@ impl Hooks for Fixture {
         event: &mut RunModCommandEvent<'_>,
     ) -> Flow {
         let pulse = event.command.literals == ["lootr-packet-pulse"];
-        if !pulse && event.command.literals != ["lootr-storage-probe"] {
+        let rollback = event.command.literals == ["lootr-storage-rollback"];
+        if !pulse && !rollback && event.command.literals != ["lootr-storage-probe"] {
             return Flow::Continue;
         }
         let result = (|| {
             if event.source.permission().level() < 2 {
                 return Err("operator level 2 required".into());
+            }
+            if rollback && !host.game_tests_enabled() {
+                return Err(
+                    "the rollback probe requires --game-tests in a disposable instance".into(),
+                );
             }
             let Some(CommandArgumentValue::BlockPos(pos)) = event.command.argument("pos") else {
                 return Err("expected a block position".into());
@@ -178,6 +194,20 @@ impl Hooks for Fixture {
                 }
                 host.block_entity_sync(*pos);
                 Ok("Fixture sync-control update queued.")
+            } else if rollback {
+                let expected = probe(host, level, *pos)?;
+                rollback::try_public_moves(host, level, *pos, expected)?;
+                if probe(host, level, *pos)? != expected {
+                    return Err("target changed after the rollback probe".into());
+                }
+                Ok(match expected {
+                    Expected::Private => {
+                        "PASS: public Lootr moves refused or unavailable on all faces"
+                    }
+                    Expected::VanillaControl => {
+                        "PASS: ordinary control accepted moves inside transactions and rolled them back"
+                    }
+                })
             } else {
                 probe(host, level, *pos).map(|expected| match expected {
                     Expected::Private => "PASS: no shared Lootr storage on any face",
@@ -262,5 +292,96 @@ mod tests {
                 .slots[3],
             Some(stack)
         );
+    }
+
+    #[test]
+    fn real_sdk_handlers_abort_control_moves_and_refuse_private_moves() {
+        let mut host = FakeHost::new();
+        let diamond = Identifier::parse("minecraft:diamond").unwrap();
+        let emerald = Identifier::parse("minecraft:emerald").unwrap();
+        host.registries
+            .resolve_items([diamond.clone(), emerald])
+            .unwrap();
+        host.registries.item_component(
+            "minecraft:diamond",
+            "minecraft:max_stack_size",
+            Tag::Int(64),
+        );
+        let mut before = vec![None; 27];
+        before[3] = Some(ItemStack::of(host.item_key(&diamond).unwrap()));
+        let control = [5, 64, 5];
+        let private = [7, 64, 5];
+        host.level
+            .block_entity(control)
+            .with_items(27)
+            .items
+            .as_mut()
+            .unwrap()
+            .slots = before.clone();
+        host.level.block_entity(private).with_items(0);
+        let level = host.level.level();
+        assert_eq!(
+            rollback::try_public_moves(&mut host, level, private, Expected::Private),
+            Ok(())
+        );
+        assert!(rollback::try_public_moves(&mut host, level, control, Expected::Private).is_err());
+        assert_eq!(
+            rollback::try_public_moves(&mut host, level, control, Expected::VanillaControl),
+            Ok(())
+        );
+        assert_eq!(
+            host.level
+                .block_entity_at(control)
+                .unwrap()
+                .items
+                .as_ref()
+                .unwrap()
+                .slots,
+            before
+        );
+        assert!(
+            host.level
+                .block_entity_at(private)
+                .unwrap()
+                .items
+                .as_ref()
+                .unwrap()
+                .slots
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn write_probe_refuses_unprivileged_calls_and_operator_calls_outside_test_mode() {
+        use api::{CommandArgument, CommandInvocation, CommandSource, PermissionLevel};
+        let mut host = FakeHost::new();
+        let command = CommandInvocation::new(
+            vec!["lootr-storage-rollback".into()],
+            vec![CommandArgument::new(
+                "pos".into(),
+                CommandArgumentValue::BlockPos([0, 64, 0]),
+            )],
+            host.level.level().dimension(),
+            [0.0, 64.0, 0.0],
+        );
+        let fixture = Fixture::default();
+        for (permission, expected) in [
+            (PermissionLevel::All, "FAIL: operator level 2 required"),
+            (
+                PermissionLevel::Gamemasters,
+                "FAIL: the rollback probe requires --game-tests in a disposable instance",
+            ),
+        ] {
+            let result = fixture.run_mod_command(
+                &mut host,
+                &mut RunModCommandEvent {
+                    source: &CommandSource::Console { permission },
+                    command: &command,
+                    cancelled: false,
+                },
+            );
+            assert!(matches!(result, Flow::Cancel));
+            assert_eq!(host.commands.feedback.pop(), Some(Text::literal(expected)));
+        }
     }
 }

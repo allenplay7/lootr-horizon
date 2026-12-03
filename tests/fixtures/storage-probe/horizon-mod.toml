@@ -1,7 +1,7 @@
 id = "lootr_storage_probe"
 name = "Lootr storage probe"
 version = "0.1.0"
-description = "Read-only third-party integration fixture for disposable Lootr worlds."
+description = "Third-party storage and sync fixture for disposable Lootr worlds."
 authors = ["allenplay7"]
 api = "0.2"
 side = "both"

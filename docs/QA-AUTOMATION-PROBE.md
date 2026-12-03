@@ -1,7 +1,7 @@
 # Third-party storage probe
 
 The probe is a separate test mod. It does not register or change Lootr blocks,
-read claims, move items, or ship in the Lootr release. Use it only with an
+read claims, commit item moves, or ship in the Lootr release. Use it only with an
 isolated Horizon 26.3 fixture at the revision in [the manifest](../horizon-mod.toml).
 
 ```powershell
@@ -21,6 +21,34 @@ the item types, UUIDs, or inventory contents.
   loot table**, containing one diamond and nothing else. It must expose 27
   slots and one shared item through the two public capability paths. This
   prevents an unavailable backend from looking like successful isolation.
+
+### Observe attempted moves and rollback
+
+Launch the disposable fixture with `--game-tests` to enable the separate
+level-2 `/lootr-storage-rollback <pos>` command. The ordinary storage and
+packet read probes do not require that option. Do not enable this write
+probe in a world you intend to keep.
+
+1. Run it on the single ordinary chest with one plain diamond and no pending
+   loot table. For both `ITEMS` and `STORAGE` on every face and unsided, the
+   probe must see one item extracted or inserted **inside** an aborted
+   transaction and exactly the original quantity after the abort. It tests
+   extraction and insertion in separate transactions. A handler that
+   only reports success without moving anything does not pass.
+2. Run it while each Lootr type contains a full one-emerald claim for A and
+   a depleted claim for B. Where there is an exported handler, the probe
+   attempts to extract an emerald and insert a diamond. Every write must
+   move zero items, and the ordinary read-only checks must still pass
+   afterward. An absent handler is accepted only on Lootr, not on the
+   ordinary control.
+3. Recheck the actual owners' menus and item counts. No owner should have
+   a diamond in their claim, A's emerald must still be there, and B's claim
+   must stay empty. Repeat after saving and restarting the disposable host.
+   Also check that a non-operator is denied, and that even an operator is
+   denied if the host is restarted without game-test mode.
+
+The fixture trusts the pinned SDK's transaction rollback for public item
+storage. It is not a way to run arbitrary third-party handlers on real saves.
 
 ## Disposable multiplayer check
 

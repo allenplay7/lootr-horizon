@@ -899,10 +899,42 @@ fn fixture_files(root: &Path, dir: &Path, files: &mut BTreeMap<PathBuf, Vec<u8>>
     }
 }
 
+fn fixture_game_time(world: &Path) -> i64 {
+    let level = saved(world, &world.join("level.dat")).unwrap();
+    let Some(Tag::Long(time)) = level.get("Data").unwrap().get("Time") else {
+        panic!("missing fixture world clock");
+    };
+    *time
+}
+
+fn upstream_fixture_deadline(world: &Path, kind: &str, id: u128) -> i64 {
+    let bucket = format!("{:02x}", id >> 120);
+    let path = world.join(format!("data/lootr/ticking/{kind}/{bucket}.dat"));
+    let root = saved(world, &path).unwrap();
+    let data = root.get("data").unwrap();
+    let rows = list(data, "result").unwrap();
+    assert_eq!(rows.len(), 1, "fixture should write one real {kind} record");
+    assert_eq!(
+        uuid(rows[0].get("id")),
+        Ok(id),
+        "timer must match the source holder"
+    );
+    let Some(Tag::Long(at)) = rows[0].get("value") else {
+        panic!("expected upstream's long deadline");
+    };
+    assert!(*at >= 0, "active timer cannot be a cleared record");
+    *at
+}
+
 #[test]
 #[ignore = "requires the opt-in upstream Java GameTest harness and pinned DataFixer"]
 fn upstream_java_gametest_then_lootr_overlay() {
     let source = PathBuf::from(std::env::var_os("LOOTR_JAVA_FIXTURE").unwrap());
+    let with_timers = match std::env::var("LOOTR_FIXTURE_TIMERS").as_deref() {
+        Ok("yes") => true,
+        Ok("no") => false,
+        _ => panic!("fixture generator must set its timer mode"),
+    };
     let owner_key = |variable| {
         let raw = std::env::var(variable).unwrap();
         let id = u128::from_str_radix(&raw, 16).unwrap();
@@ -965,6 +997,30 @@ fn upstream_java_gametest_then_lootr_overlay() {
     assert_eq!(string(entity, "id").unwrap(), "lootr:personal_loot");
     assert_eq!(entity.get("lootr_table_seed"), Some(&Tag::Long(SEED)));
     assert!(entity.get("Items").is_none());
+    if with_timers {
+        let original_holder = block_entity(&original, pos).unwrap();
+        let id = uuid(original_holder.get("LootrId")).unwrap();
+        let source_clock = fixture_game_time(&source);
+        let destination_clock = fixture_game_time(&upgraded.0);
+        let refresh = upstream_fixture_deadline(&source, "refresh", id) - source_clock;
+        let decay = upstream_fixture_deadline(&source, "decay", id) - source_clock;
+        assert!(
+            (1..=1200).contains(&refresh),
+            "expected future refresh, got {refresh}"
+        );
+        assert!(decay <= 0, "expected a due decay, got {decay}");
+        assert_eq!(
+            entity.get("lootr_refresh_at"),
+            Some(&Tag::Long(destination_clock + refresh))
+        );
+        assert_eq!(
+            entity.get("lootr_decay_at"),
+            Some(&Tag::Long(destination_clock))
+        );
+    } else {
+        assert!(entity.get("lootr_refresh_at").is_none());
+        assert!(entity.get("lootr_decay_at").is_none());
+    }
     let Tag::Compound(fields) = entity else {
         panic!("expected migrated block entity");
     };

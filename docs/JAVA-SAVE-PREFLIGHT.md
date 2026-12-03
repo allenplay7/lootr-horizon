@@ -263,6 +263,36 @@ teleport both test players near the chests in the Overworld if needed.
 The export and these expected results do not substitute for running those
 checks on two installed Horizon clients.
 
+### Optional upstream timer fixture
+
+Add `--fixture-timers` to the GameTest command to have upstream Java Lootr
+write a refresh 1,200 ticks in the future and a decay due at its current
+Overworld game time. The default fixture still has no timers. The Rust check
+reads the actual Java bucket files, confirms the records match the holder,
+then checks the exact remaining refresh ticks and due decay against the
+stopped Horizon clock. It still verifies both private inventories and the
+ordinary chest. The export identifies the timer case in `fixture.json`.
+
+To check the deadlines in an installed host, start from two separate copies
+of the **stopped** timed export, with the same two fixture identities. Set
+the world-specific Lootr settings before either copy is opened.
+
+1. With refresh enabled and decay disabled, record the migrated refresh
+   deadline. Before it is due, the depleted claim stays empty and the other
+   owner still sees their saved items. Wait to the existing deadline without
+   rescheduling it. Both owners can then roll a new private claim once.
+   The previous stocked items must not appear in anybody else's claim or
+   as drops. Save, restart, and check that each newly depleted claim stays
+   empty before the next refresh deadline.
+2. With decay enabled and refresh disabled, load the chest's chunk and let
+   it tick. The saved decay is already due, so the chest should disappear
+   without spilling either player's items. Save and restart. The chest must
+   remain absent and the neighboring vanilla chest still contains both
+   iron ingots.
+
+The timed export checks offline conversion only. Neither branch of the
+installed test is complete until it has been observed in Horizon.
+
 ### Remaining live validation
 
 For live validation, create a fresh 1.21.1 world with upstream Lootr at the

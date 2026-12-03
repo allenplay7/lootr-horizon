@@ -16,6 +16,7 @@ import net.minecraft.class_6302;
 import net.minecraft.class_7924;
 import net.minecraft.class_9304;
 import noobanidus.mods.lootr.common.api.LootrAPI;
+import noobanidus.mods.lootr.common.api.data.NewTickingData;
 import noobanidus.mods.lootr.common.api.registry.LootrRegistry;
 import noobanidus.mods.lootr.common.block.entity.LootrChestBlockEntity;
 
@@ -57,7 +58,14 @@ public final class JavaLootrFixture implements FabricGameTest {
         test.method_35984(neighbor, class_2246.field_10034);
         var ordinary = (class_2595)test.method_36014(neighbor);
         ordinary.method_5447(3, new class_1799(class_1802.field_8620, 2));
-        test.method_35943().method_8503().method_39218(true, true, true);
+        var server = test.method_35943().method_8503();
+        if (Boolean.getBoolean("lootr.fixture.timers")) {
+            // Write the real upstream bucket format against the Overworld clock.
+            // A zero delay is a due record, not the -1 cleared-timer marker.
+            NewTickingData.getRefreshData().setCompletesIn(server, chest.getInfoUUID(), 1200);
+            NewTickingData.getDecayData().setCompletesIn(server, chest.getInfoUUID(), 0);
+        }
+        server.method_39218(true, true, true);
         System.out.printf("LOOTR_FIXTURE_POS=%d,%d,%d%n",
             saved.method_10263(), saved.method_10264(), saved.method_10260());
         test.method_36036();

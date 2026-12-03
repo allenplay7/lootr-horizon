@@ -48,7 +48,7 @@ def provision(inputs, root):
         shutil.copyfile(inputs / name, root / "mods" / name)
 
 
-def generate(inputs, root, owners):
+def generate(inputs, root, owners, with_timers=False):
     provision(inputs, root)
     fixtures = ROOT / "tools/save-preflight/fixtures"
     java = ["java", "-Xmx2G"]
@@ -74,7 +74,8 @@ def generate(inputs, root, owners):
     world = root / "lootr-generated"
     result = subprocess.run(
         [*java, "-Dfabric-api.gametest=true", f"-Dlootr.fixture.empty={owners[0]}",
-         f"-Dlootr.fixture.stocked={owners[1]}", "-jar", LAUNCHER, "--world", world.name, "nogui"],
+         f"-Dlootr.fixture.stocked={owners[1]}", f"-Dlootr.fixture.timers={str(with_timers).lower()}",
+         "-jar", LAUNCHER, "--world", world.name, "nogui"],
         cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
         encoding="utf-8", errors="replace", timeout=180,
     )

@@ -40,7 +40,7 @@ def host_patches(horizon):
     return "\n".join(lines) + "\n"
 
 
-def check(horizon, java_inputs, fixture_export=None, fixture_owners=None):
+def check(horizon, java_inputs, fixture_export=None, fixture_owners=None, fixture_timers=False):
     actual = run(["git", "rev-parse", "HEAD"], horizon, capture_output=True, text=True)
     if actual.stdout.strip() != REV:
         raise SystemExit("Horizon source must be at the repository's pinned revision")
@@ -94,11 +94,12 @@ def check(horizon, java_inputs, fixture_export=None, fixture_owners=None):
             from java_save_fixture import OFFLINE_NAMES, default_owners, generate
 
             owners = fixture_owners or default_owners()
-            world, pos = generate(java_inputs, root / "java-game-test", owners)
+            world, pos = generate(java_inputs, root / "java-game-test", owners, fixture_timers)
             checked = root / "checked-world"
             env.update(LOOTR_JAVA_FIXTURE=str(world), LOOTR_JAVA_FIXTURE_POS=pos,
                        LOOTR_FIXTURE_EMPTY=owners[0].hex, LOOTR_FIXTURE_STOCKED=owners[1].hex,
-                       LOOTR_FIXTURE_CHECKED_WORLD=str(checked))
+                       LOOTR_FIXTURE_CHECKED_WORLD=str(checked),
+                       LOOTR_FIXTURE_TIMERS="yes" if fixture_timers else "no")
             run(
                 [*cargo, "test", "--locked", "--manifest-path", str(preflight),
                  "upstream_java_gametest_then_lootr_overlay", "--", "--ignored", "--nocapture"],
@@ -115,6 +116,8 @@ def check(horizon, java_inputs, fixture_export=None, fixture_owners=None):
                     "vanilla_chest": [x + (-1 if x & 15 == 15 else 1), y, z],
                     "owners": {"depleted": str(owners[0]), "pickaxe": str(owners[1])},
                     "offline_names": list(OFFLINE_NAMES) if fixture_owners is None else None,
+                    "timers": {"refresh_initial_delay_ticks": 1200, "decay_due": True}
+                    if fixture_timers else None,
                 }
                 fixture_export.mkdir()  # Exclusive. Never merge into an existing world.
                 shutil.copytree(checked, fixture_export / "test-world")
@@ -132,12 +135,14 @@ if __name__ == "__main__":
                         help="a new directory in which to retain the verified disposable Horizon world")
     parser.add_argument("--fixture-owners", type=UUID, nargs=2, metavar=("DEPLETED", "PICKAXE"),
                         help="two distinct disposable-test owner UUIDs, in that order")
+    parser.add_argument("--fixture-timers", action="store_true",
+                        help="add an upstream future refresh and a due decay to the fixture")
     args = parser.parse_args()
-    if (args.export_fixture or args.fixture_owners) and not args.java_fixture_inputs:
-        parser.error("--export-fixture and --fixture-owners require --java-fixture-inputs")
+    if (args.export_fixture or args.fixture_owners or args.fixture_timers) and not args.java_fixture_inputs:
+        parser.error("--export-fixture, --fixture-owners and --fixture-timers require --java-fixture-inputs")
     if args.fixture_owners and (len(set(args.fixture_owners)) != 2 or any(not u.int for u in args.fixture_owners)):
         parser.error("fixture owners must be distinct non-nil UUIDs")
     if args.export_fixture and (args.export_fixture.exists() or args.export_fixture.is_symlink()):
         parser.error("the fixture export directory already exists")
     check(args.horizon_source.resolve(strict=True), args.java_fixture_inputs,
-          args.export_fixture, args.fixture_owners)
+          args.export_fixture, args.fixture_owners, args.fixture_timers)

@@ -36,6 +36,8 @@ The same candidate and Horizon build should be installed on both clients. Copy t
    advancements. B takes the emerald and tries the empty slot again. Neither player may
    gain a second emerald from this chest. Stop and restart the server with menus closed.
    Verify both players' advancements, items and empty claims persist with no repeat toast.
+   Repeat with the roles swapped on a separate chest to check that slot updates reach
+   both the integrated host and the remote guest.
 
 ## Verify the mapping and vanilla controls
 
@@ -134,8 +136,13 @@ normal player advancement data. Logout, reset, and refresh do not clear advancem
 progress. The trigger does not send a claim inventory or a player's UUID.
 The first-open marker is separate from the saved claim and remains when
 loot is reset or refreshed. A fresh roll is saved with credit pending. A
-refused menu leaves the same roll and pending credit for the next successful
-open. The mod saves the completed marker before asking the host to award the
+refused menu or slot update leaves the same roll and pending credit for
+the next successful open. The new window starts without private items.
+After the prior window's close hooks return, Lootr checks the current
+container generation and sends only the opening player's current saved
+slots. A claim reset before this check closes the empty window without
+publishing the invalidated inventory or awarding progress. The mod saves
+the completed marker before asking the host to award the
 statistic, so a retry cannot count twice. This sequence is covered by the
 Rust save-state tests. A legacy claim is recorded without award on reopen,
 reset or refresh. If an older build destroyed the claim before the upgrade,

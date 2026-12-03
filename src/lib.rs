@@ -865,9 +865,7 @@ fn open(
     };
     let table = storage::table(&data, storage::TABLE).ok_or(())?;
     let claimed = storage::has_inventory(&data, player);
-    let slots = if claimed {
-        storage::read_inventory(host, &data, player)?
-    } else {
+    if !claimed {
         let stacks = container
             .level
             .roll_loot(host, &table, center(container.pos), None, None)
@@ -877,15 +875,13 @@ fn open(
             stacks.into_iter().take(storage::SLOTS).map(Some).collect();
         slots.resize_with(storage::SLOTS, || None);
         storage::set_inventory(host, &mut data, player, &slots)?;
-        slots
-    };
+    }
     let title = match data.get(&storage::TITLE.into()) {
         Some(Tag::String(title)) => title.to_string_lossy(),
         _ => "Personal Loot".into(),
     };
     let generation = lifecycle::generation(&data);
     let history_changed = storage::prepare_open_history(&mut data, player, claimed);
-    let pending = storage::pending_first_open(&data, player);
     // Keep a single roll even if the SDK refuses to open a window. Its saved
     // first-open credit is pending, so retrying cannot reroll or lose credit.
     if changed || !claimed || history_changed {
@@ -896,25 +892,43 @@ fn open(
             player,
             3,
             Text::literal(title),
-            slots,
+            // Replacing a window runs its close hooks before the host opens
+            // the next one. Do not send the earlier snapshot across that gap.
+            Vec::new(),
             MenuReplace::CloseFirst,
         )
         .map_err(|_| ())?
     else {
         return Ok(OpenOutcome::Unavailable(None));
     };
-    let count_first_open = if pending {
-        // Closing a previous menu during open can call other hooks. Re-read
-        // the saved data instead of writing the earlier snapshot back.
-        match finish_open_credit(host, container, player, generation) {
-            Ok(count) => count,
-            Err(()) => {
-                host.close_menu(player);
+    let published = (|| {
+        let current = container.entity.data(host).ok_or(())?;
+        let credit = finish_open(host, current, player, generation, |host, slots| {
+            if !host
+                .player(player)
+                .is_some_and(|player| container.still_reachable(host, player))
+            {
                 return Err(());
             }
+            // The host refuses this update if a hook already replaced the window.
+            host.menu_set_items(player, window, slots).map_err(|_| ())
+        })?;
+        if let Some(data) = credit {
+            storage::replace(host, container.entity, data)?;
+            Ok(true)
+        } else {
+            Ok(false)
         }
-    } else {
-        false
+    })();
+    let count_first_open = match published {
+        Ok(credited) => credited,
+        Err(()) => {
+            // Do not close a different menu that took this window's place.
+            if host.menu(player, window).is_some() {
+                host.close_menu(player);
+            }
+            return Err(());
+        }
     };
     Ok(OpenOutcome::Opened(OpenedMenu {
         window,
@@ -924,21 +938,115 @@ fn open(
     }))
 }
 
-fn finish_open_credit(
+fn finish_open(
     host: &mut dyn ServerHost,
-    container: Container,
+    mut current: api::Compound,
     player: u128,
     generation: i64,
-) -> Result<bool, ()> {
-    let mut current = container.entity.data(host).ok_or(())?;
-    if lifecycle::generation(&current) != generation || !storage::has_inventory(&current, player) {
+    send: impl FnOnce(&mut dyn ServerHost, Vec<Option<ItemStack>>) -> Result<(), ()>,
+) -> Result<Option<api::Compound>, ()> {
+    if lifecycle::generation(&current) != generation {
         return Err(());
     }
-    let credited = storage::complete_first_open(&mut current, player);
-    if credited {
-        storage::replace(host, container.entity, current)?;
+    // Read the actual saved claim after open, even for previously accounted
+    // owners. A reset can remove their inventory without changing generation.
+    let slots = storage::read_inventory(host, &current, player)?;
+    send(host, slots)?;
+    Ok(storage::complete_first_open(&mut current, player).then_some(current))
+}
+
+#[cfg(test)]
+mod open_publication_tests {
+    use super::*;
+    use api::prelude::ItemsHost;
+    use api::testing::FakeHost;
+
+    const OWNER: u128 = 11;
+    const OTHER: u128 = 22;
+
+    #[test]
+    fn replacement_menu_cannot_publish_a_reset_legacy_claim_or_an_old_generation() {
+        let mut host = FakeHost::new();
+        let mut data = api::Compound::new();
+        storage::set_inventory(&host, &mut data, OWNER, &[]).unwrap();
+        storage::set_inventory(&host, &mut data, OTHER, &[]).unwrap();
+        assert!(storage::prepare_open_history(&mut data, OWNER, true));
+        assert!(storage::prepare_open_history(&mut data, OTHER, false));
+        let generation = lifecycle::generation(&data);
+
+        // A close hook ran after open prepared an already-accounted claim.
+        // Resetting just this owner does not change the container generation.
+        assert!(storage::remove_inventory(&mut data, OWNER));
+        assert_eq!(
+            finish_open(&mut host, data.clone(), OWNER, generation, |_, _| {
+                panic!("invalidated claim was sent to the window")
+            }),
+            Err(())
+        );
+        assert!(storage::pending_first_open(&data, OTHER));
+
+        lifecycle::advance_generation(&mut data);
+        assert_eq!(
+            finish_open(&mut host, data, OTHER, generation, |_, _| {
+                panic!("claim from an old generation was sent to the window")
+            }),
+            Err(())
+        );
     }
-    Ok(credited)
+
+    #[test]
+    fn refused_slot_sync_preserves_saved_credit_until_an_accepted_owner_only_update() {
+        let mut host = FakeHost::new();
+        let emerald = api::Identifier::parse("minecraft:emerald").unwrap();
+        let diamond = api::Identifier::parse("minecraft:diamond").unwrap();
+        host.registries
+            .resolve_items([emerald.clone(), diamond.clone()])
+            .unwrap();
+        let mut data = api::Compound::new();
+        let owner_stack = ItemStack::of(host.item_key(&emerald).unwrap());
+        let other_stack = ItemStack::of(host.item_key(&diamond).unwrap());
+        // The current save differs from the view prepared before switching
+        // windows. Only the current slot contents may reach the new window.
+        let mut owner_slots = vec![None; storage::SLOTS];
+        owner_slots[9] = Some(owner_stack);
+        storage::set_inventory(&host, &mut data, OWNER, &owner_slots).unwrap();
+        storage::set_inventory(&host, &mut data, OTHER, &[Some(other_stack)]).unwrap();
+        assert!(storage::prepare_open_history(&mut data, OWNER, false));
+        let generation = lifecycle::generation(&data);
+
+        let check_slots = |host: &mut dyn ServerHost, slots: Vec<Option<ItemStack>>| {
+            assert_eq!(slots.len(), storage::SLOTS);
+            assert_eq!(slots.iter().flatten().count(), 1);
+            let item = slots[9].as_ref().unwrap();
+            assert_eq!(item.item(), host.item_key(&emerald).unwrap());
+            assert_eq!(item.count(), 1);
+        };
+        assert_eq!(
+            finish_open(&mut host, data.clone(), OWNER, generation, |host, slots| {
+                check_slots(host, slots);
+                Err(())
+            }),
+            Err(())
+        );
+
+        let accept = |host: &mut dyn ServerHost, slots| {
+            check_slots(host, slots);
+            Ok(())
+        };
+        let saved = finish_open(&mut host, data, OWNER, generation, accept)
+            .unwrap()
+            .expect("accepted first update persists credit");
+        assert_eq!(
+            finish_open(&mut host, saved.clone(), OWNER, generation, accept),
+            Ok(None)
+        );
+        assert!(!storage::pending_first_open(&saved, OWNER));
+        let other = storage::read_inventory(&host, &saved, OTHER).unwrap();
+        assert_eq!(
+            other[0].as_ref().unwrap().item(),
+            host.item_key(&diamond).unwrap()
+        );
+    }
 }
 
 #[cfg(test)]

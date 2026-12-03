@@ -134,8 +134,8 @@ no destination equivalent. No block changes are applied.
 The fixture writer does not resolve the proposed state or items in a live
 registry. Applying the full Java item data upgrades, handling unsupported
 containers or owner keys, verifying holder preservation on an actual
-Java-generated world, and checking settings and timers in game are
-outstanding. [#4](https://github.com/allenplay7/lootr-horizon/issues/4)
+Java-generated world beyond the narrow fixture below, and checking settings
+and timers in game are outstanding. [#4](https://github.com/allenplay7/lootr-horizon/issues/4)
 stays open until the full path and real game verification exist.
 
 ## Disposable verification fixture
@@ -171,6 +171,41 @@ python tools/check_pinned_upgrade.py "C:\Path\To\Pinned Horizon Source"
 The offline executable reports whether Horizon's optional resource tables
 were available. A pass without them only covers the tested holder and item,
 not asset-table fixes for all Java items or loading a world in the host.
+
+### Reproduce with an upstream Java save
+
+The opt-in GameTest generates a world with the published Java Lootr Fabric
+`1.11.38.127` build on Minecraft Java 1.21.1. This is a compatibility sample,
+not a build of the reference source revision `1.11.38.128` documented above.
+It uses Lootr's private-inventory API to create a depleted claim and a
+second claim with a damaged pickaxe. An ordinary chest beside it holds two
+iron ingots. Java and Lootr write the save normally and stop before the
+Horizon DataFixer copies and upgrades it. The Rust test checks the signed
+seed, the exact private stacks, unchanged vanilla storage, and byte-for-byte
+preservation of both overlay inputs. It does not simulate real players
+opening menus or load the result into Horizon.
+
+Use a Java 21 JDK and a folder containing just these six fixture JARs.
+The harness checks their SHA-256 values before loading them. The Fabric
+bootstrap may fetch its loader dependencies on first use.
+
+| File | Source |
+| --- | --- |
+| `server.jar` | [Minecraft Java 1.21.1 server](https://piston-data.mojang.com/v1/objects/59353fb40c36d304f2035d51e7d6e6baa98dc05c/server.jar) |
+| `fabric-server.jar` | [Fabric loader 0.17.0 installer 1.1.0 launcher](https://meta.fabricmc.net/v2/versions/loader/1.21.1/0.17.0/1.1.0/server/jar), saved under this filename |
+| `lootr-fabric-1.21.1-1.11.38.127.jar` | [Published Lootr mod](https://modrinth.com/mod/lootr/version/nar56EsW) |
+| `cloth-config-15.0.140-fabric.jar` | [Cloth Config API](https://modrinth.com/mod/cloth-config/version/HpMb5wGb) |
+| `fabric-api-0.116.18+1.21.1.jar` | [Fabric API Maven artifact](https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/0.116.18%2B1.21.1/fabric-api-0.116.18%2B1.21.1.jar) |
+| `fabric-gametest-api-v1-2.0.5+1bb677a619.jar` | [Fabric GameTest API Maven artifact](https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-gametest-api-v1/2.0.5%2B1bb677a619/fabric-gametest-api-v1-2.0.5%2B1bb677a619.jar) |
+
+```powershell
+python tools/check_pinned_upgrade.py "C:\Path\To\Pinned Horizon Source" --java-fixture-inputs "C:\Fixtures\Java Fixture Jars"
+```
+
+The harness takes binaries and pinned source, not a save. It cleans up the
+generated world and its copies when it exits.
+
+### Remaining live validation
 
 For live validation, create a fresh 1.21.1 world with upstream Lootr at the
 reference revision. Open a table-backed Lootr chest with two distinct players,

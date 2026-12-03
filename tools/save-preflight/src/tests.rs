@@ -3,7 +3,8 @@ use flate2::{
     Compression,
     write::{GzEncoder, ZlibEncoder},
 };
-use horizon_core::nbt::{NamedTag, write_named};
+use horizon_core::nbt::{Compound, NamedTag, write_named};
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 const ID: u128 = 0xf001_0000_0000_0000_0000_0000_0000_0001;
@@ -689,6 +690,115 @@ fn pinned_offline_datafix_then_lootr_overlay() {
             || string(before_overlay, "id") == Ok("minecraft:stone".into())
     );
     assert_eq!(block_state::at(&patched, neighbor).unwrap(), before_overlay);
+}
+
+fn fixture_files(root: &Path, dir: &Path, files: &mut BTreeMap<PathBuf, Vec<u8>>) {
+    for entry in fs::read_dir(dir).unwrap() {
+        let entry = entry.unwrap();
+        let path = entry.path();
+        let kind = entry.file_type().unwrap();
+        if kind.is_dir() {
+            fixture_files(root, &path, files);
+        } else {
+            assert!(kind.is_file(), "unexpected fixture file type");
+            files.insert(
+                path.strip_prefix(root).unwrap().into(),
+                fs::read(&path).unwrap(),
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires the opt-in upstream Java GameTest harness and pinned DataFixer"]
+fn upstream_java_gametest_then_lootr_overlay() {
+    let source = PathBuf::from(std::env::var_os("LOOTR_JAVA_FIXTURE").unwrap());
+    let pos: [i32; 3] = std::env::var("LOOTR_JAVA_FIXTURE_POS")
+        .unwrap()
+        .split(',')
+        .map(|part| part.parse().unwrap())
+        .collect::<Vec<_>>()
+        .try_into()
+        .unwrap();
+    let dx = if pos[0] & 15 == 15 { -1 } else { 1 };
+    let neighbor = [pos[0] + dx, pos[1], pos[2]];
+    let dimension = "minecraft:overworld";
+    let mut before = BTreeMap::new();
+    fixture_files(&source, &source, &mut before);
+    let upgraded = Scratch::new();
+    for (name, bytes) in &before {
+        let dest = upgraded.0.join(name);
+        fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        fs::write(dest, bytes).unwrap();
+    }
+    let result = std::process::Command::new(std::env::var_os("LOOTR_FIXTURE_DATAFIXER").unwrap())
+        .arg(&upgraded.0)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    println!("{}", String::from_utf8_lossy(&result.stdout));
+
+    let mut fixed = BTreeMap::new();
+    fixture_files(&upgraded.0, &upgraded.0, &mut fixed);
+    let scratch = Scratch::new();
+    let output = scratch.0.join("overlay");
+    let mut report = Vec::new();
+    let completed = build_region_overlay(&source, &upgraded.0, &output, &mut report);
+    assert_eq!(completed, Ok(true), "{}", String::from_utf8_lossy(&report));
+    let (region, index) = region::upgraded_address(dimension, pos).unwrap();
+    assert_eq!(
+        region::upgraded_address(dimension, neighbor).unwrap(),
+        (region.clone(), index)
+    );
+    let read = |root: &Path| {
+        region::Region::open(&root.canonicalize().unwrap(), &root.join(&region))
+            .unwrap()
+            .chunk_version(index, horizon_core::version::DATA_VERSION)
+            .unwrap()
+    };
+    let original = read(&upgraded.0);
+    let patched = read(&output);
+    let entity = block_entity(&patched, pos).unwrap();
+    assert_eq!(string(entity, "id").unwrap(), "lootr:personal_loot");
+    assert_eq!(entity.get("lootr_table_seed"), Some(&Tag::Long(SEED)));
+    assert!(entity.get("Items").is_none());
+    let owner_key = |id| format!("lootr_player_{id:032x}");
+    assert_eq!(
+        entity.get(&owner_key(11)),
+        Some(&Tag::Compound(Compound::new()))
+    );
+    let Some(Tag::Compound(items)) = entity.get(&owner_key(22)) else {
+        panic!("missing second claim");
+    };
+    assert_eq!(items.len(), 1);
+    let stack = items.get(&"7".into()).unwrap();
+    assert_eq!(string(stack, "id").unwrap(), "minecraft:diamond_pickaxe");
+    assert_eq!(int(stack, "count"), Ok(1));
+    assert_eq!(
+        int(stack.get("components").unwrap(), "minecraft:damage"),
+        Ok(37)
+    );
+    assert_eq!(
+        block_state::at(&patched, neighbor).unwrap(),
+        block_state::at(&original, neighbor).unwrap()
+    );
+    let ordinary = block_entity(&patched, neighbor).unwrap();
+    assert_eq!(ordinary, block_entity(&original, neighbor).unwrap());
+    let items = list(ordinary, "Items").unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(string(&items[0], "id").unwrap(), "minecraft:iron_ingot");
+    assert_eq!(int(&items[0], "count"), Ok(2));
+
+    let mut after = BTreeMap::new();
+    fixture_files(&source, &source, &mut after);
+    assert!(before == after, "overlay changed the Java input files");
+    after.clear();
+    fixture_files(&upgraded.0, &upgraded.0, &mut after);
+    assert!(fixed == after, "overlay changed the fixed input files");
 }
 
 #[test]

@@ -39,7 +39,7 @@ def host_patches(horizon):
     return "\n".join(lines) + "\n"
 
 
-def check(horizon):
+def check(horizon, java_inputs):
     actual = run(["git", "rev-parse", "HEAD"], horizon, capture_output=True, text=True)
     if actual.stdout.strip() != REV:
         raise SystemExit("Horizon source must be at the repository's pinned revision")
@@ -87,9 +87,22 @@ def check(horizon):
              "pinned_offline_datafix_then_lootr_overlay", "--", "--ignored", "--nocapture"],
             ROOT, env=env,
         )
+        if java_inputs is not None:
+            from java_save_fixture import generate
+
+            world, pos = generate(java_inputs, root / "java-game-test")
+            env.update(LOOTR_JAVA_FIXTURE=str(world), LOOTR_JAVA_FIXTURE_POS=pos)
+            run(
+                [*cargo, "test", "--locked", "--manifest-path", str(preflight),
+                 "upstream_java_gametest_then_lootr_overlay", "--", "--ignored", "--nocapture"],
+                ROOT, env=env,
+            )
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("horizon_source", type=Path, help="a clean checkout of the pinned Horizon source")
-    check(parser.parse_args().horizon_source.resolve(strict=True))
+    parser.add_argument("--java-fixture-inputs", type=Path,
+                        help="directory of the six documented Java fixture JARs, never a save")
+    args = parser.parse_args()
+    check(args.horizon_source.resolve(strict=True), args.java_fixture_inputs)

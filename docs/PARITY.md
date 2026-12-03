@@ -29,7 +29,7 @@ This matrix describes v0.4.3 on Horizon revision `0b14f8acfd97fa2c750e42795249dc
 
 Player claims are saved in the Lootr block entity under player-specific keys. They are never part of the block's shared inventory. The mod declares a zero-slot `ModContainer` for every converted block so hoppers and item capability consumers have no slots to read or write. A player can take their own loot through the server-managed menu. Automation must not see unclaimed items or another player's claim. The comparator's fixed signal is public state and does not reveal the contents or claim status of any player.
 
-An ordinary vanilla container is unaffected until it converts on a player's first eligible open. A container that has already unpacked its loot table remains vanilla and retains its normal automation behavior. A converted block can be broken for an empty container, but its private contents are discarded.
+An ordinary vanilla container is unaffected until it converts on a player's first eligible open. A container that has already unpacked its loot table remains vanilla and retains its normal automation behavior. Breaking a converted block discards its private contents. The published v0.4.3 drop tables use an older condition format and can yield no container on 26.3. The [break fixture](QA-TRAPPED-MULTIPLAYER.md#restart-and-check-for-duplication) checks the corrected tables for exactly one empty vanilla container and no private loot.
 
 ## Integration checks
 

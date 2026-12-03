@@ -8,6 +8,8 @@ use api::{
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+#[cfg(test)]
+mod drop_table_tests;
 mod lifecycle;
 mod storage;
 

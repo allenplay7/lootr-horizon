@@ -113,6 +113,14 @@ disposable world, and rejoin with the same two UUIDs. Verify:
   it without taking anything, so it has two saved emeralds. Breaking it must drop neither of
   those emeralds. Each player should still own exactly the one emerald taken earlier.
 
+The published v0.4.3 tables used the pre-26.3 loot-condition shape. On the pinned
+host the converted block could be mined in Survival but yielded no chest, while
+an ordinary vanilla chest still dropped normally. The fixed tables use the same
+`condition.type` form as 26.3 vanilla. In a disposable world, also open and close
+an eligible chest, barrel, and shulker box without taking loot, then mine each
+one in Survival. Each must drop exactly one corresponding vanilla container and
+no private loot. Do not add a fallback drop to the fixture itself.
+
 Record the package SHA-256, Horizon revision, both player identities, the five measured power
 values, and the restart observations. If any step fails, preserve the disposable world and both
 clients' logs before trying a fix.

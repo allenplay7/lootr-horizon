@@ -884,30 +884,61 @@ fn open(
         _ => "Personal Loot".into(),
     };
     let generation = lifecycle::generation(&data);
-    let first_open = storage::remember_open(&mut data, player);
-    // Commit the marker with the claim before any statistic is awarded. A
-    // refused menu can't award progress, and later refresh/reset can't replay it.
-    if changed || !claimed || first_open {
+    let history_changed = storage::prepare_open_history(&mut data, player, claimed);
+    let pending = storage::pending_first_open(&data, player);
+    // Keep a single roll even if the SDK refuses to open a window. Its saved
+    // first-open credit is pending, so retrying cannot reroll or lose credit.
+    if changed || !claimed || history_changed {
         storage::replace(host, container.entity, data)?;
     }
-    host.open_menu(
-        player,
-        3,
-        Text::literal(title),
-        slots,
-        MenuReplace::CloseFirst,
-    )
-    .map(|window| {
-        window.map_or(OpenOutcome::Unavailable(None), |window| {
-            OpenOutcome::Opened(OpenedMenu {
-                window,
-                generation,
-                count_first_open: first_open && !claimed,
-                notice,
-            })
-        })
-    })
-    .map_err(|_| ())
+    let Some(window) = host
+        .open_menu(
+            player,
+            3,
+            Text::literal(title),
+            slots,
+            MenuReplace::CloseFirst,
+        )
+        .map_err(|_| ())?
+    else {
+        return Ok(OpenOutcome::Unavailable(None));
+    };
+    let count_first_open = if pending {
+        // Closing a previous menu during open can call other hooks. Re-read
+        // the saved data instead of writing the earlier snapshot back.
+        match finish_open_credit(host, container, player, generation) {
+            Ok(count) => count,
+            Err(()) => {
+                host.close_menu(player);
+                return Err(());
+            }
+        }
+    } else {
+        false
+    };
+    Ok(OpenOutcome::Opened(OpenedMenu {
+        window,
+        generation,
+        count_first_open,
+        notice,
+    }))
+}
+
+fn finish_open_credit(
+    host: &mut dyn ServerHost,
+    container: Container,
+    player: u128,
+    generation: i64,
+) -> Result<bool, ()> {
+    let mut current = container.entity.data(host).ok_or(())?;
+    if lifecycle::generation(&current) != generation || !storage::has_inventory(&current, player) {
+        return Err(());
+    }
+    let credited = storage::complete_first_open(&mut current, player);
+    if credited {
+        storage::replace(host, container.entity, current)?;
+    }
+    Ok(credited)
 }
 
 #[cfg(test)]

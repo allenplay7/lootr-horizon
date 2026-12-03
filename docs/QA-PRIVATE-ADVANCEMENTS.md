@@ -89,6 +89,13 @@ equivalent to zero for this observation. Do not display the scoreboard to guests
    no milestone before its threshold and no additional item, XP or reward
    when it fires. As an upgrade control, the existing depleted v0.4.3 claim
    in the first fixture grants its type advancement but does not add a count.
+5. In a fresh upgrade fixture, create two more claimed chests on v0.4.3.
+   After upgrading, reset A's claim by UUID at the first chest. Enable
+   refresh, run `lootr schedule-refresh` at the second chest and let it
+   expire, all before either chest has been
+   reopened on the candidate. Reopen each as A. The intentional fresh loot
+   is available once, but neither old claim adds to A's first-open count.
+   B's first opening of the same block still adds one if B never claimed it.
 
 ## Verify private timer feedback
 
@@ -126,11 +133,13 @@ installed advancement progress. The host saves and deduplicates completion using
 normal player advancement data. Logout, reset, and refresh do not clear advancement
 progress. The trigger does not send a claim inventory or a player's UUID.
 The first-open marker is separate from the saved claim and remains when
-loot is reset or refreshed. It is saved before awarding a statistic so a
-refused menu or failed feedback cannot award extra credit on retry. A legacy
-claim is remembered when reopened, not counted retroactively. If a legacy
-claim was discarded before the candidate ever observed it, the old save
-does not carry enough history to distinguish it from a first open.
+loot is reset or refreshed. A fresh roll is saved with credit pending. A
+refused menu leaves the same roll and pending credit for the next successful
+open. The mod saves the completed marker before asking the host to award the
+statistic, so a retry cannot count twice. This sequence is covered by the
+Rust save-state tests. A legacy claim is recorded without award on reopen,
+reset or refresh. If an older build destroyed the claim before the upgrade,
+its save does not carry enough history to distinguish it from a first open.
 Scores are normally per player. An operator who explicitly displays a
 stat-backed scoreboard can share the count, but it never shows anyone's
 inventory or identifies individual containers.

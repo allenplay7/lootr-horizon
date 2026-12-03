@@ -44,6 +44,56 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:wheat", 64),
 ];
 
+const ENCHANTED_BOOK: &str = "minecraft:enchanted_book";
+const STORED_ENCHANTMENTS: &str = "minecraft:stored_enchantments";
+
+// All built-in Java 1.21.1 enchantment IDs and max_level values agree with
+// 26.3's data pack. Do not guess about custom IDs or command-created levels.
+pub(super) const BOOK_ENCHANTMENT_LIMITS: &[(&str, i32)] = &[
+    ("aqua_affinity", 1),
+    ("bane_of_arthropods", 5),
+    ("binding_curse", 1),
+    ("blast_protection", 4),
+    ("breach", 4),
+    ("channeling", 1),
+    ("density", 5),
+    ("depth_strider", 3),
+    ("efficiency", 5),
+    ("feather_falling", 4),
+    ("fire_aspect", 2),
+    ("fire_protection", 4),
+    ("flame", 1),
+    ("fortune", 3),
+    ("frost_walker", 2),
+    ("impaling", 5),
+    ("infinity", 1),
+    ("knockback", 2),
+    ("looting", 3),
+    ("loyalty", 3),
+    ("luck_of_the_sea", 3),
+    ("lure", 3),
+    ("mending", 1),
+    ("multishot", 1),
+    ("piercing", 4),
+    ("power", 5),
+    ("projectile_protection", 4),
+    ("protection", 4),
+    ("punch", 2),
+    ("quick_charge", 3),
+    ("respiration", 3),
+    ("riptide", 3),
+    ("sharpness", 5),
+    ("silk_touch", 1),
+    ("smite", 5),
+    ("soul_speed", 3),
+    ("sweeping_edge", 3),
+    ("swift_sneak", 3),
+    ("thorns", 3),
+    ("unbreaking", 3),
+    ("vanishing_curse", 1),
+    ("wind_burst", 3),
+];
+
 pub(super) fn validate_block(block: &Tag) -> Result<()> {
     let Tag::Compound(fields) = block else {
         return Err("invalid source block entity".into());
@@ -192,7 +242,7 @@ impl Stage {
     }
 }
 
-/// Explicitly retain only stable, independently understood vanilla shapes.
+/// Explicitly retain only independently verified vanilla shapes.
 /// Everything else needs the pinned host's item DataFixer and registry check.
 pub(super) fn portable_stack(item: &Tag) -> Result<Tag> {
     let Tag::Compound(fields) = item else {
@@ -208,10 +258,14 @@ pub(super) fn portable_stack(item: &Tag) -> Result<Tag> {
     }
     let id = string(item, "id")?;
     let count = int(item, "count")?;
-    let limit = PORTABLE_STACK_LIMITS
-        .iter()
-        .find_map(|&(name, limit)| (id == name).then_some(limit))
-        .ok_or("item needs host data-fixing or registry resolution")?;
+    let limit = if id == ENCHANTED_BOOK {
+        1
+    } else {
+        PORTABLE_STACK_LIMITS
+            .iter()
+            .find_map(|&(name, limit)| (id == name).then_some(limit))
+            .ok_or("item needs host data-fixing or registry resolution")?
+    };
     if !(1..=limit).contains(&count) {
         return Err("item count exceeds the supported vanilla stack limit".into());
     }
@@ -219,7 +273,12 @@ pub(super) fn portable_stack(item: &Tag) -> Result<Tag> {
         ("id".into(), Tag::String(id.as_str().into())),
         ("count".into(), Tag::Int(count)),
     ]);
-    if let Some(components) = item.get("components") {
+    if id == ENCHANTED_BOOK {
+        stack.insert(
+            "components".into(),
+            migrate_book_components(item.get("components"))?,
+        );
+    } else if let Some(components) = item.get("components") {
         let Tag::Compound(patch) = components else {
             return Err("invalid item component patch".into());
         };
@@ -234,6 +293,56 @@ pub(super) fn portable_stack(item: &Tag) -> Result<Tag> {
         }
     }
     Ok(Tag::Compound(stack))
+}
+
+fn migrate_book_components(patch: Option<&Tag>) -> Result<Tag> {
+    let Some(Tag::Compound(patch)) = patch else {
+        return Err("an enchanted book needs its Java stored enchantments".into());
+    };
+    let Some(stored_tag @ Tag::Compound(stored)) = patch.get(&STORED_ENCHANTMENTS.into()) else {
+        return Err("an enchanted book needs its Java stored enchantments".into());
+    };
+    let Some(Tag::Compound(levels)) = stored_tag.get("levels") else {
+        return Err("invalid Java stored enchantment levels".into());
+    };
+    if patch.len() != 1
+        || levels.is_empty()
+        || stored
+            .keys()
+            .any(|key| !matches!(key.to_string_lossy().as_str(), "levels" | "show_in_tooltip"))
+    {
+        return Err("unsupported Java enchanted-book fields".into());
+    }
+    for (name, level) in levels {
+        let name = name.to_string_lossy();
+        let max = name.strip_prefix("minecraft:").and_then(|id| {
+            BOOK_ENCHANTMENT_LIMITS
+                .iter()
+                .find_map(|&(key, max)| (key == id).then_some(max))
+        });
+        if !matches!((level, max), (Tag::Int(level), Some(max)) if (1..=max).contains(level)) {
+            return Err("book enchantment is not a supported vanilla ID and level".into());
+        }
+    }
+    let mut converted =
+        Compound::from([(STORED_ENCHANTMENTS.into(), Tag::Compound(levels.clone()))]);
+    match stored_tag.get("show_in_tooltip") {
+        None | Some(Tag::Byte(1)) => {}
+        Some(Tag::Byte(0)) => {
+            converted.insert(
+                "minecraft:tooltip_display".into(),
+                Tag::compound([
+                    ("hide_tooltip", Tag::Byte(0)),
+                    (
+                        "hidden_components",
+                        Tag::List(vec![Tag::String(STORED_ENCHANTMENTS.into())]),
+                    ),
+                ]),
+            );
+        }
+        _ => return Err("invalid Java enchantment tooltip flag".into()),
+    }
+    Ok(Tag::Compound(converted))
 }
 
 fn create_bundle(source: &Path, output: &Path, bytes: &[u8]) -> Result<()> {

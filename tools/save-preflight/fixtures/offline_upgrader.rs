@@ -21,8 +21,8 @@ fn fix_item_samples() -> Result<(), Box<dyn std::error::Error>> {
     let Tag::Compound(fields) = &mut input.tag else {
         return Err("expected a compound of generated item samples".into());
     };
-    if used != bytes.len() || fields.len() > 32 {
-        return Err("expected at most 32 samples and no trailing bytes".into());
+    if used != bytes.len() || fields.len() > 40 {
+        return Err("expected at most 40 samples and no trailing bytes".into());
     }
     for stack in fields.values_mut() {
         datafix::update(Ty::ItemStack, stack, SOURCE, datafix::CURRENT);

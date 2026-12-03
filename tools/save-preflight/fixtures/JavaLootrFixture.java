@@ -4,6 +4,8 @@ import java.util.UUID;
 import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
 import net.minecraft.class_1799;
 import net.minecraft.class_1802;
+import net.minecraft.class_1890;
+import net.minecraft.class_1893;
 import net.minecraft.class_2246;
 import net.minecraft.class_2338;
 import net.minecraft.class_2595;
@@ -12,6 +14,7 @@ import net.minecraft.class_4516;
 import net.minecraft.class_5321;
 import net.minecraft.class_6302;
 import net.minecraft.class_7924;
+import net.minecraft.class_9304;
 import noobanidus.mods.lootr.common.api.LootrAPI;
 import noobanidus.mods.lootr.common.api.registry.LootrRegistry;
 import noobanidus.mods.lootr.common.block.entity.LootrChestBlockEntity;
@@ -40,6 +43,13 @@ public final class JavaLootrFixture implements FabricGameTest {
             stack.method_7974(37);
             inventory.method_5447(7, stack);
             inventory.method_5447(8, new class_1799(class_1802.field_8550, 16));
+            var book = new class_1799(class_1802.field_8598);
+            var efficiency = test.method_35943().method_30349().method_46762(class_7924.field_41265)
+                .method_46747(class_1893.field_9131);
+            var enchantments = new class_9304.class_9305(class_9304.field_49385);
+            enchantments.method_57547(efficiency, 3);
+            class_1890.method_57530(book, enchantments.method_57549().method_58449(false));
+            inventory.method_5447(9, book);
         });
         var saved = test.method_36052(pos);
         // The next cell must be in the same chunk even at an arbitrary test origin.

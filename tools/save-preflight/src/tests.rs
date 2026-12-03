@@ -708,6 +708,73 @@ fn portable_items_use_their_specific_stack_bounds() {
     }
 }
 
+fn java_book(levels: Tag, tooltip: Option<Tag>, count: i32) -> Tag {
+    let mut stored = Compound::from([("levels".into(), levels)]);
+    if let Some(tooltip) = tooltip {
+        stored.insert("show_in_tooltip".into(), tooltip);
+    }
+    Tag::compound([
+        ("id", text("minecraft:enchanted_book")),
+        ("count", Tag::Int(count)),
+        (
+            "components",
+            Tag::compound([("minecraft:stored_enchantments", Tag::Compound(stored))]),
+        ),
+    ])
+}
+
+#[test]
+fn book_conversion_preserves_valid_levels_and_tooltip_but_refuses_ambiguous_data() {
+    let mut seen = std::collections::BTreeSet::new();
+    for &(id, max) in stage::BOOK_ENCHANTMENT_LIMITS {
+        assert!(seen.insert(id));
+        let key = format!("minecraft:{id}");
+        let levels = |level| Tag::compound([(key.as_str(), Tag::Int(level))]);
+        assert!(stage::portable_stack(&java_book(levels(max), None, 1)).is_ok());
+        for wrong in [0, max + 1] {
+            assert!(stage::portable_stack(&java_book(levels(wrong), None, 1)).is_err());
+        }
+    }
+    let levels = Tag::compound([
+        ("minecraft:efficiency", Tag::Int(3)),
+        ("minecraft:mending", Tag::Int(1)),
+    ]);
+    let sample = |tooltip| stage::portable_stack(&java_book(levels.clone(), tooltip, 1));
+    let hidden = sample(Some(Tag::Byte(0))).unwrap();
+    let patch = hidden.get("components").unwrap();
+    assert_eq!(patch.get("minecraft:stored_enchantments"), Some(&levels));
+    assert_eq!(
+        patch.get("minecraft:tooltip_display"),
+        Some(&Tag::compound([
+            ("hide_tooltip", Tag::Byte(0)),
+            (
+                "hidden_components",
+                Tag::List(vec![text("minecraft:stored_enchantments")])
+            ),
+        ]))
+    );
+    assert_eq!(sample(None), sample(Some(Tag::Byte(1))));
+    assert!(sample(Some(Tag::Byte(2))).is_err());
+    assert!(sample(Some(Tag::Int(0))).is_err());
+    for wrong in [
+        Tag::Compound(Compound::new()),
+        Tag::compound([("custom:mending", Tag::Int(1))]),
+        Tag::compound([("minecraft:mending", Tag::Byte(1))]),
+    ] {
+        assert!(stage::portable_stack(&java_book(wrong, None, 1)).is_err());
+    }
+    assert!(stage::portable_stack(&java_book(levels.clone(), None, 2)).is_err());
+    let mut custom = java_book(levels, None, 1);
+    let Some(Tag::Compound(patch)) = custom.get_mut("components") else {
+        unreachable!()
+    };
+    patch.insert(
+        "minecraft:custom_name".into(),
+        text("unsupported custom name"),
+    );
+    assert!(stage::portable_stack(&custom).is_err());
+}
+
 #[test]
 #[ignore = "requires an executable linked to the pinned Horizon DataFixer"]
 fn pinned_offline_datafix_checks_portable_item_shapes() {
@@ -751,6 +818,17 @@ fn pinned_offline_datafix_checks_portable_item_shapes() {
     ]);
     assert!(stage::portable_stack(&enchanted).is_err());
     samples.insert("needs_fix".into(), enchanted);
+    let levels = Tag::Compound(
+        stage::BOOK_ENCHANTMENT_LIMITS
+            .iter()
+            .map(|&(name, max)| (format!("minecraft:{name}").as_str().into(), Tag::Int(max)))
+            .collect(),
+    );
+    samples.insert("visible_book".into(), java_book(levels.clone(), None, 1));
+    samples.insert(
+        "hidden_book".into(),
+        java_book(levels, Some(Tag::Byte(0)), 1),
+    );
     let samples = NamedTag {
         name: "generated_item_samples".into(),
         tag: Tag::Compound(samples),
@@ -901,7 +979,7 @@ fn upstream_java_gametest_then_lootr_overlay() {
     let Some(Tag::Compound(items)) = entity.get(&stocked) else {
         panic!("missing second claim");
     };
-    assert_eq!(items.len(), 2);
+    assert_eq!(items.len(), 3);
     let stack = items.get(&"7".into()).unwrap();
     assert_eq!(string(stack, "id").unwrap(), "minecraft:diamond_pickaxe");
     assert_eq!(int(stack, "count"), Ok(1));
@@ -912,6 +990,24 @@ fn upstream_java_gametest_then_lootr_overlay() {
     let buckets = items.get(&"8".into()).unwrap();
     assert_eq!(string(buckets, "id").unwrap(), "minecraft:bucket");
     assert_eq!(int(buckets, "count"), Ok(16));
+    let book = items.get(&"9".into()).unwrap();
+    assert_eq!(string(book, "id").unwrap(), "minecraft:enchanted_book");
+    assert_eq!(int(book, "count"), Ok(1));
+    let components = book.get("components").unwrap();
+    assert_eq!(
+        components.get("minecraft:stored_enchantments"),
+        Some(&Tag::compound([("minecraft:efficiency", Tag::Int(3)),]))
+    );
+    assert_eq!(
+        components.get("minecraft:tooltip_display"),
+        Some(&Tag::compound([
+            ("hide_tooltip", Tag::Byte(0)),
+            (
+                "hidden_components",
+                Tag::List(vec![text("minecraft:stored_enchantments")])
+            ),
+        ]))
+    );
     assert_eq!(
         block_state::at(&patched, neighbor).unwrap(),
         block_state::at(&original, neighbor).unwrap()

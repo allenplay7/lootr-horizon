@@ -100,7 +100,12 @@ cargo run --locked --manifest-path tools/save-preflight/Cargo.toml -- --build-re
 This regenerates the narrow staged records directly from the original
 fixture instead of trusting an edited staging file. It revalidates the
 destination holder and state and builds only copies of touched Anvil
-regions in the new directory, outside both saves. Output preserves
+regions in a new directory outside all saves. The copied region bytes are
+both the input to chunk decoding and the source of the base fingerprint.
+Likewise, the destination clock and its fingerprint come from the same
+`level.dat` bytes. Before publishing the manifest, the writer rechecks
+the touched input regions and `level.dat` and refuses if they changed.
+This check does not replace stopping the worlds. Output preserves
 Horizon 26.3's `dimensions/minecraft/<dimension>/region` layout, not
 Java 1.21.1's region paths. Supported targets are
 single chests, trapped chests, barrels, and shulkers. On a verified

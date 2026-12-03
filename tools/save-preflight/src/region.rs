@@ -25,17 +25,22 @@ pub(super) struct Region {
 
 impl Region {
     pub(super) fn open(world: &Path, path: &Path) -> Result<Self> {
+        let file = open(world, path).map_err(|e| format!("region unavailable: {e}"))?;
+        Self::from_file(path, file)
+    }
+
+    pub(super) fn from_file(path: &Path, mut file: File) -> Result<Self> {
         let [rx, rz] = region_pos(path)?;
         let origin = [rx, rz].map(|n| n.checked_mul(32));
         let [Some(x), Some(z)] = origin else {
             return Err("region coordinates are out of range".into());
         };
-        let mut file = open(world, path).map_err(|e| format!("region unavailable: {e}"))?;
         let size = file.metadata().map_err(io_err)?.len();
         if size < 2 * SECTOR {
             return Err("truncated region header".into());
         }
         let mut header = [0; CELLS * 4];
+        file.rewind().map_err(io_err)?;
         file.read_exact(&mut header).map_err(io_err)?;
         let mut entries = [None; CELLS];
         let mut ranges = Vec::new();
@@ -91,12 +96,6 @@ impl Region {
             return Err("chunk version or position mismatch".into());
         }
         Ok(chunk)
-    }
-
-    pub(super) fn copy_to(&mut self, mut output: impl Write) -> Result<()> {
-        self.file.rewind().map_err(io_err)?;
-        io::copy(&mut self.file, &mut output).map_err(io_err)?;
-        Ok(())
     }
 }
 

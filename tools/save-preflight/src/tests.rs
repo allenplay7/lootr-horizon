@@ -628,6 +628,66 @@ fn overlay_verifies_exact_base_and_refuses_stale_replayed_or_damaged_inputs() {
 }
 
 #[test]
+fn overlay_reads_the_hashed_snapshot_and_refuses_a_changed_input_before_publication() {
+    let holder = block("lootr:lootr_chest", ID, SEED);
+    let dest = upgraded_world(vec![holder], 1230);
+    let base = dest.0.canonicalize().unwrap();
+    let scratch = Scratch::new();
+    let (relative, index) = region::upgraded_address("minecraft:overworld", POS).unwrap();
+    let level = base.join("level.dat");
+    let region_file = base.join(&relative);
+    let original_level = fs::read(&level).unwrap();
+    let (clock, base_level) = overlay::snapshot_clock(&base).unwrap();
+    assert_eq!(clock, 1230);
+    let (copy, mut snapshot, base_region) =
+        overlay::snapshot_region(&base, &relative, &scratch.0.join("snapshot.mca")).unwrap();
+    drop(copy);
+    let manifest = overlay_manifest::Manifest {
+        base_level,
+        regions: BTreeMap::from([(relative.clone(), (base_region, String::new()))]),
+    };
+    assert_eq!(manifest.verify_base(&base), Ok(()));
+
+    let mut changed_level = saved(&base, &level).unwrap();
+    *changed_level
+        .get_mut("Data")
+        .unwrap()
+        .get_mut("Time")
+        .unwrap() = Tag::Long(1270);
+    gzip(&level, changed_level);
+    let error = manifest.publish(&base, &scratch.0).unwrap_err();
+    assert!(error.contains("level.dat differs"), "{error}");
+    assert!(!scratch.0.join("OVERLAY.txt").exists());
+    fs::write(&level, original_level).unwrap();
+
+    let version = horizon_core::version::DATA_VERSION;
+    let mut changed = region::Region::open(&base, &region_file)
+        .unwrap()
+        .chunk_version(index, version)
+        .unwrap();
+    let neighbor = [POS[0] - 1, POS[1], POS[2]];
+    let Some(Tag::List(rows)) = changed.get_mut("block_entities") else {
+        panic!("expected block entities");
+    };
+    let ordinary = rows
+        .iter_mut()
+        .find(|b| int(b, "x") == Ok(neighbor[0]))
+        .unwrap();
+    *ordinary.get_mut("Items").unwrap() = Tag::List(vec![item(1)]);
+    write_region(&region_file, changed);
+
+    let captured = snapshot.chunk_version(index, version).unwrap();
+    assert_eq!(
+        list(block_entity(&captured, neighbor).unwrap(), "Items").unwrap(),
+        &[item(2)],
+        "changed vanilla inventory must not enter the overlay's earlier snapshot"
+    );
+    let error = manifest.publish(&base, &scratch.0).unwrap_err();
+    assert!(error.contains("base region differs"), "{error}");
+    assert!(!scratch.0.join("OVERLAY.txt").exists());
+}
+
+#[test]
 fn materialized_fixture_has_independent_vanilla_files_and_no_stale_claim_data() {
     let holder = block("lootr:lootr_chest", ID, SEED);
     let source = staging_world(vec![inventory(11, Some(vec![item(7)]))], holder.clone());
@@ -712,6 +772,14 @@ fn region_overlay_refuses_the_wrong_or_already_migrated_destination() {
     assert!(
         build_region_overlay(&source.0, &source.0, &temp.0.join("overlay"), io::sink()).is_err()
     );
+    let unrelated_world = upgraded_world(vec![], 1230);
+    let nested_output = unrelated_world.0.join("overlay");
+    assert!(
+        build_region_overlay(&source.0, &dest.0, &nested_output, io::sink())
+            .unwrap_err()
+            .contains("outside all world directories")
+    );
+    assert!(!nested_output.exists());
 }
 
 #[test]

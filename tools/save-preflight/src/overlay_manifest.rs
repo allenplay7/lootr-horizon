@@ -30,7 +30,24 @@ pub(super) struct Manifest {
 }
 
 impl Manifest {
-    pub(super) fn write(&self, overlay: &Path) -> Result<()> {
+    pub(super) fn verify_base(&self, base: &Path) -> Result<()> {
+        if fingerprint(base_file(base, Path::new("level.dat"))?)? != self.base_level {
+            return Err("stopped base level.dat differs from the overlay input".into());
+        }
+        for (relative, (base_hash, _)) in &self.regions {
+            if fingerprint(base_file(base, relative)?)? != *base_hash {
+                return Err(format!(
+                    "stopped base region differs: {}",
+                    relative.display()
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn publish(&self, base: &Path, overlay: &Path) -> Result<()> {
+        // Tie publication to the exact stopped bytes used by the writer.
+        self.verify_base(base)?;
         let mut manifest = OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -153,16 +170,8 @@ pub(super) fn checked(base: &Path, overlay: &Path) -> Result<(PathBuf, PathBuf, 
     if present != files {
         return Err("overlay is missing manifest-listed files".into());
     }
-    if fingerprint(base_file(&base, Path::new("level.dat"))?)? != manifest.base_level {
-        return Err("stopped base level.dat differs from the overlay input".into());
-    }
-    for (relative, (base_hash, overlay_hash)) in &manifest.regions {
-        if fingerprint(base_file(&base, relative)?)? != *base_hash {
-            return Err(format!(
-                "stopped base region differs: {}",
-                relative.display()
-            ));
-        }
+    manifest.verify_base(&base)?;
+    for (relative, (_, overlay_hash)) in &manifest.regions {
         if fingerprint(open(&overlay, &overlay.join(relative))?)? != *overlay_hash {
             return Err(format!(
                 "replacement region differs: {}",
@@ -173,7 +182,7 @@ pub(super) fn checked(base: &Path, overlay: &Path) -> Result<(PathBuf, PathBuf, 
     Ok((base, overlay, manifest))
 }
 
-fn base_file(base: &Path, relative: &Path) -> Result<fs::File> {
+pub(super) fn base_file(base: &Path, relative: &Path) -> Result<fs::File> {
     let path = base.join(relative);
     if path.canonicalize().map_err(io_err)? != path {
         return Err("stopped base contains an aliased overlay target".into());

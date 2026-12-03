@@ -1,14 +1,14 @@
 //! Build copy-only region replacements for a stopped, already upgraded fixture.
 use super::{
-    Claim, LIMIT, Result, block_state, int, io_err, open,
-    overlay_manifest::{Manifest, fingerprint},
-    region, saved, stage, string, uuid, verify_block_entity,
+    Claim, LIMIT, Result, block_state, int, io_err,
+    overlay_manifest::{Manifest, base_file, fingerprint},
+    read_nbt, region, stage, string, uuid, verify_block_entity,
 };
-use flate2::{Compression, write::ZlibEncoder};
+use flate2::{Compression, read::MultiGzDecoder, write::ZlibEncoder};
 use horizon_core::nbt::{Limits, NamedTag, Tag, write_named};
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
-use std::io::{Seek, SeekFrom, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 const HORIZON_DATA_VERSION: i32 = horizon_core::version::DATA_VERSION;
@@ -25,19 +25,9 @@ pub(super) fn write(
     if destination.starts_with(&source) || source.starts_with(&destination) {
         return Err("the source and destination must be separate stopped worlds".into());
     }
-    let level = saved(&destination, &destination.join("level.dat"))?;
-    let data = level.get("Data").ok_or("missing destination world data")?;
-    if int(data, "DataVersion")? != HORIZON_DATA_VERSION {
-        return Err("destination has not been upgraded to the pinned Horizon world version".into());
-    }
-    let Some(Tag::Long(now)) = data.get("Time") else {
-        return Err("destination game time is unavailable".into());
-    };
-    if *now < 0 {
-        return Err("invalid destination game time".into());
-    }
+    let (now, base_level) = snapshot_clock(&destination)?;
     let mut manifest = Manifest {
-        base_level: fingerprint(open(&destination, &destination.join("level.dat"))?)?,
+        base_level,
         regions: BTreeMap::new(),
     };
 
@@ -71,26 +61,18 @@ pub(super) fn write(
     directory.create(&output).map_err(io_err)?;
     let result = (|| {
         for (relative, chunks) in &regions {
-            let mut input = region::Region::open(&destination, &destination.join(relative))?;
             let dest = output.join(relative);
             fs::create_dir_all(dest.parent().ok_or("missing overlay region directory")?)
                 .map_err(io_err)?;
-            let mut copy = OpenOptions::new()
-                .read(true)
-                .write(true)
-                .create_new(true)
-                .open(dest)
-                .map_err(io_err)?;
-            input.copy_to(&mut copy)?;
-            copy.rewind().map_err(io_err)?;
-            let original = fingerprint(&mut copy)?;
+            let (mut copy, mut snapshot, original) =
+                snapshot_region(&destination, relative, &dest)?;
             for (&index, records) in chunks {
-                let mut chunk = input.chunk_version(index, HORIZON_DATA_VERSION)?;
+                let mut chunk = snapshot.chunk_version(index, HORIZON_DATA_VERSION)?;
                 if string(&chunk, "Status")? != "minecraft:full" {
                     return Err("refusing a destination chunk that is not fully generated".into());
                 }
                 for record in records {
-                    apply(&mut chunk, record, *now)?;
+                    apply(&mut chunk, record, now)?;
                 }
                 append_chunk(&mut copy, index, &chunk)?;
             }
@@ -100,13 +82,58 @@ pub(super) fn write(
                 .regions
                 .insert(relative.clone(), (original, fingerprint(&mut copy)?));
         }
-        manifest.write(&output)?;
+        manifest.publish(&destination, &output)?;
         Ok(regions.len())
     })();
     if result.is_err() {
         let _ = fs::remove_dir_all(&output);
     }
     result
+}
+
+pub(super) fn snapshot_clock(base: &Path) -> Result<(i64, String)> {
+    let mut bytes = Vec::new();
+    base_file(base, Path::new("level.dat"))?
+        .take(LIMIT as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(io_err)?;
+    if bytes.len() > LIMIT {
+        return Err("compressed destination level.dat exceeds 32 MiB".into());
+    }
+    let level = read_nbt(MultiGzDecoder::new(bytes.as_slice()))?;
+    let data = level.get("Data").ok_or("missing destination world data")?;
+    if int(data, "DataVersion")? != HORIZON_DATA_VERSION {
+        return Err("destination has not been upgraded to the pinned Horizon world version".into());
+    }
+    let Some(Tag::Long(now)) = data.get("Time") else {
+        return Err("destination game time is unavailable".into());
+    };
+    if *now < 0 {
+        return Err("invalid destination game time".into());
+    }
+    Ok((*now, fingerprint(bytes.as_slice())?))
+}
+
+pub(super) fn snapshot_region(
+    base: &Path,
+    relative: &Path,
+    dest: &Path,
+) -> Result<(File, region::Region, String)> {
+    let mut input = base_file(base, relative)?;
+    let mut copy = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(dest)
+        .map_err(io_err)?;
+    io::copy(&mut input, &mut copy).map_err(io_err)?;
+    copy.rewind().map_err(io_err)?;
+    let original = fingerprint(&mut copy)?;
+    // Read chunks from the same bytes we fingerprinted, never from a second
+    // read of the live input. The clone may share the cursor, so region
+    // reads and replacement writes seek explicitly.
+    let snapshot = region::Region::from_file(relative, copy.try_clone().map_err(io_err)?)?;
+    Ok((copy, snapshot, original))
 }
 
 fn output_path(path: &Path, source: &Path, destination: &Path) -> Result<PathBuf> {
@@ -117,8 +144,11 @@ fn output_path(path: &Path, source: &Path, destination: &Path) -> Result<PathBuf
         .unwrap_or(Path::new("."))
         .canonicalize()
         .map_err(io_err)?;
-    if parent.starts_with(source) || parent.starts_with(destination) {
-        return Err("the overlay must be outside both worlds".into());
+    if parent.starts_with(source)
+        || parent.starts_with(destination)
+        || parent.ancestors().any(|p| p.join("level.dat").is_file())
+    {
+        return Err("the overlay must be outside all world directories".into());
     }
     Ok(parent.join(name))
 }

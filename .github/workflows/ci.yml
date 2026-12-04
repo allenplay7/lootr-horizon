@@ -22,3 +22,5 @@ jobs:
         run: cargo +1.99.1 test --locked
       - name: Check WebAssembly
         run: cargo +1.99.1 check --locked --target wasm32-unknown-unknown
+      - name: Check standalone vehicle probe
+        run: python3 tools/vehicle_probe.py

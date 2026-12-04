@@ -10,18 +10,24 @@ Open an untouched, unlocked chest, trapped chest, barrel, or shulker box with a 
 
 Each player rolls the same table separately when they first open that container. Click an item to move its stack to your inventory. Right-click takes one item. When a personal inventory is empty, reopening it stays empty unless refresh is enabled. Items cannot be deposited into the loot menu. Breaking a converted block drops an empty container and destroys its unclaimed loot.
 
+Published v0.4.3 has a drop-table bug on the pinned Horizon build. Breaking a converted container can yield no container item. The corrected tables are covered by the [disposable-world drop fixture](docs/QA-TRAPPED-MULTIPLAYER.md#restart-and-check-for-duplication).
+
 Ordinary storage and containers whose loot has already generated keep their vanilla behavior. New conversions preserve a saved vanilla loot seed when present, but the host cannot use that seed or the opener's luck. It rolls the active data-pack table using the table's random sequence or the world's RNG. Existing player claims are not rerolled. [Open issues](https://github.com/allenplay7/lootr-horizon/issues) track Java save migration, entity and brushable loot, and integrations.
 
 Converted blocks expose zero shared item slots to hoppers and other automation. Personal loot is available only through its owner's menu. See the [feature and integration matrix](docs/PARITY.md) for tested behavior and remaining gaps.
 
-The first successful personal menu open for each supported container type earns a Lootr advancement. New first opens on distinct containers count toward personal milestones at 10, 25, 50 and 100. Reopens, loot refreshes, and operator resets do not add repeat credit. Existing claims can earn the type advancement on reopen without receiving new loot, but the milestone count is not backfilled. Toasts go only to the opening player, with no chat announcement or gameplay reward. See the [disposable-world fixture](docs/QA-PRIVATE-ADVANCEMENTS.md).
+The first successful personal menu open for each supported container type earns a Lootr advancement. New first opens on distinct containers count toward personal milestones at 10, 25, 50 and 100. Reopens, loot refreshes, and operator resets do not add repeat credit. Existing claims can earn the type advancement on reopen without receiving new loot, but the milestone count is not backfilled. Toasts go only to the opening player, with no chat announcement or gameplay reward. See the [advancement fixture](docs/QA-PRIVATE-ADVANCEMENTS.md) and [combined LAN fixture](docs/QA-COMBINED-GAMEPLAY.md).
 
 ## Operator commands
 
-These commands require operator level 2. The position is in the command's execution dimension and must refer to a loaded, converted Lootr container. They work from chat, functions, and the server console.
+These commands require operator level 2 and use the command's execution dimension. Single-target commands require a loaded Lootr container, except `prepare`, which requires an eligible vanilla container. Commands work from chat, functions, and the server console.
 
 ```text
 /lootr status <pos>
+/lootr inspect-claim <pos> <player-uuid>
+/lootr prepare <pos>
+/lootr inspect-area <from> <to>
+/lootr prepare-area <from> <to>
 /lootr reset-all <pos>
 /lootr reset-player <pos> <online-player>
 /lootr reset-uuid <pos> <player-uuid>
@@ -31,6 +37,14 @@ These commands require operator level 2. The position is in the command's execut
 ```
 
 `status` reports the number of players who claimed loot and the saved timer deadlines in game ticks. `reset-all` clears all personal inventories; `reset-player` clears one online player's claim; `reset-uuid` accepts a canonical or 32-digit hex UUID so an offline player's claim can be cleared. Affected open menus close immediately. Reset commands keep the container's loot table and existing timer deadlines. The next open rolls fresh loot. `decay` removes the block without dropping its private inventories; a waterlogged chest leaves water behind.
+
+`inspect-claim` reports only whether the specified UUID has a saved claim. It works for offline players and accepts the same UUID forms as `reset-uuid`. A fully looted claim still counts as saved. Inspection does not show any items, open a menu, reroll loot, or change the save. See the [operator permission fixture](docs/QA-CLAIM-INSPECTION.md).
+
+`prepare` converts one unopened vanilla single chest, trapped chest, barrel, or uncoloured shulker box that already has a pending loot table. It respects the same conversion filters, preserves the table and signed seed, and does not roll loot, create claims or timers, or open a menu. It refuses paired chests, ordinary storage, locks, custom data, and existing Lootr blocks. It is not Java Lootr's reference-inventory conversion.
+
+`inspect-area` previews `prepare` eligibility in an inclusive box of at most 4,096 block positions. It skips unavailable positions without loading chunks, counts ineligible and already-converted blocks separately, and shows the first eight ready positions. It never changes a block or reveals private loot. Run `prepare` on a listed position to recheck and convert that target separately.
+
+`prepare-area` applies the same pending-loot policy to every eligible block in a fully loaded box. It refuses the entire preflight if any position is unavailable or more than 32 containers are eligible. No claims, rolls, timers or menus are created. If a write fails, earlier successful conversions remain and later targets are not attempted. Inspect the area again before retrying. This is not a reference-inventory copy.
 
 `schedule-refresh` and `schedule-decay` save or replace just the selected deadline using the current `refresh_ticks` or `decay_ticks` duration. The command is refused when that duration is zero. Scheduling does not change any loot or close any menus before the deadline. The existing `decay` command remains immediate.
 

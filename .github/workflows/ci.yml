@@ -10,8 +10,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Test the two-player advancement observer
-        run: python3 -m unittest discover -s tools -p test_check_advancement_progress.py
+      - name: Test all gameplay fixture checks
+        run: python3 -m unittest discover -s tools -p "test_check_*.py"
       - name: Install pinned Rust toolchain
         run: rustup toolchain install 1.99.1 --profile minimal --component rustfmt --component clippy --target wasm32-unknown-unknown
       - name: Install pinned Horizon SDK

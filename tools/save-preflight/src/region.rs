@@ -206,6 +206,7 @@ fn files(world: &Path, path: &Path) -> Result<Vec<PathBuf>> {
 pub(super) struct Audit {
     pub chunks: usize,
     pub unmatched: usize,
+    pub orphan_chunks: usize,
     pub entity_chunks: usize,
     pub unsupported_entities: usize,
     pub refusals: usize,
@@ -392,8 +393,8 @@ pub(super) fn audit(world: &Path, matched: &MatchedBlocks, mut out: impl Write) 
                 };
                 scan.chunks += 1;
                 let rows = match chunk.get("block_entities") {
-                    Some(Tag::List(rows)) => rows,
-                    None if chunk.get("Level").is_none() => continue,
+                    Some(Tag::List(rows)) => rows.as_slice(),
+                    None if chunk.get("Level").is_none() => &[],
                     _ => {
                         rejected(
                             &mut scan,
@@ -404,6 +405,7 @@ pub(super) fn audit(world: &Path, matched: &MatchedBlocks, mut out: impl Write) 
                         continue;
                     }
                 };
+                let mut lootr_positions = BTreeSet::new();
                 for row in rows {
                     let kind = match string(row, "id") {
                         Ok(kind) => kind,
@@ -423,6 +425,12 @@ pub(super) fn audit(world: &Path, matched: &MatchedBlocks, mut out: impl Write) 
                     {
                         continue; // ordinary vanilla or unrelated mod block
                     }
+                    let position =
+                        || Ok::<_, String>([int(row, "x")?, int(row, "y")?, int(row, "z")?]);
+                    let pos = position();
+                    if let Ok(pos) = pos {
+                        lootr_positions.insert(pos);
+                    }
                     let Some(dimension) = dimension else {
                         scan.unmatched += 1;
                         rejected(
@@ -433,9 +441,7 @@ pub(super) fn audit(world: &Path, matched: &MatchedBlocks, mut out: impl Write) 
                         )?;
                         continue;
                     };
-                    let position =
-                        || Ok::<_, String>([int(row, "x")?, int(row, "y")?, int(row, "z")?]);
-                    let pos = match position() {
+                    let pos = match pos {
                         Ok(pos) => pos,
                         Err(reason) => {
                             scan.unmatched += 1;
@@ -474,6 +480,24 @@ pub(super) fn audit(world: &Path, matched: &MatchedBlocks, mut out: impl Write) 
                         format_args!("{dimension} {pos:?}"),
                         reason,
                     )?;
+                }
+                let context = format_args!("{relative} slot {index}");
+                match super::block_state::first_orphan(
+                    &chunk,
+                    region.chunk_position(index),
+                    &lootr_positions,
+                ) {
+                    Ok(None) => {}
+                    Ok(Some(pos)) => {
+                        scan.orphan_chunks += 1;
+                        rejected(
+                            &mut scan,
+                            &mut out,
+                            context,
+                            &format!("Lootr block state at {pos:?} has no Lootr block entity"),
+                        )?;
+                    }
+                    Err(reason) => rejected(&mut scan, &mut out, context, &reason)?,
                 }
             }
         }

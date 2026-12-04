@@ -179,8 +179,12 @@ Any Lootr block entity or entity in a custom dimension blocks the whole export,
 even without a sidecar or if it shares coordinates and UUID with a verified
 Overworld chest. Ordinary custom-dimension storage is not itself a refusal.
 This is an audit, not permission to migrate custom-dimension claims. Linked
-custom-dimension directories are refused, and block states with no block entity
-are still not audited. Inline
+custom-dimension directories are refused. In every audited dimension, packed
+section cells that contain a Lootr block must also have a Lootr block entity
+at that exact position. A used Lootr state without a matching record blocks
+both exports, while an unused palette entry does not place a block and does
+not cause refusal. Preflight prints the first orphaned position in an affected
+chunk, without printing claim IDs or items. Inline
 gzip, zlib, and uncompressed chunks are supported. A different chunk version,
 external chunk, unsupported compression, or broken sector map blocks the
 audit instead of letting it silently skip that region. The command does not
@@ -365,6 +369,13 @@ can open or migrate that custom dimension. This mode proves a
 refusal. It does not migrate minecarts or item frames, which remain tracked
 in [#2](https://github.com/allenplay7/lootr-horizon/issues/2) and
 [#13](https://github.com/allenplay7/lootr-horizon/issues/13).
+
+In the normal migration test, the supported export is also used as a control
+for missing block entities. In a separate scratch copy the test writes one
+extra nested region containing the original Java chunk's packed states but
+omits its block-entity list. The otherwise identical copy must refuse both
+outputs even though the real Overworld claim still matches. The test checks
+the exact orphaned location and that no input bytes changed.
 
 ### Optional upstream timer fixture
 

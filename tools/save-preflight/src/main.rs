@@ -384,8 +384,8 @@ fn audit_with(
     writeln!(out, "Read-only preflight: matched={matched} blocked={blocked} timer_files={timer_files} planned_timers={planned_timers} other_metadata={metadata}; no conversion performed.").map_err(io_err)?;
     writeln!(
         out,
-        "Region audit: {} chunk(s) read; {} unmatched Lootr block entity record(s).",
-        scan.chunks, scan.unmatched
+        "Region audit: {} chunk(s) read; {} unmatched Lootr block entity record(s); {} chunk(s) with a Lootr block state missing its block entity.",
+        scan.chunks, scan.unmatched, scan.orphan_chunks
     )
     .map_err(io_err)?;
     writeln!(

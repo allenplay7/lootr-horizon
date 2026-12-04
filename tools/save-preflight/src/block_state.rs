@@ -1,6 +1,7 @@
 //! Resolve a saved Java 1.21.1 location through its section state palette.
 use super::{Result, list, string};
 use horizon_core::{nbt::Tag, position::BlockPos, storage::PackedStorage};
+use std::collections::BTreeSet;
 
 const SECTION_SIZE: usize = 4096;
 
@@ -15,6 +16,57 @@ pub(super) fn at(chunk: &Tag, [x, y, z]: [i32; 3]) -> Result<&Tag> {
     palette
         .get(index)
         .ok_or_else(|| "block-state index outside palette".into())
+}
+
+/// A palette entry alone does not prove a block exists. Only inspect cells
+/// that actually reference a Lootr state. Return the first orphan per chunk
+/// so a uniform corrupt section cannot flood an operator's report.
+pub(super) fn first_orphan(
+    chunk: &Tag,
+    [cx, cz]: [i32; 2],
+    entities: &BTreeSet<[i32; 3]>,
+) -> Result<Option<[i32; 3]>> {
+    if chunk.get("sections").is_none() {
+        return Ok(None);
+    }
+    for section in list(chunk, "sections")? {
+        let Some(states) = section.get("block_states") else {
+            continue; // a Java section can contain lighting but no states
+        };
+        let palette = list(states, "palette")?;
+        let lootr: Vec<bool> = palette
+            .iter()
+            .map(|state| string(state, "Name").map(|name| name.starts_with("lootr:")))
+            .collect::<Result<_>>()?;
+        if !lootr.contains(&true) {
+            continue;
+        }
+        let Some(Tag::Byte(y)) = section.get("Y") else {
+            return Err("invalid Lootr section height".into());
+        };
+        let x = cx.checked_mul(16).ok_or("Lootr chunk X is out of range")?;
+        let z = cz.checked_mul(16).ok_or("Lootr chunk Z is out of range")?;
+        let y = i32::from(*y) * 16;
+        let packed = storage(states, palette.len())?;
+        for cell in 0..SECTION_SIZE {
+            let value = index_at(packed.as_ref(), cell)?;
+            let is_lootr = lootr
+                .get(value)
+                .ok_or("block-state index outside palette")?;
+            if *is_lootr {
+                // The lowest four bits are X, then Z, then Y (Java Anvil).
+                let pos = [
+                    x + (cell & 15) as i32,
+                    y + (cell >> 8) as i32,
+                    z + ((cell >> 4) & 15) as i32,
+                ];
+                if !entities.contains(&pos) {
+                    return Ok(Some(pos));
+                }
+            }
+        }
+    }
+    Ok(None)
 }
 
 fn section_index(chunk: &Tag, y: i32) -> Result<usize> {

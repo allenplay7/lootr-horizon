@@ -153,6 +153,18 @@ fn section(palette: Vec<Tag>, data: Option<Vec<i64>>) -> Tag {
 }
 
 fn chunk_tag(blocks: Vec<Tag>) -> Tag {
+    let ordinary = state("minecraft:chest", &[]);
+    let mut words = vec![0_i64; 256];
+    // Only the saved cell contains Lootr. A uniform Lootr section would
+    // represent 4096 containers, not the single holder in this test.
+    let lootr_at_target = blocks.iter().any(|row| {
+        row.get("LootrId").is_some()
+            && ["x", "y", "z"]
+                .into_iter()
+                .zip(POS)
+                .all(|(field, n)| int(row, field) == Ok(n))
+    });
+    words[223] = i64::from(lootr_at_target) << 60;
     Tag::compound([
         ("DataVersion", Tag::Int(VERSION)),
         ("xPos", Tag::Int(POS[0].div_euclid(16))),
@@ -161,23 +173,26 @@ fn chunk_tag(blocks: Vec<Tag>) -> Tag {
         (
             "sections",
             Tag::List(vec![section(
-                vec![chest_state("lootr:lootr_chest", "single")],
-                None,
+                vec![ordinary, chest_state("lootr:lootr_chest", "single")],
+                Some(words),
             )]),
         ),
     ])
 }
 
 fn write_region(path: &Path, tag: Tag) {
+    write_region_at(path, tag, [POS[0].div_euclid(16), POS[2].div_euclid(16)]);
+}
+
+fn write_region_at(path: &Path, tag: Tag, [x, z]: [i32; 2]) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     let mut encoded = ZlibEncoder::new(Vec::new(), Compression::fast());
     encoded.write_all(&payload(tag)).unwrap();
     let encoded = encoded.finish().unwrap();
-    let mut region = vec![0; 12288];
-    let x = POS[0].div_euclid(16).rem_euclid(32);
-    let z = POS[2].div_euclid(16).rem_euclid(32);
-    let offset = ((x + 32 * z) * 4) as usize;
-    region[offset..offset + 4].copy_from_slice(&[0, 0, 2, 1]);
+    let sectors = (encoded.len() + 5).div_ceil(4096);
+    let mut region = vec![0; 8192 + sectors * 4096];
+    let offset = ((x.rem_euclid(32) + 32 * z.rem_euclid(32)) * 4) as usize;
+    region[offset..offset + 4].copy_from_slice(&[0, 0, 2, u8::try_from(sectors).unwrap()]);
     region[8192..8196].copy_from_slice(&(encoded.len() as u32 + 1).to_be_bytes());
     region[8196] = 2;
     region[8197..8197 + encoded.len()].copy_from_slice(&encoded);
@@ -295,6 +310,71 @@ fn entity_chunk(position: [i32; 2], rows: Vec<Tag>) -> Tag {
         ("Position", Tag::IntArray(position.to_vec())),
         ("Entities", Tag::List(rows)),
     ])
+}
+
+#[test]
+fn orphaned_lootr_state_blocks_both_exports_but_unused_palette_does_not() {
+    let holder = block("lootr:lootr_chest", ID, SEED);
+    let world = staging_world(vec![inventory(11, None)], holder.clone());
+    let destination = upgraded_world(vec![holder.clone()], 1230);
+    copy_java_sidecars(&world.0, &destination.0);
+    let root = Scratch::new();
+    let custom = world
+        .0
+        .join("dimensions/fixture/ruins/storage/region/r.-1.-1.mca");
+    let mut chunk = chunk_tag(vec![]);
+    // An unused Lootr palette entry does not place a block. The ordinary
+    // terrain consists entirely of palette index zero.
+    write_region(&custom, chunk.clone());
+    assert!(stage_claims(&world.0, &root.0.join("control.lootr-stage"), io::sink()).unwrap());
+
+    // Reuse the authentic packed layout with a set cell but no BE list.
+    // The equally positioned verified Overworld claim must not mask it.
+    let Tag::Compound(fields) = &mut chunk else {
+        unreachable!()
+    };
+    fields.remove(&"block_entities".into());
+    fields.insert(
+        "sections".into(),
+        chunk_tag(vec![holder]).get("sections").unwrap().clone(),
+    );
+    write_region(&custom, chunk);
+    let before = fs::read(&custom).unwrap();
+    let stage = root.0.join("orphan.lootr-stage");
+    let overlay = root.0.join("orphan-overlay");
+    let mut report = Vec::new();
+    assert!(!stage_claims(&world.0, &stage, &mut report).unwrap());
+    assert!(!build_region_overlay(&world.0, &destination.0, &overlay, io::sink()).unwrap());
+    assert!(!stage.exists() && !overlay.exists());
+    assert_eq!(fs::read(&custom).unwrap(), before);
+    let report = String::from_utf8(report).unwrap();
+    assert!(
+        report.contains("Lootr block state at [-17, 61, -1] has no Lootr block entity"),
+        "{report}"
+    );
+    assert!(report.contains("matched=1 blocked=1"), "{report}");
+}
+
+#[test]
+fn lootr_palette_audit_handles_uniform_sections_and_rejects_bad_indices() {
+    let pos = [POS[0].div_euclid(16), POS[2].div_euclid(16)];
+    let kind = chest_state("lootr:lootr_chest", "single");
+    let mut chunk = chunk_tag(vec![]);
+    *chunk.get_mut("sections").unwrap() = Tag::List(vec![section(vec![kind.clone()], None)]);
+    assert_eq!(
+        block_state::first_orphan(&chunk, pos, &Default::default()),
+        Ok(Some([-32, 48, -16])),
+    );
+    let mut data = vec![0; 256];
+    data[0] = 15;
+    *chunk.get_mut("sections").unwrap() = Tag::List(vec![section(
+        vec![state("minecraft:air", &[]), kind],
+        Some(data),
+    )]);
+    assert_eq!(
+        block_state::first_orphan(&chunk, pos, &Default::default()),
+        Err("block-state index outside palette".into()),
+    );
 }
 
 #[test]
@@ -583,12 +663,17 @@ fn region_overlay_migrates_a_barrel_with_its_facing_and_private_claims() {
         claim,
     );
     let mut source_chunk = chunk_tag(vec![holder.clone()]);
+    let mut words = vec![0_i64; 256];
+    words[223] = 1_i64 << 60;
     *source_chunk.get_mut("sections").unwrap() = Tag::List(vec![section(
-        vec![state(
-            "lootr:lootr_barrel",
-            &[("facing", "down"), ("open", "true")],
-        )],
-        None,
+        vec![
+            state("minecraft:chest", &[]),
+            state(
+                "lootr:lootr_barrel",
+                &[("facing", "down"), ("open", "true")],
+            ),
+        ],
+        Some(words),
     )]);
     write_region(&source.0.join("region/r.-1.-1.mca"), source_chunk);
 
@@ -1630,6 +1715,58 @@ fn upstream_java_gametest_then_lootr_overlay() {
     let completed = build_region_overlay(&source, &upgraded.0, &output, &mut report);
     assert_eq!(completed, Ok(true), "{}", String::from_utf8_lossy(&report));
     assert_eq!(overlay_manifest::verify(&upgraded.0, &output), Ok(1));
+
+    // Leave the real source and checked destination alone. In a scratch
+    // copy, use Java-written packed terrain from the genuine holder's chunk
+    // but omit the block-entity list in an extra nested dimension region.
+    let orphan = Scratch::new();
+    for (name, bytes) in &before {
+        let dest = orphan.0.join(name);
+        fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        fs::write(dest, bytes).unwrap();
+    }
+    let (source_region, source_index) = region::address(dimension, pos).unwrap();
+    let mut orphan_chunk = region::Region::open(&source, &source.join(&source_region))
+        .unwrap()
+        .chunk_version(source_index, VERSION)
+        .unwrap();
+    let Tag::Compound(fields) = &mut orphan_chunk else {
+        unreachable!()
+    };
+    assert!(fields.remove(&"block_entities".into()).is_some());
+    let orphan_path = orphan
+        .0
+        .join("dimensions/lootr_qa/missing/holder/region")
+        .join(source_region.file_name().unwrap());
+    write_region_at(
+        &orphan_path,
+        orphan_chunk,
+        [pos[0].div_euclid(16), pos[2].div_euclid(16)],
+    );
+    let mut orphan_before = BTreeMap::new();
+    fixture_files(&orphan.0, &orphan.0, &mut orphan_before);
+    let orphan_stage = scratch.0.join("orphan.lootr-stage");
+    let orphan_overlay = scratch.0.join("orphan-overlay");
+    let mut report = Vec::new();
+    let allowed = stage_claims(&orphan.0, &orphan_stage, &mut report);
+    let report = String::from_utf8(report).unwrap();
+    assert_eq!(allowed, Ok(false), "{report}");
+    assert!(
+        report.contains(&format!(
+            "Lootr block state at {pos:?} has no Lootr block entity"
+        )),
+        "{report}"
+    );
+    assert!(report.contains("matched=1 blocked=1"), "{report}");
+    assert!(!build_region_overlay(&orphan.0, &upgraded.0, &orphan_overlay, io::sink()).unwrap());
+    assert!(!orphan_stage.exists() && !orphan_overlay.exists());
+    let mut orphan_after = BTreeMap::new();
+    fixture_files(&orphan.0, &orphan.0, &mut orphan_after);
+    assert_eq!(orphan_before, orphan_after);
+    println!(
+        "Java-written packed terrain with a missing Lootr block-entity list blocked both exports."
+    );
+
     let (region, index) = region::upgraded_address(dimension, pos).unwrap();
     assert_eq!(
         region::upgraded_address(dimension, neighbor).unwrap(),

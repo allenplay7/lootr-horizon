@@ -330,6 +330,7 @@ impl Hooks for Lootr {
             api::Command::op("lootr inspect-claim <pos:block_pos> <uuid:word>", 2),
             api::Command::op("lootr prepare <pos:block_pos>", 2),
             api::Command::op("lootr inspect-area <from:block_pos> <to:block_pos>", 2),
+            api::Command::op("lootr prepare-area <from:block_pos> <to:block_pos>", 2),
             api::Command::op("lootr reset-all <pos:block_pos>", 2),
             api::Command::op("lootr reset-player <pos:block_pos> <player:player>", 2),
             api::Command::op("lootr reset-uuid <pos:block_pos> <uuid:word>", 2),
@@ -366,7 +367,7 @@ impl Hooks for Lootr {
             respond(host, "The command dimension is unavailable.".into());
             return Flow::Cancel;
         }
-        if action == "inspect-area" {
+        if matches!(action.as_str(), "inspect-area" | "prepare-area") {
             let argument = |name| match event.command.argument(name) {
                 Some(api::CommandArgumentValue::BlockPos(pos)) => Some(*pos),
                 _ => None,
@@ -376,15 +377,36 @@ impl Hooks for Lootr {
                 return Flow::Cancel;
             };
             let Some(area) = InspectArea::new(from, to) else {
+                let name = if action == "inspect-area" {
+                    "Inspect-area"
+                } else {
+                    "Prepare-area"
+                };
                 respond(
                     host,
-                    format!("Inspect-area is limited to {AREA_BLOCK_LIMIT} block positions."),
+                    format!("{name} is limited to {AREA_BLOCK_LIMIT} block positions."),
                 );
                 return Flow::Cancel;
             };
             let settings = self.settings.lock().unwrap().clone();
             let report = area.inspect(|pos| inspect_prepare_at(host, level, pos, &settings));
-            respond(host, report.summary(&dimension));
+            let result = if action == "inspect-area" {
+                report.summary(&dimension)
+            } else {
+                report
+                    .prepare(|pos| {
+                        if !level.is_loaded(host, pos) {
+                            return Err("The candidate block became unavailable.");
+                        }
+                        let block = level
+                            .block(host, pos)
+                            .ok_or("The candidate block became unavailable.")?
+                            .id(host);
+                        prepare_conversion(host, level, pos, &block, &settings)
+                    })
+                    .summary(&dimension, &report)
+            };
+            respond(host, result);
             return Flow::Cancel;
         }
         let Some(api::CommandArgumentValue::BlockPos(pos)) = event.command.argument("pos") else {
@@ -856,6 +878,7 @@ fn check_prepare_candidate(
 
 const AREA_BLOCK_LIMIT: i128 = 4096;
 const AREA_PREVIEW_LIMIT: usize = 8;
+const AREA_PREPARE_LIMIT: usize = 32;
 
 struct InspectArea {
     min: [i32; 3],
@@ -877,7 +900,19 @@ struct InspectReport {
     converted: usize,
     other: usize,
     unavailable: usize,
-    preview: Vec<[i32; 3]>,
+    candidates: Vec<[i32; 3]>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum PrepareReport {
+    Unavailable,
+    TooMany,
+    Complete(usize),
+    Stopped {
+        prepared: usize,
+        at: [i32; 3],
+        reason: &'static str,
+    },
 }
 
 impl InspectArea {
@@ -900,8 +935,8 @@ impl InspectArea {
                     match inspect(pos) {
                         AreaCell::Ready => {
                             report.ready += 1;
-                            if report.preview.len() < AREA_PREVIEW_LIMIT {
-                                report.preview.push(pos);
+                            if report.candidates.len() < AREA_PREPARE_LIMIT {
+                                report.candidates.push(pos);
                             }
                         }
                         AreaCell::NotReady => report.not_ready += 1,
@@ -922,18 +957,70 @@ impl InspectReport {
             "Lootr area in {dimension}: {} ready, {} ineligible vanilla containers, {} already Lootr, {} other, {} unavailable. No blocks changed.",
             self.ready, self.not_ready, self.converted, self.other, self.unavailable
         );
-        if !self.preview.is_empty() {
+        if !self.candidates.is_empty() {
             let points = self
-                .preview
+                .candidates
                 .iter()
+                .take(AREA_PREVIEW_LIMIT)
                 .map(|[x, y, z]| format!("{x} {y} {z}"))
                 .collect::<Vec<_>>();
             out.push_str(&format!(" Prepare candidates: {}.", points.join(" | ")));
-            if self.ready > self.preview.len() {
+            if self.ready > AREA_PREVIEW_LIMIT {
                 out.push_str(" Only the first eight are listed.");
             }
         }
         out
+    }
+
+    fn prepare(
+        &self,
+        mut apply: impl FnMut([i32; 3]) -> Result<(), &'static str>,
+    ) -> PrepareReport {
+        if self.unavailable != 0 {
+            return PrepareReport::Unavailable;
+        }
+        if self.ready > AREA_PREPARE_LIMIT {
+            return PrepareReport::TooMany;
+        }
+        // This is a sequence of individually revalidated prepares, not a
+        // transaction over block states. Stop at the first write refusal.
+        for (prepared, &at) in self.candidates.iter().enumerate() {
+            if let Err(reason) = apply(at) {
+                return PrepareReport::Stopped {
+                    prepared,
+                    at,
+                    reason,
+                };
+            }
+        }
+        PrepareReport::Complete(self.candidates.len())
+    }
+}
+
+impl PrepareReport {
+    fn summary(self, dimension: &str, plan: &InspectReport) -> String {
+        match self {
+            Self::Unavailable => format!(
+                "Prepare-area requires all positions to be available. {} unavailable. No blocks changed.",
+                plan.unavailable
+            ),
+            Self::TooMany => format!(
+                "Prepare-area is limited to {AREA_PREPARE_LIMIT} ready containers. {} ready. No blocks changed.",
+                plan.ready
+            ),
+            Self::Complete(count) => format!(
+                "Prepared {count} Lootr containers in {dimension}. Skipped {} ineligible vanilla containers, {} already Lootr and {} other. No claims were created.",
+                plan.not_ready, plan.converted, plan.other
+            ),
+            Self::Stopped {
+                prepared,
+                at: [x, y, z],
+                reason,
+            } => format!(
+                "Prepare-area stopped at {dimension} {x} {y} {z} after preparing {prepared} of {} candidates. {reason} Later targets were not attempted. Use inspect-area to check the current state.",
+                plan.ready
+            ),
+        }
     }
 }
 
@@ -1108,7 +1195,7 @@ mod command_tests {
                 commands: &mut commands,
             },
         );
-        assert_eq!(commands.len(), 10);
+        assert_eq!(commands.len(), 11);
         assert!(commands.iter().all(|command| command.level == 2));
         assert!(
             commands.iter().any(
@@ -1125,9 +1212,11 @@ mod command_tests {
                 .iter()
                 .any(|command| command.usage == "lootr inspect-claim <pos:block_pos> <uuid:word>")
         );
-        assert!(commands.iter().any(|command| {
-            command.usage == "lootr inspect-area <from:block_pos> <to:block_pos>"
-        }));
+        for action in ["inspect-area", "prepare-area"] {
+            assert!(commands.iter().any(|command| {
+                command.usage == format!("lootr {action} <from:block_pos> <to:block_pos>")
+            }));
+        }
         for action in ["prepare", "schedule-refresh", "schedule-decay", "decay"] {
             assert!(
                 commands
@@ -1172,6 +1261,7 @@ mod command_tests {
                 ("reset-all", vec![pos.clone()]),
                 ("prepare", vec![pos.clone()]),
                 ("inspect-area", vec![from.clone(), to.clone()]),
+                ("prepare-area", vec![from.clone(), to.clone()]),
                 ("schedule-refresh", vec![pos.clone()]),
                 ("schedule-decay", vec![pos.clone()]),
                 ("decay", vec![pos.clone()]),
@@ -1247,13 +1337,77 @@ mod command_tests {
             (11, 1, 1, 1, 1)
         );
         assert_eq!(
-            report.preview,
-            (4..12).map(|x| [x, 64, 0]).collect::<Vec<_>>()
+            report.candidates,
+            (4..15).map(|x| [x, 64, 0]).collect::<Vec<_>>()
         );
         let summary = report.summary("minecraft:overworld");
         assert!(summary.contains("1 unavailable. No blocks changed."));
         assert!(summary.contains("Only the first eight are listed."));
         assert!(!summary.contains("12 64 0"));
+    }
+
+    #[test]
+    fn applying_a_batch_does_not_write_when_any_position_is_unavailable_or_the_plan_is_too_large() {
+        let partial = InspectArea::new([0, 64, 0], [4, 64, 0])
+            .unwrap()
+            .inspect(|[x, _, _]| {
+                if x == 3 {
+                    AreaCell::Unavailable
+                } else {
+                    AreaCell::Ready
+                }
+            });
+        let never = |_| panic!("refused preflight must not attempt a write");
+        assert_eq!(partial.prepare(never), PrepareReport::Unavailable);
+        let big = InspectArea::new([0, 64, 0], [32, 64, 0])
+            .unwrap()
+            .inspect(|_| AreaCell::Ready);
+        assert_eq!(big.ready, 33);
+        assert_eq!(big.candidates.len(), AREA_PREPARE_LIMIT);
+        assert_eq!(big.prepare(never), PrepareReport::TooMany);
+    }
+
+    #[test]
+    fn apply_visits_only_ready_cells_in_order_and_leaves_later_cells_untouched_after_refusal() {
+        let plan = InspectArea::new([6, 64, 0], [0, 64, 0])
+            .unwrap()
+            .inspect(|[x, _, _]| match x {
+                1 => AreaCell::NotReady,
+                3 => AreaCell::Converted,
+                5 => AreaCell::Other,
+                _ => AreaCell::Ready,
+            });
+        let mut writes = Vec::new();
+        let result = plan.prepare(|pos| {
+            writes.push(pos);
+            if pos[0] == 4 {
+                Err("Candidate changed.")
+            } else {
+                Ok(())
+            }
+        });
+        assert_eq!(writes, [[0, 64, 0], [2, 64, 0], [4, 64, 0]]);
+        assert_eq!(
+            result,
+            PrepareReport::Stopped {
+                prepared: 2,
+                at: [4, 64, 0],
+                reason: "Candidate changed."
+            }
+        );
+        assert!(
+            result
+                .summary("minecraft:overworld", &plan)
+                .contains("2 of 4 candidates")
+        );
+        assert_eq!(plan.prepare(|_| Ok(())), PrepareReport::Complete(4));
+        let empty = InspectArea::new([0, 64, 0], [0, 64, 0])
+            .unwrap()
+            .inspect(|_| AreaCell::Converted);
+        assert_eq!(
+            empty.prepare(|_| panic!("nothing pending")),
+            PrepareReport::Complete(0)
+        );
     }
 
     #[test]

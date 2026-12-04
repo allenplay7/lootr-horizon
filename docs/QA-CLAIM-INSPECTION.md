@@ -154,6 +154,41 @@ zero ready and two already Lootr. The other controls must remain unchanged.
 Keep the operator and guest command results with the install and restart
 evidence. The preview never performs bulk conversion.
 
+## Prepare a small loaded area
+
+`/lootr prepare-area <from> <to>` is a level-2 operator command for existing
+unopened loot tables only. It is separate from the read-only `inspect-area`.
+Both commands normalize the corners and inspect at most 4,096 block positions
+in the command's dimension. The write refuses the entire request if any
+position is unavailable or if there are more than 32 eligible blocks. It joins
+no chunks and skips ordinary, filtered, or already converted storage.
+
+1. In a disposable instance, put one pending chest, trapped chest, barrel and
+   uncoloured shulker in the same loaded area. Give them a signed seed and put
+   an ordinary non-loot-table barrel and a blacklisted pending chest between
+   them. `inspect-area` should list only the four eligible coordinates. Before
+   applying, verify that a level-0 and level-1 guest cannot run `prepare-area`.
+2. Run `prepare-area` with the corners reversed. Expect four prepared blocks,
+   with their original facing, signed seed, table and chest waterlogging. Check
+   zero claims and no deadlines. No menus, inventory items, or drops are created.
+   The two ineligible blocks must retain their data. Repeating the command
+   prepares zero and must not reset any claim.
+3. Before the first apply, include an unloaded coordinate along with a loaded,
+   otherwise eligible block. The request must refuse before any write. Also
+   try more than 32 eligible barrels in a loaded row and a 4,097-position box.
+   Both requests must leave the blocks vanilla.
+4. Save and restart before opening the prepared containers. Check the settings
+   and all four zero-claim states. Open each as two distinct LAN players.
+   They receive independent one-item claims and the ordinary barrel still
+   has its single shared item. After taking loot, restart and verify the exact
+   counts, depleted claims, and shared vanilla storage without new items.
+
+This is not an atomic area rewrite. After the complete read-only preflight,
+the command rechecks and prepares each candidate using the single-block
+policy. If a write fails, it reports the failing coordinate and how many had
+already succeeded, and makes no attempt on later candidates. Run `inspect-area`
+again to see the current state.
+
 ## Upstream command scope
 
 - Java Lootr's `open_as` and `open_as_uuid` open the stored inventory under a different
@@ -162,8 +197,8 @@ evidence. The preview never performs bulk conversion.
 - Java Lootr's `custom-chest` and area convert commands use placed items as a reference
   inventory. That is separate from converting a pending loot table and requires a defined
   reference-inventory format and explicit safe conversion semantics in this port. The
-  single loaded target accepted by `prepare` is not a reference-inventory or area job.
-  `inspect-area` is a read-only aid for selecting eligible targets, not Java's area conversion.
+  `prepare` and `prepare-area` commands do not use reference inventories. `inspect-area`
+  is a read-only aid for selecting eligible targets, not Java's area conversion.
   The pinned host transaction covers block-entity data and item storage, not
   the block-state replacements an atomic area conversion would need. A safe
   all-or-nothing apply would need that coverage or a host-owned batch operation.

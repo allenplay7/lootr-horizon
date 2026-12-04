@@ -223,12 +223,85 @@ fn rejected(
 
 type MatchedBlocks = BTreeSet<(String, [i32; 3], u128)>;
 
-fn audit_entities(world: &Path, scan: &mut Audit, out: &mut impl Write) -> Result<()> {
-    for dir in ["entities", "DIM-1/entities", "DIM1/entities"] {
-        let paths = match files(world, &world.join(dir)) {
+#[derive(Default)]
+struct CustomRoots {
+    blocks: Vec<PathBuf>,
+    entities: Vec<PathBuf>,
+}
+
+/// Java stores dimension IDs containing slashes in nested directories. Walk
+/// those directories, including directories named "region" in the ID itself.
+/// This is discovery only. The supported source and destination addresses
+/// for staged claims above deliberately remain limited to vanilla dimensions.
+fn custom_roots(world: &Path, scan: &mut Audit, out: &mut impl Write) -> Result<CustomRoots> {
+    let mut roots = CustomRoots::default();
+    let top = world.join("dimensions");
+    match top.symlink_metadata() {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(roots),
+        Err(err) => return Err(io_err(err)),
+        Ok(meta) if !meta.is_dir() => {
+            rejected(
+                scan,
+                out,
+                "dimensions",
+                "custom dimension root is not an ordinary directory",
+            )?;
+            return Ok(roots);
+        }
+        Ok(_) => {}
+    }
+    let mut todo = vec![(top, 0)];
+    while let Some((dir, depth)) = todo.pop() {
+        let relative = dir.strip_prefix(world).unwrap();
+        if dir.canonicalize().map_err(io_err)? != dir {
+            rejected(
+                scan,
+                out,
+                relative.display(),
+                "linked or aliased custom dimension directory",
+            )?;
+            continue;
+        }
+        if depth >= 3 {
+            match dir.file_name().and_then(|name| name.to_str()) {
+                Some("region") => roots.blocks.push(relative.to_owned()),
+                Some("entities") => roots.entities.push(relative.to_owned()),
+                _ => {}
+            }
+        }
+        for entry in fs::read_dir(&dir).map_err(io_err)? {
+            let entry = entry.map_err(io_err)?;
+            let kind = entry.file_type().map_err(io_err)?;
+            let path = entry.path();
+            if kind.is_symlink() {
+                rejected(
+                    scan,
+                    out,
+                    path.strip_prefix(world).unwrap().display(),
+                    "linked entry inside the custom dimension tree",
+                )?;
+            } else if kind.is_dir() {
+                todo.push((path, depth + 1));
+            }
+        }
+    }
+    roots.blocks.sort();
+    roots.entities.sort();
+    Ok(roots)
+}
+
+fn audit_entities(
+    world: &Path,
+    custom: Vec<PathBuf>,
+    scan: &mut Audit,
+    out: &mut impl Write,
+) -> Result<()> {
+    let vanilla = ["entities", "DIM-1/entities", "DIM1/entities"].map(PathBuf::from);
+    for dir in vanilla.into_iter().chain(custom) {
+        let paths = match files(world, &world.join(&dir)) {
             Ok(paths) => paths,
             Err(reason) => {
-                rejected(scan, out, dir, &reason)?;
+                rejected(scan, out, dir.display(), &reason)?;
                 continue;
             }
         };
@@ -279,11 +352,16 @@ fn audit_entities(world: &Path, scan: &mut Audit, out: &mut impl Write) -> Resul
 
 pub(super) fn audit(world: &Path, matched: &MatchedBlocks, mut out: impl Write) -> Result<Audit> {
     let mut scan = Audit::default();
-    for (dimension, dir) in DIMENSIONS {
-        let paths = match files(world, &world.join(dir)) {
+    let custom = custom_roots(world, &mut scan, &mut out)?;
+    let vanilla = DIMENSIONS.map(|(id, dir)| (Some(id), PathBuf::from(dir)));
+    for (dimension, dir) in vanilla
+        .into_iter()
+        .chain(custom.blocks.into_iter().map(|dir| (None, dir)))
+    {
+        let paths = match files(world, &world.join(&dir)) {
             Ok(paths) => paths,
             Err(reason) => {
-                rejected(&mut scan, &mut out, dir, &reason)?;
+                rejected(&mut scan, &mut out, dir.display(), &reason)?;
                 continue;
             }
         };
@@ -345,6 +423,16 @@ pub(super) fn audit(world: &Path, matched: &MatchedBlocks, mut out: impl Write) 
                     {
                         continue; // ordinary vanilla or unrelated mod block
                     }
+                    let Some(dimension) = dimension else {
+                        scan.unmatched += 1;
+                        rejected(
+                            &mut scan,
+                            &mut out,
+                            format_args!("{relative} slot {index}"),
+                            "Lootr block entity in a custom dimension needs separate migration",
+                        )?;
+                        continue;
+                    };
                     let position =
                         || Ok::<_, String>([int(row, "x")?, int(row, "y")?, int(row, "z")?]);
                     let pos = match position() {
@@ -390,6 +478,6 @@ pub(super) fn audit(world: &Path, matched: &MatchedBlocks, mut out: impl Write) 
             }
         }
     }
-    audit_entities(world, &mut scan, &mut out)?;
+    audit_entities(world, custom.entities, &mut scan, &mut out)?;
     Ok(scan)
 }

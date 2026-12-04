@@ -298,6 +298,71 @@ fn entity_chunk(position: [i32; 2], rows: Vec<Tag>) -> Tag {
 }
 
 #[test]
+fn nested_custom_dimension_audit_refuses_lootr_blocks_and_entity_passengers() {
+    let world = staging_world(
+        vec![inventory(11, None), inventory(22, Some(vec![item(7)]))],
+        block("lootr:lootr_chest", ID, SEED),
+    );
+    // "region" can also be a component of a Java dimension's namespaced ID.
+    let custom = world.0.join("dimensions/fixture/caves/region/deep");
+    let region = custom.join("region/r.-1.-1.mca");
+    let entities = custom.join("entities/r.-1.-1.mca");
+    let chunk_pos = [POS[0].div_euclid(16), POS[2].div_euclid(16)];
+    let ordinary = Tag::compound([("id", text("minecraft:chest"))]);
+    let boat = Tag::compound([("id", text("minecraft:oak_boat"))]);
+    write_region(&region, chunk_tag(vec![ordinary]));
+    write_region(&entities, entity_chunk(chunk_pos, vec![boat]));
+    assert!(
+        audit(&world.0, io::sink()).unwrap(),
+        "ordinary custom storage must not block"
+    );
+
+    // An otherwise exact match to the Overworld record must never cover a
+    // saved copy at the same coordinates in a different dimension.
+    write_region(
+        &region,
+        chunk_tag(vec![block("lootr:lootr_chest", ID, SEED)]),
+    );
+    let frame = Tag::compound([("id", text("lootr:item_frame"))]);
+    let boat = Tag::compound([
+        ("id", text("minecraft:oak_boat")),
+        ("Passengers", Tag::List(vec![frame])),
+    ]);
+    write_region(&entities, entity_chunk(chunk_pos, vec![boat]));
+    let before = [fs::read(&region).unwrap(), fs::read(&entities).unwrap()];
+    let output = Scratch::new();
+    let path = output.0.join("claims.lootr-stage");
+    let mut report = Vec::new();
+    assert!(!stage_claims(&world.0, &path, &mut report).unwrap());
+    assert!(!path.exists());
+    assert_eq!(
+        [fs::read(region).unwrap(), fs::read(entities).unwrap()],
+        before
+    );
+    let report = String::from_utf8(report).unwrap();
+    assert!(report.contains("Lootr block entity in a custom dimension needs separate migration"));
+    assert!(report.contains("Lootr entity needs separate migration"));
+    assert!(report.contains("matched=1 blocked=2"), "{report}");
+    assert!(!report.contains(&format!("{ID:032x}")), "{report}");
+    assert!(!report.contains("item_frame"), "{report}");
+}
+
+#[cfg(unix)]
+#[test]
+fn custom_dimension_links_are_refused_without_following_them() {
+    let world = staging_world(vec![], block("lootr:lootr_chest", ID, SEED));
+    let other = Scratch::new();
+    let namespace = world.0.join("dimensions/fixture");
+    fs::create_dir_all(&namespace).unwrap();
+    std::os::unix::fs::symlink(&other.0, namespace.join("borrowed")).unwrap();
+    let mut report = Vec::new();
+    assert!(!audit(&world.0, &mut report).unwrap());
+    let report = String::from_utf8(report).unwrap();
+    assert!(report.contains("linked entry inside the custom dimension tree"));
+    assert!(!report.contains(other.0.to_str().unwrap()));
+}
+
+#[test]
 fn unclaimed_java_entities_block_staging_even_as_passengers() {
     let world = staging_world(
         vec![inventory(11, None), inventory(22, Some(vec![item(7)]))],
@@ -1491,7 +1556,53 @@ fn upstream_java_gametest_then_lootr_overlay() {
         let mut after = BTreeMap::new();
         fixture_files(&source, &source, &mut after);
         assert_eq!(after, before, "source save changed during a refused export");
+
+        // Re-use real, stopped Java Anvil bytes. The minecart's chunk is
+        // only present below a nested custom dimension in this scratch copy,
+        // and the real block chunk still exists at its original address too.
+        let relocated = Scratch::new();
+        let (real_block_region, _) = region::address(dimension, pos).unwrap();
+        let region_name = real_block_region.file_name().unwrap();
+        let real_entity_region = Path::new("entities").join(region_name);
+        assert!(before.contains_key(&real_entity_region));
+        let custom = Path::new("dimensions/lootr_qa/deep/review");
+        for (name, bytes) in &before {
+            let relative = if *name == real_entity_region {
+                custom.join("entities").join(region_name)
+            } else {
+                name.clone()
+            };
+            let path = relocated.0.join(relative);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, bytes).unwrap();
+        }
+        let block_copy = relocated.0.join(custom).join(&real_block_region);
+        fs::create_dir_all(block_copy.parent().unwrap()).unwrap();
+        fs::write(&block_copy, &before[&real_block_region]).unwrap();
+        let mut relocated_before = BTreeMap::new();
+        fixture_files(&relocated.0, &relocated.0, &mut relocated_before);
+        let mut report = Vec::new();
+        assert!(!stage_claims(&relocated.0, &stage, &mut report).unwrap());
+        let report = String::from_utf8(report).unwrap();
+        assert!(
+            report.contains("Lootr block entity in a custom dimension"),
+            "{report}"
+        );
+        assert!(
+            report.contains("1 unsupported Lootr entity record(s)"),
+            "{report}"
+        );
+        assert!(
+            report.contains("review") && report.contains("matched=1 blocked=2"),
+            "{report}"
+        );
+        assert!(!build_region_overlay(&relocated.0, &destination, &overlay, io::sink()).unwrap());
+        assert!(!stage.exists() && !overlay.exists());
+        let mut relocated_after = BTreeMap::new();
+        fixture_files(&relocated.0, &relocated.0, &mut relocated_after);
+        assert_eq!(relocated_before, relocated_after);
         println!("The real unclaimed Java Lootr minecart blocked both kinds of export.");
+        println!("The same real bytes at nested custom-dimension addresses blocked both exports.");
         return;
     }
     let upgraded = Scratch::new();

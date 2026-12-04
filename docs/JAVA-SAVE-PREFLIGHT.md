@@ -173,8 +173,14 @@ block can look similar. The three vanilla dimensions' separate entity regions
 are checked too. A saved Lootr minecart or item frame refuses the whole
 export even if it has no claim file or is a passenger of another entity.
 Ordinary vanilla entities do not block the audit. The entity report counts
-unsupported holders without printing their saved data. The tool still does
-not audit custom dimensions or block states with no block entity. Inline
+unsupported holders without printing their saved data. Preflight also walks
+Java's nested `dimensions/<namespace>/<path>/region` and `entities` directories.
+Any Lootr block entity or entity in a custom dimension blocks the whole export,
+even without a sidecar or if it shares coordinates and UUID with a verified
+Overworld chest. Ordinary custom-dimension storage is not itself a refusal.
+This is an audit, not permission to migrate custom-dimension claims. Linked
+custom-dimension directories are refused, and block states with no block entity
+are still not audited. Inline
 gzip, zlib, and uncompressed chunks are supported. A different chunk version,
 external chunk, unsupported compression, or broken sector map blocks the
 audit instead of letting it silently skip that region. The command does not
@@ -351,7 +357,11 @@ Run the Java fixture command with `--fixture-entity-refusal` in place of
 alongside the normally migratable chest, without ever creating a minecart
 claim. The expected result is one matched chest and one unsupported entity.
 The harness checks that neither a staging bundle nor an overlay was written
-and that the Java fixture is byte-for-byte unchanged. This mode proves a
+and that the Java fixture is byte-for-byte unchanged. It then moves the saved
+entity region and copies the saved block region into nested custom-dimension
+locations in a scratch copy. Neither holder may bypass either export there.
+The test uses actual Java-written Anvil bytes, without asserting that Horizon
+can open or migrate that custom dimension. This mode proves a
 refusal. It does not migrate minecarts or item frames, which remain tracked
 in [#2](https://github.com/allenplay7/lootr-horizon/issues/2) and
 [#13](https://github.com/allenplay7/lootr-horizon/issues/13).

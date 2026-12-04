@@ -110,10 +110,25 @@ impl IPayloadHandler for Receiver {
             })
             .count();
         if self.fixture {
-            eprintln!(
+            let line = format!(
                 "Lootr first-claim cue {dimension} {} {} {} submitted {submitted}",
                 pos[0], pos[1], pos[2]
             );
+            #[cfg(not(target_arch = "wasm32"))]
+            eprintln!("{line}");
+            #[cfg(target_arch = "wasm32")]
+            {
+                // wasm32-unknown-unknown has no diagnostic stdout. Keep an
+                // isolated, bounded receipt only when game-test mode is on.
+                let path = crate::api::ConfigPath::new("qa-first-claim-cues.txt").unwrap();
+                let files = host.data_files();
+                let mut log = files.read(&path).unwrap_or_default();
+                if log.len() + line.len() + 1 <= 4096 {
+                    log.extend(line.as_bytes());
+                    log.push(b'\n');
+                    let _ = files.write(&path, &log);
+                }
+            }
         }
         Ok(())
     }

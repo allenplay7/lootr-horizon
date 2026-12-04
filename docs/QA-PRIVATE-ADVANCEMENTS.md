@@ -225,7 +225,10 @@ Per-viewer skins and persistent visual markers are still unsupported. Shared blo
 ## Check the private first-claim spark
 
 Start two Horizon clients on the pinned build with `--game-tests` and capture
-separate logs. In a new disposable LAN world, place a pending chest with the
+separate logs. For WebAssembly, look in each disposable game directory under
+`horizon-mod-data/lootr/qa-first-claim-cues.txt` instead. Use a separate game
+directory per client, and compare receipts before and after a restart because
+this file survives process exits. In a new disposable LAN world, place a pending chest with the
 [one-emerald fixture](../tests/fixtures/custom-loot-pack) and stock a separate
 ordinary barrel with a diamond. Keep both players nearby. Do not use a real world.
 

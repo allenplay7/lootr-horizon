@@ -330,6 +330,8 @@ impl Hooks for Lootr {
         event.commands.extend([
             api::Command::op("lootr status <pos:block_pos>", 2),
             api::Command::op("lootr inspect-claim <pos:block_pos> <uuid:word>", 2),
+            api::Command::op("lootr openers <pos:block_pos>", 2),
+            api::Command::op("lootr openers <pos:block_pos> <after:word>", 2),
             api::Command::op("lootr prepare <pos:block_pos>", 2),
             api::Command::op("lootr inspect-area <from:block_pos> <to:block_pos>", 2),
             api::Command::op("lootr prepare-area <from:block_pos> <to:block_pos>", 2),
@@ -465,6 +467,42 @@ impl Hooks for Lootr {
                         decay.map_or("disabled".into(), |tick| tick.to_string())
                     ),
                 );
+            }
+            "openers" => {
+                let after = match event.command.argument("after") {
+                    None => None,
+                    Some(api::CommandArgumentValue::String(input)) => {
+                        let Some(uuid) = parse_player_uuid(input) else {
+                            respond(host, "Enter a valid opener cursor UUID.".into());
+                            return Flow::Cancel;
+                        };
+                        Some(uuid)
+                    }
+                    _ => return Flow::Cancel,
+                };
+                let page = storage::claim_page(&data, after);
+                respond(
+                    host,
+                    format!(
+                        "Lootr {location}: {} saved claims, {} shown.",
+                        page.total,
+                        page.owners.len()
+                    ),
+                );
+                for owner in &page.owners {
+                    respond(host, format!("Claim owner UUID: {owner:032x}"));
+                }
+                if page.has_more
+                    && let Some(owner) = page.owners.last()
+                {
+                    respond(
+                        host,
+                        format!(
+                            "Next page: /lootr openers {} {} {} {owner:032x}",
+                            pos[0], pos[1], pos[2]
+                        ),
+                    );
+                }
             }
             "reset-all" => {
                 storage::clear_inventories(&mut data);
@@ -1206,7 +1244,7 @@ mod command_tests {
                 commands: &mut commands,
             },
         );
-        assert_eq!(commands.len(), 11);
+        assert_eq!(commands.len(), 13);
         assert!(commands.iter().all(|command| command.level == 2));
         assert!(
             commands.iter().any(
@@ -1227,6 +1265,12 @@ mod command_tests {
             assert!(commands.iter().any(|command| {
                 command.usage == format!("lootr {action} <from:block_pos> <to:block_pos>")
             }));
+        }
+        for usage in [
+            "lootr openers <pos:block_pos>",
+            "lootr openers <pos:block_pos> <after:word>",
+        ] {
+            assert!(commands.iter().any(|command| command.usage == usage));
         }
         for action in ["prepare", "schedule-refresh", "schedule-decay", "decay"] {
             assert!(
@@ -1255,6 +1299,10 @@ mod command_tests {
             "pos".into(),
             api::CommandArgumentValue::BlockPos([1, 64, 1]),
         );
+        let after = api::CommandArgument::new(
+            "after".into(),
+            api::CommandArgumentValue::String(format!("{:032x}", owner.uuid())),
+        );
         let from = api::CommandArgument::new(
             "from".into(),
             api::CommandArgumentValue::BlockPos([0, 64, 0]),
@@ -1267,6 +1315,8 @@ mod command_tests {
             for (action, arguments) in [
                 ("status", vec![pos.clone()]),
                 ("inspect-claim", vec![pos.clone(), uuid.clone()]),
+                ("openers", vec![pos.clone()]),
+                ("openers", vec![pos.clone(), after.clone()]),
                 ("reset-uuid", vec![pos.clone(), uuid.clone()]),
                 ("reset-player", vec![pos.clone(), target.clone()]),
                 ("reset-all", vec![pos.clone()]),

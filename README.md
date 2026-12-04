@@ -66,6 +66,8 @@ An enabled timer starts when the container is opened and saves its deadline with
 
 An opening player sees a private action-bar notice when a timer is within `timer_notify_ticks` (600 ticks by default, about 30 seconds at full tick rate). If both qualify, the nearer deadline is shown, with decay breaking ties. An expiry processed by the open action also gives private feedback. Tick-driven expiry stays silent. Set `timer_notify_ticks = 0` to silence notices without changing the timers.
 
+Players do not need operator permissions to use `/lootr notices` to check their preference, `/lootr notices false` to mute their own timer notices, or `/lootr notices true` to restore them. The preference belongs to that player in this world's save. It does not change anyone else's notices, the server's notice limits, loot, or timer deadlines.
+
 Set `power_comparators = false` to make converted-container comparators output 0. When Horizon reloads the setting, converted containers notify nearby comparators on their next block-entity tick. Containers outside ticking range catch up when they resume ticking.
 
 ## Conversion filters

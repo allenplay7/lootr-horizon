@@ -436,6 +436,8 @@ impl Hooks for Lootr {
         event: &mut api::RegisterCommandsEvent<'_>,
     ) {
         event.commands.extend([
+            api::Command::new("lootr notices"),
+            api::Command::new("lootr notices <enabled:boolean>"),
             api::Command::op("lootr status <pos:block_pos>", 2),
             api::Command::op("lootr inspect-claim <pos:block_pos> <uuid:word>", 2),
             api::Command::op("lootr openers <pos:block_pos>", 2),
@@ -466,6 +468,27 @@ impl Hooks for Lootr {
         let respond = |host: &mut dyn ServerHost, message: String| {
             let _ = host.commands().feedback(Text::literal(message));
         };
+        if action == "notices" {
+            let api::CommandSource::Player { player, .. } = event.source else {
+                respond(
+                    host,
+                    "Only a player can change or inspect their timer notices.".into(),
+                );
+                return Flow::Cancel;
+            };
+            let enabled = match event.command.argument("enabled") {
+                None => None,
+                Some(api::CommandArgumentValue::Boolean(enabled)) => Some(*enabled),
+                _ => return Flow::Cancel,
+            };
+            let message = match timer_feedback::preference(host, *player, enabled) {
+                Ok(true) => "Your Lootr timer notices are enabled.",
+                Ok(false) => "Your Lootr timer notices are muted.",
+                Err(_) => "Your Lootr timer notice preference is unavailable.",
+            };
+            respond(host, message.into());
+            return Flow::Cancel;
+        }
         if event.source.permission().level() < 2 {
             respond(host, "Lootr commands require operator level 2.".into());
             return Flow::Cancel;
@@ -1672,8 +1695,14 @@ mod command_tests {
                 commands: &mut commands,
             },
         );
-        assert_eq!(commands.len(), 13);
-        assert!(commands.iter().all(|command| command.level == 2));
+        assert_eq!(commands.len(), 15);
+        for command in &commands {
+            let public = matches!(
+                command.usage.as_str(),
+                "lootr notices" | "lootr notices <enabled:boolean>"
+            );
+            assert_eq!(command.level, if public { 0 } else { 2 });
+        }
         assert!(
             commands.iter().any(
                 |command| command.usage == "lootr reset-player <pos:block_pos> <player:player>"
@@ -1707,6 +1736,56 @@ mod command_tests {
                     .any(|command| command.usage == format!("lootr {action} <pos:block_pos>"))
             );
         }
+    }
+
+    #[test]
+    fn personal_preference_uses_the_player_source_and_cannot_be_set_from_console() {
+        let mut host = FakeHost::new();
+        let dimension = host.level.level().dimension();
+        host.join(1, 1);
+        host.join(2, 2);
+        let a = host.player(1).unwrap();
+        let b = host.player(2).unwrap();
+        let command = api::CommandInvocation::new(
+            vec!["lootr".into(), "notices".into()],
+            vec![api::CommandArgument::new(
+                "enabled".into(),
+                api::CommandArgumentValue::Boolean(false),
+            )],
+            dimension,
+            [0.0, 64.0, 0.0],
+        );
+        let lootr = Lootr::default();
+        let run = |host: &mut FakeHost, source: api::CommandSource| {
+            assert!(matches!(
+                lootr.run_mod_command(
+                    host,
+                    &mut api::RunModCommandEvent {
+                        source: &source,
+                        command: &command,
+                        cancelled: false,
+                    }
+                ),
+                Flow::Cancel
+            ));
+        };
+        run(
+            &mut host,
+            api::CommandSource::Console {
+                permission: api::PermissionLevel::Owners,
+            },
+        );
+        assert_eq!(timer_feedback::preference(&mut host, a, None), Ok(true));
+        assert_eq!(timer_feedback::preference(&mut host, b, None), Ok(true));
+        run(
+            &mut host,
+            api::CommandSource::Player {
+                player: b,
+                permission: api::PermissionLevel::All,
+            },
+        );
+        assert_eq!(timer_feedback::preference(&mut host, b, None), Ok(false));
+        assert!(host.messages.broadcast_lines().is_empty());
     }
 
     #[test]

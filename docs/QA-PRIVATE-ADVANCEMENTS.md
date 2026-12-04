@@ -217,8 +217,37 @@ Horizon 100-open milestone does not grant Java's trophy. Java's
 `custom-map` is a dimension conversion job tracked in
 [#17](https://github.com/allenplay7/lootr-horizon/issues/17), not a filled-map item.
 This port uses an action bar for timer notices and does not provide Java's
-optional timer toast or per-client notification preferences. Claim-specific
-skins and particles are outside this first set. Shared block textures are unchanged.
+optional timer toast. Players can instead [mute and restore their own notices](#check-personal-timer-notice-preferences)
+with a persisted per-world preference. Claim-specific skins and particles
+are outside this first set. Shared block textures are unchanged.
+
+## Check personal timer notice preferences
+
+Use the pinned Horizon host and two clients in a **disposable** world with
+`refresh_ticks = 3600`, `decay_ticks = 7200` and `timer_notify_ticks = 7200`.
+Keep the guest at permission level 0. Use the [two-client action-bar check](#check-the-two-live-action-bars-with-horizon-control)
+with a fresh control message for each client before each tested open.
+
+1. With no preferences saved, check that both players report enabled. Have the host
+   open a pending one-emerald chest, see the normal refresh notice, and leave the
+   host's emerald untouched. Record the saved refresh and decay deadlines.
+2. The guest runs `/lootr notices false` and confirms their preference is muted.
+   Attempts to add the host as a command argument must fail. The host still reports
+   enabled. Verify the guest sees a silent open, receives their own one emerald,
+   and leaves the host's claim and both deadlines untouched. The host still sees
+   the refresh notice on their next open.
+3. Save and fully restart the host. Reconnect both identities. Verify that the
+   guest remains muted, the host still gets their own refresh notice, and the loaded
+   guest claim is empty. Have the guest run `/lootr notices true` and reopen to
+   verify the notice immediately returns, without changing the spent claim.
+4. Confirm that the host still has one private emerald, the guest has exactly one
+   in their inventory, and an ordinary stocked barrel still contains just its
+   original diamond. No loose loot should appear. Finally, restart with
+   `timer_notify_ticks = 0` and verify that an enabled player also opens silently.
+
+Repeat from a disposable copy of a v0.4.3 fixture to verify that an older player
+without a preference still defaults to enabled, and that installing this build or
+changing the preference does not modify a previously saved claim.
 
 ## Check the advancement and sound draft with the conversion fix
 

@@ -29,7 +29,9 @@ identifier nor an item and does not cancel the interaction.
    Summon a second, **untagged** chest minecart with one ordinary iron ingot as
    a negative control. Keep the containers far enough apart to click one at a time.
 2. With empty hands and out of spectator mode, have the host and guest open
-   each marked vehicle in turn. Only the host should see `0 -> 1` for their
+   each marked vehicle in turn. Use the minecarts normally and sneak-use the
+   chest boat. Standing use can mount a boat instead of opening its storage.
+   Only the host should see `0 -> 1` for their
    click, only the guest should see `1 -> 2` for theirs, and the target kind
    must match. Both see the same normal vanilla inventory. The guest takes
    its one shared diamond. The host reopens the vehicle, sees `2 -> 3` and an

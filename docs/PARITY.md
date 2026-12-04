@@ -11,7 +11,7 @@ This matrix describes v0.4.3 on Horizon revision `0b14f8acfd97fa2c750e42795249dc
 | Trapped chest redstone | Opener count, capped at 15 | Native Horizon lamp checks for open, close, and reset. Simultaneous multiplayer viewer behavior is [tracked](https://github.com/allenplay7/lootr-horizon/issues/6). |
 | Refresh and decay | Supported for loaded blocks and overdue unloaded blocks | Native Horizon checks across deadlines, chunk return, and restart. |
 | Operator commands | Status, reset all, reset online player, reset by UUID, scheduled refresh and decay, immediate decay | Native Horizon checks of command behavior and online/offline UUID claim resets. See the [scheduled command fixture](QA-SCHEDULED-COMMANDS.md). Additional upstream commands are [tracked](https://github.com/allenplay7/lootr-horizon/issues/17). |
-| Chest and hopper minecarts, chest boats | Pending | [Issue #2](https://github.com/allenplay7/lootr-horizon/issues/2). |
+| Chest and hopper minecarts, chest boats | Pending | [Vehicle API fixture](QA-VEHICLE-PROBE.md) for actor lookup, attachments and the pre-unpack gap. [Issue #2](https://github.com/allenplay7/lootr-horizon/issues/2). |
 | Suspicious sand or gravel, decorated pots | Pending | [Issue #3](https://github.com/allenplay7/lootr-horizon/issues/3). |
 | Personal item frames | Pending | [Issue #13](https://github.com/allenplay7/lootr-horizon/issues/13). |
 | Team-shared claims | Pending | [Issue #14](https://github.com/allenplay7/lootr-horizon/issues/14). |

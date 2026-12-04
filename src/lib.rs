@@ -762,9 +762,18 @@ fn convert(
     let flags = BlockUpdateFlags::CLIENTS
         | BlockUpdateFlags::NEIGHBORS
         | BlockUpdateFlags::SKIP_BLOCK_ENTITY_SIDE_EFFECTS;
-    if !level.set_block(host, pos, next_state, flags).ok()? {
-        return None;
-    }
+    // The pinned host unpacks the old pending table while removing the old
+    // entity, even with SKIP_BLOCK_ENTITY_SIDE_EFFECTS. Detach its metadata
+    // before replacement, without consuming it through the loot engine.
+    host.transaction(|host, _| {
+        storage::replace(host, original, storage::without_pending_loot(&data))?;
+        // Only the saved data is journaled. On refusal no block was replaced
+        // and the abort restores its pending table and seed.
+        matches!(level.set_block(host, pos, next_state, flags), Ok(true))
+            .then_some(())
+            .ok_or(())
+    })
+    .ok()?;
     let installed = host.block_entity(level, pos).filter(|entity| {
         storage::initialize(host, *entity, &table, title.as_deref(), &data).is_ok()
     });

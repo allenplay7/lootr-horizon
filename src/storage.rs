@@ -29,6 +29,13 @@ pub fn initialize(
         .ok_or(())
 }
 
+pub fn without_pending_loot(original: &Compound) -> Compound {
+    let mut detached = original.clone();
+    detached.remove(&"LootTable".into());
+    detached.remove(&"LootTableSeed".into());
+    detached
+}
+
 fn initial_data(table: &str, title: Option<&str>, original: &Compound) -> Compound {
     let mut data = Compound::new();
     data.insert(TABLE.into(), Tag::String(table.into()));
@@ -140,6 +147,35 @@ pub fn replace(
 mod tests {
     use super::*;
     use crate::api::{prelude::ItemsHost, testing::FakeHost};
+
+    #[test]
+    fn detaching_pending_loot_keeps_unrelated_fields_and_backup_for_restore() {
+        let mut original = Compound::new();
+        original.insert(
+            "LootTable".into(),
+            Tag::String("fixture:chests/test".into()),
+        );
+        original.insert("LootTableSeed".into(), Tag::Long(i64::MIN));
+        original.insert("CustomName".into(), Tag::String("Named fixture".into()));
+        original.insert("Unrelated".into(), Tag::Int(23));
+
+        let detached = without_pending_loot(&original);
+        assert!(!detached.contains_key(&"LootTable".into()));
+        assert!(!detached.contains_key(&"LootTableSeed".into()));
+        for key in ["CustomName", "Unrelated"] {
+            assert_eq!(detached.get(&key.into()), original.get(&key.into()));
+        }
+        let new = initial_data("fixture:chests/test", Some("Named fixture"), &original);
+        assert_eq!(new.get(&TABLE_SEED.into()), Some(&Tag::Long(i64::MIN)));
+        assert_eq!(
+            original.get(&"LootTableSeed".into()),
+            Some(&Tag::Long(i64::MIN))
+        );
+        assert_eq!(
+            table(&original, "LootTable").as_deref(),
+            Some("fixture:chests/test")
+        );
+    }
 
     #[test]
     fn conversion_only_copies_a_typed_seed_and_resets_keep_it() {

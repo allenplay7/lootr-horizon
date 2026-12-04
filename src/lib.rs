@@ -13,6 +13,7 @@ mod container_sounds;
 #[cfg(test)]
 mod drop_table_tests;
 mod lifecycle;
+mod private_transfer;
 mod storage;
 mod timer_feedback;
 
@@ -809,17 +810,25 @@ impl Hooks for Lootr {
             } else {
                 stack.count()
             };
-            let split = stack.split(amount);
-            let mut updated = slots.clone();
-            updated[slot] = split.remainder;
-            let result = host.transaction(|host, _| {
+            let result: Result<_, ()> = host.transaction(|host, _| {
+                let inventory = player.inventory_slots(host).ok_or(())?;
+                let limit = private_transfer::stack_limit(host, &stack).ok_or(())?;
+                let transfer = private_transfer::plan(&stack, amount, limit, inventory);
+                if transfer.taken == 0 {
+                    return Ok(None);
+                }
+                let mut updated = slots.clone();
+                updated[slot] = stack.shrink(transfer.taken);
                 storage::set_inventory(host, &mut data, event.uuid, &updated)?;
                 storage::replace(host, session.container.entity, data)?;
-                player
-                    .give_stack(host, split.taken.ok_or(())?)
-                    .map_err(|_| ())
+                for (slot, stack) in transfer.writes {
+                    player
+                        .set_inventory_slot(host, slot, Some(stack))
+                        .map_err(|_| ())?;
+                }
+                Ok(Some(updated))
             });
-            if result.is_ok() {
+            if let Ok(Some(updated)) = result {
                 slots = updated;
             }
         }

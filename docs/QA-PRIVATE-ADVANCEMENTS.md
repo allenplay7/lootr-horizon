@@ -140,6 +140,32 @@ Rust fixtures also cover an expiry processed exactly by an open, including
 decay priority when both deadlines are due. The client message contains only
 the timer kind and time, never the loot inventory, owner, or block position.
 
+## Verify ordinary container sounds
+
+Use a separate fresh disposable world with both client sound sliders enabled.
+Converted chests and trapped chests use the normal chest sound, and barrels
+and shulkers use their own vanilla open/close sounds. A sound reports only the
+public fact that a menu has started or stopped being viewed. It does not
+distinguish full, depleted, new, or previously opened claims.
+
+1. Before publishing LAN, open and close a converted container. Expect one
+   positioned open and one positioned close sound on the integrated client.
+2. On LAN, have A and B stand near the same converted block. A opens it and
+   both hear the open sound. With A's menu still open, B opens theirs. There
+   is no second sound on either client. A closes and both stay silent while
+   B keeps their menu. The last close sounds once, even if it is caused by a
+   disconnect. Repeat for all four kinds.
+3. Take each client's own items and compare counts. After a process restart
+   the container is silent until opened, a depleted menu is still depleted,
+   and opening it plays the same sound. Check a nearby ordinary chest with
+   a manually inserted item still follows the vanilla path.
+
+The pinned level sound API routes through the LAN hub and does not play on
+the integrated window. Lootr uses the vanilla positioned sound command on
+the authority's level tick, outside an individual guest's menu callback,
+so ordinary positional attenuation covers both clients. The cue is not saved
+and does not transmit any private data. This does not add lid animations.
+
 ## Scope
 
 The bundled advancements use vanilla artwork and toasts, no chat announcement, and no

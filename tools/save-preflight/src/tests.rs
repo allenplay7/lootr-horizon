@@ -377,6 +377,16 @@ fn invalid_entity_chunk_locations_and_unreadable_lists_do_not_pass() {
     assert!(String::from_utf8(report).unwrap().contains("Entities"));
 }
 
+fn copy_java_sidecars(source: &Path, clone: &Path) {
+    let mut files = BTreeMap::new();
+    fixture_files(source, &source.join("data/lootr"), &mut files);
+    for (relative, bytes) in files {
+        let destination = clone.join(relative);
+        fs::create_dir_all(destination.parent().unwrap()).unwrap();
+        fs::write(destination, bytes).unwrap();
+    }
+}
+
 fn upgraded_world(mut entities: Vec<Tag>, clock: i64) -> Scratch {
     let world = Scratch::new();
     let version = horizon_core::version::DATA_VERSION;
@@ -518,6 +528,7 @@ fn region_overlay_migrates_a_barrel_with_its_facing_and_private_claims() {
     write_region(&source.0.join("region/r.-1.-1.mca"), source_chunk);
 
     let dest = upgraded_world(vec![holder], 1230);
+    copy_java_sidecars(&source.0, &dest.0);
     let (relative, index) = region::upgraded_address("minecraft:overworld", POS).unwrap();
     let path = dest.0.join(&relative);
     let dest_root = dest.0.canonicalize().unwrap();
@@ -602,6 +613,7 @@ fn region_overlay_rebases_deadlines_and_leaves_vanilla_and_both_inputs_unchanged
         &decay,
         timer_file(Some("f0"), vec![timer_row(ID, Tag::Long(SOURCE_TIME - 9))]),
     );
+    copy_java_sidecars(&source.0, &dest.0);
     let (source_relative, index) = region::address("minecraft:overworld", POS).unwrap();
     let (relative, upgraded_index) = region::upgraded_address("minecraft:overworld", POS).unwrap();
     assert_eq!(index, upgraded_index);
@@ -664,6 +676,7 @@ fn overlay_verifies_exact_base_and_refuses_stale_replayed_or_damaged_inputs() {
     let dest = upgraded_world(vec![holder], 1230);
     let tmp = Scratch::new();
     let output = tmp.0.join("overlay");
+    copy_java_sidecars(&source.0, &dest.0);
     assert!(build_region_overlay(&source.0, &dest.0, &output, io::sink()).unwrap());
     let (relative, _) = region::upgraded_address("minecraft:overworld", POS).unwrap();
     let base_level = fs::read(dest.0.join("level.dat")).unwrap();
@@ -679,6 +692,7 @@ fn overlay_verifies_exact_base_and_refuses_stale_replayed_or_damaged_inputs() {
     fs::create_dir_all(region.parent().unwrap()).unwrap();
     fs::write(&level, &base_level).unwrap();
     fs::write(&region, &base_region).unwrap();
+    copy_java_sidecars(&dest.0, &clone.0);
     let verify = || overlay_manifest::verify(&clone.0, &output);
     assert_eq!(verify(), Ok(1));
     assert_eq!(fs::read(&level).unwrap(), base_level);
@@ -716,6 +730,68 @@ fn overlay_verifies_exact_base_and_refuses_stale_replayed_or_damaged_inputs() {
 }
 
 #[test]
+fn overlay_rejects_changed_claims_and_timer_paths_before_writing_a_new_world() {
+    let holder = block("lootr:lootr_chest", ID, SEED);
+    let source = staging_world(
+        vec![inventory(11, None), inventory(22, Some(vec![item(7)]))],
+        holder.clone(),
+    );
+    let dest = upgraded_world(vec![holder], 1230);
+    let scratch = Scratch::new();
+    let overlay = scratch.0.join("overlay");
+    let materialized = scratch.0.join("copied");
+    let claim = format!("data/lootr/{}.dat", uuid_key(ID));
+    let valid_claim = fs::read(source.0.join(&claim)).unwrap();
+    let timer = "data/lootr/ticking/refresh/f0.dat";
+    gzip(
+        &source.0.join(timer),
+        timer_file(Some("f0"), vec![timer_row(ID, Tag::Long(SOURCE_TIME + 12))]),
+    );
+    copy_java_sidecars(&source.0, &dest.0);
+
+    // The block, region and level headers are still identical. Only the
+    // personal claim in the purported offline upgrade changed.
+    gzip(
+        &dest.0.join(&claim),
+        claim_file(vec![inventory(11, None), inventory(22, None)]),
+    );
+    let spent = fs::read(dest.0.join(&claim)).unwrap();
+    assert!(
+        build_region_overlay(&source.0, &dest.0, &overlay, io::sink())
+            .unwrap_err()
+            .contains("different Lootr sidecars")
+    );
+    assert!(!overlay.exists());
+    assert_eq!(fs::read(dest.0.join(&claim)).unwrap(), spent);
+    fs::write(dest.0.join(&claim), &valid_claim).unwrap();
+    assert!(build_region_overlay(&source.0, &dest.0, &overlay, io::sink()).unwrap());
+    assert_eq!(overlay_manifest::verify(&dest.0, &overlay), Ok(1));
+
+    // Moving identical bytes between two relative paths changes the digest.
+    let timer_path = dest.0.join(timer);
+    let moved = timer_path.with_file_name("ff.dat");
+    fs::rename(&timer_path, &moved).unwrap();
+    assert!(
+        overlay_manifest::verify(&dest.0, &overlay)
+            .unwrap_err()
+            .contains("sidecars differ")
+    );
+    assert!(
+        fixture_copy::create(&dest.0, &overlay, &materialized)
+            .unwrap_err()
+            .contains("sidecars differ")
+    );
+    assert!(!materialized.exists());
+    fs::rename(moved, timer_path).unwrap();
+    assert_eq!(
+        fixture_copy::create(&dest.0, &overlay, &materialized),
+        Ok(1)
+    );
+    assert!(!materialized.join("data/lootr").exists());
+    assert_eq!(fs::read(dest.0.join(&claim)).unwrap(), valid_claim);
+}
+
+#[test]
 fn overlay_reads_the_hashed_snapshot_and_refuses_a_changed_input_before_publication() {
     let holder = block("lootr:lootr_chest", ID, SEED);
     let dest = upgraded_world(vec![holder], 1230);
@@ -732,6 +808,7 @@ fn overlay_reads_the_hashed_snapshot_and_refuses_a_changed_input_before_publicat
     drop(copy);
     let manifest = overlay_manifest::Manifest {
         base_level,
+        base_lootr: overlay_manifest::claim_tree(&base).unwrap(),
         regions: BTreeMap::from([(relative.clone(), (base_region, String::new()))]),
     };
     assert_eq!(manifest.verify_base(&base), Ok(()));
@@ -786,8 +863,7 @@ fn materialized_fixture_has_independent_vanilla_files_and_no_stale_claim_data() 
     let (relative, _) = region::upgraded_address("minecraft:overworld", POS).unwrap();
     let ordinary = relative.with_file_name("r.1.1.mca");
     fs::write(base.0.join(&ordinary), b"untouched ordinary region").unwrap();
-    fs::create_dir_all(base.0.join("data/lootr")).unwrap();
-    fs::write(base.0.join("data/lootr/fixture.dat"), b"old claim").unwrap();
+    copy_java_sidecars(&source.0, &base.0);
     fs::write(base.0.join("data/map_0.dat"), b"ordinary map").unwrap();
     fs::write(base.0.join("level.dat_old"), b"old level").unwrap();
     fs::write(base.0.join("session.lock"), b"stale lock").unwrap();
@@ -805,8 +881,12 @@ fn materialized_fixture_has_independent_vanilla_files_and_no_stale_claim_data() 
     assert!(fixture_copy::create(&base.0, &overlay, &overlay.join("nested")).is_err());
     assert_eq!(fixture_copy::create(&base.0, &overlay, &output), Ok(1));
     let mut want = before.clone();
-    for omitted in ["data/lootr/fixture.dat", "level.dat_old", "session.lock"] {
-        assert!(want.remove(Path::new(omitted)).is_some());
+    for omitted in [
+        format!("data/lootr/{}.dat", uuid_key(ID)),
+        "level.dat_old".into(),
+        "session.lock".into(),
+    ] {
+        assert!(want.remove(Path::new(&omitted)).is_some());
     }
     want.insert(relative.clone(), before_overlay[&relative].clone());
     assert_eq!(bytes(&output), want);
@@ -848,6 +928,7 @@ fn region_overlay_refuses_the_wrong_or_already_migrated_destination() {
         (block("minecraft:chest", ID, SEED), "UUID mismatch"),
     ] {
         let world = upgraded_world(vec![wrong], 1230);
+        copy_java_sidecars(&source.0, &world.0);
         let output = temp.0.join("overlay");
         let error_actual =
             build_region_overlay(&source.0, &world.0, &output, io::sink()).unwrap_err();
@@ -860,6 +941,7 @@ fn region_overlay_refuses_the_wrong_or_already_migrated_destination() {
     assert!(
         build_region_overlay(&source.0, &source.0, &temp.0.join("overlay"), io::sink()).is_err()
     );
+    copy_java_sidecars(&source.0, &dest.0);
     let unrelated_world = upgraded_world(vec![], 1230);
     let nested_output = unrelated_world.0.join("overlay");
     assert!(
@@ -1449,6 +1531,30 @@ fn upstream_java_gametest_then_lootr_overlay() {
             .unwrap()
     };
     let original = read(&upgraded.0);
+    // Use the authentic generated fixture, but change a saved claim only in
+    // its temporary DataFixer copy. Its region and clock are intentionally
+    // untouched so this cannot pass merely because those fingerprints match.
+    let java_id = uuid(block_entity(&original, pos).unwrap().get("LootrId")).unwrap();
+    let claim_path = upgraded
+        .0
+        .join(format!("data/lootr/{}.dat", uuid_key(java_id)));
+    let checked_claim = fs::read(&claim_path).unwrap();
+    fs::write(&claim_path, [&checked_claim[..], &[0]].concat()).unwrap();
+    let refused = scratch.0.join("refused-sidecars");
+    assert!(
+        build_region_overlay(&source, &upgraded.0, &refused, io::sink())
+            .unwrap_err()
+            .contains("different Lootr sidecars")
+    );
+    assert!(
+        fixture_copy::create(&upgraded.0, &output, &refused)
+            .unwrap_err()
+            .contains("sidecars differ")
+    );
+    assert!(!refused.exists());
+    fs::write(&claim_path, checked_claim).unwrap();
+    assert_eq!(overlay_manifest::verify(&upgraded.0, &output), Ok(1));
+
     let patched = read(&output);
     let state_before = block_state::at(&original, pos).unwrap();
     let state_after = block_state::at(&patched, pos).unwrap();
@@ -1604,7 +1710,7 @@ fn upstream_java_gametest_then_lootr_overlay() {
     assert!(
         overlay_manifest::verify(&checked, &output)
             .unwrap_err()
-            .contains("base region differs"),
+            .contains("sidecars differ"),
         "an already-converted export cannot be the base for another overlay"
     );
     after.clear();

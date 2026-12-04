@@ -7,7 +7,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 const NAME: &str = "OVERLAY.txt";
-const HEADER: &str = "Lootr region overlay v1; not a world.";
+const HEADER: &str = "Lootr region overlay v2; not a world.";
 const MAX_BYTES: usize = 1024 * 1024;
 const MAX_REGIONS: usize = 2048;
 
@@ -22,9 +22,66 @@ pub(super) fn fingerprint(mut input: impl Read) -> Result<String> {
     }
 }
 
+/// Hash the relative paths and bytes the materializer will omit from the
+/// new fixture. The original Java world and its offline upgrade must agree.
+pub(super) fn claim_tree(base: &Path) -> Result<String> {
+    let data = base.join("data");
+    let mut hash = Sha256::new();
+    hash.update(b"lootr-java-sidecars-v1\0");
+    let mut files = BTreeMap::new();
+    if plain_directory(&data)? && plain_directory(&data.join("lootr"))? {
+        hash_claim_files(base, &data.join("lootr"), "", 2, &mut files)?;
+    }
+    for (path, digest) in files {
+        hash.update((path.len() as u64).to_be_bytes());
+        hash.update(path.as_bytes());
+        hash.update(digest.as_bytes());
+    }
+    Ok(format!("{:x}", hash.finalize()))
+}
+
+fn plain_directory(path: &Path) -> Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_dir() && path.canonicalize().map_err(io_err)? == path => Ok(true),
+        Ok(_) => Err("Java Lootr data directory is linked or not a directory".into()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(io_err(e)),
+    }
+}
+
+fn hash_claim_files(
+    base: &Path,
+    directory: &Path,
+    parent: &str,
+    depth: usize,
+    files: &mut BTreeMap<String, String>,
+) -> Result<()> {
+    for entry in fs::read_dir(directory).map_err(io_err)? {
+        let entry = entry.map_err(io_err)?;
+        let name = entry.file_name();
+        let name = name
+            .to_str()
+            .filter(|name| !name.contains(['/', '\\', ':']))
+            .ok_or("invalid Java Lootr sidecar path")?;
+        let relative = format!("{parent}{name}");
+        let path = entry.path();
+        let kind = entry.file_type().map_err(io_err)?;
+        if kind.is_dir() && depth > 0 && plain_directory(&path)? {
+            hash_claim_files(base, &path, &format!("{relative}/"), depth - 1, files)?;
+        } else if kind.is_file() {
+            let file = base_file(base, path.strip_prefix(base).map_err(|e| e.to_string())?)?;
+            files.insert(relative, fingerprint(file)?);
+        } else {
+            return Err("Java Lootr sidecars contain a link or unsupported nesting".into());
+        }
+    }
+    Ok(())
+}
+
 #[derive(PartialEq, Eq)]
 pub(super) struct Manifest {
     pub base_level: String,
+    pub base_lootr: String,
     // Path -> SHA-256 of the exact region copied, and of its replacement.
     pub regions: BTreeMap<PathBuf, (String, String)>,
 }
@@ -33,6 +90,9 @@ impl Manifest {
     pub(super) fn verify_base(&self, base: &Path) -> Result<()> {
         if fingerprint(base_file(base, Path::new("level.dat"))?)? != self.base_level {
             return Err("stopped base level.dat differs from the overlay input".into());
+        }
+        if claim_tree(base)? != self.base_lootr {
+            return Err("stopped base Java Lootr sidecars differ from the overlay input".into());
         }
         for (relative, (base_hash, _)) in &self.regions {
             if fingerprint(base_file(base, relative)?)? != *base_hash {
@@ -53,7 +113,12 @@ impl Manifest {
             .create_new(true)
             .open(overlay.join(NAME))
             .map_err(io_err)?;
-        writeln!(manifest, "{HEADER}\nlevel.dat {}", self.base_level).map_err(io_err)?;
+        writeln!(
+            manifest,
+            "{HEADER}\nlevel.dat {}\ndata/lootr {}",
+            self.base_level, self.base_lootr
+        )
+        .map_err(io_err)?;
         for (path, (base, patched)) in &self.regions {
             let path = path.to_str().ok_or("invalid overlay region path")?;
             let path = path.replace('\\', "/");
@@ -95,12 +160,19 @@ fn parse(text: &str) -> Result<Manifest> {
             .and_then(|line| line.strip_prefix("level.dat "))
             .ok_or("missing destination level.dat fingerprint")?,
     )?;
+    let base_lootr = digest(
+        lines
+            .next()
+            .and_then(|line| line.strip_prefix("data/lootr "))
+            .ok_or("missing destination Java Lootr sidecar fingerprint")?,
+    )?;
     let mut regions = BTreeMap::new();
     while let Some(line) = lines.next() {
         if let Some(count) = line.strip_prefix("end ") {
             if !regions.is_empty() && count == regions.len().to_string() && lines.next().is_none() {
                 return Ok(Manifest {
                     base_level,
+                    base_lootr,
                     regions,
                 });
             }
@@ -220,7 +292,7 @@ mod tests {
     fn strict_manifest_accepts_canonical_regions_and_rejects_ambiguous_paths() {
         let hash = "0".repeat(64);
         let entry = |path| format!("{hash} {hash} {path}\n");
-        let head = format!("{HEADER}\nlevel.dat {hash}\n");
+        let head = format!("{HEADER}\nlevel.dat {hash}\ndata/lootr {hash}\n");
         let valid = entry("dimensions/minecraft/the_end/region/r.-12.3.mca");
         assert_eq!(
             parse(&format!("{head}{valid}end 1\n"))
@@ -231,6 +303,13 @@ mod tests {
         );
         assert!(parse(&format!("{head}{valid}{valid}end 2\n")).is_err());
         assert!(parse(&format!("{head}{valid}end 1\nextra\n")).is_err());
+        assert!(
+            parse(&format!(
+                "Lootr region overlay v1; not a world.\nlevel.dat {hash}\n{valid}end 1\n"
+            ))
+            .is_err()
+        );
+        assert!(parse(&format!("{HEADER}\nlevel.dat {hash}\n{valid}end 1\n")).is_err());
         for path in [
             "dimensions/minecraft/overworld/region/../r.1.0.mca",
             "dimensions/minecraft/overworld/region/r.01.0.mca",

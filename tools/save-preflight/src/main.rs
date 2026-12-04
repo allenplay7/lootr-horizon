@@ -417,11 +417,16 @@ fn build_region_overlay(
     output: &Path,
     mut out: impl Write,
 ) -> Result<bool> {
+    let source = source.canonicalize().map_err(io_err)?;
+    let source_lootr = overlay_manifest::claim_tree(&source)?;
     let mut staged = stage::Stage::default();
-    if !audit_with(source, &mut out, Some(&mut staged))? {
+    if !audit_with(&source, &mut out, Some(&mut staged))? {
         return Ok(false);
     }
-    let regions = overlay::write(source, destination, output, staged.records())?;
+    if overlay_manifest::claim_tree(&source)? != source_lootr {
+        return Err("Java Lootr sidecars changed during preflight".into());
+    }
+    let regions = overlay::write(&source, destination, output, source_lootr, staged.records())?;
     writeln!(
         out,
         "Wrote {regions} replacement region file(s). Neither input world was modified."

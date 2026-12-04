@@ -91,10 +91,13 @@ and a **separate copy of that same fixture** upgraded offline to the pinned
 Horizon 26.3 DataVersion 5023. It does not perform the offline upgrade.
 The destination must still have the original Lootr block entities with
 their Java UUID, table and seed, plus explicit upgraded block-state
-properties. Do not play the destination before building or applying the
-overlay. If an upgrade removes the Java holder, leaves an ambiguous state,
-or only changes the version number, stop. The writer will not guess from
-coordinates or overwrite a vanilla container.
+properties. Its Java `data/lootr` files must match the source byte for byte,
+including their relative paths. A world played after copying can have
+different private claims or timers even though the blocks still look the
+same. The writer refuses that copy. Do not play the destination before
+building or applying the overlay. If an upgrade removes the Java holder,
+leaves an ambiguous state, or only changes the version number, stop. The
+writer will not guess from coordinates or overwrite a vanilla container.
 
 ```powershell
 cargo run --locked --manifest-path tools/save-preflight/Cargo.toml -- --build-region-overlay "C:\Fixtures\JavaWorld" "C:\Fixtures\OfflineUpgrade" "C:\Fixtures\NewOverlay"
@@ -107,7 +110,8 @@ regions in a new directory outside all saves. The copied region bytes are
 both the input to chunk decoding and the source of the base fingerprint.
 Likewise, the destination clock and its fingerprint come from the same
 `level.dat` bytes. Before publishing the manifest, the writer rechecks
-the touched input regions and `level.dat` and refuses if they changed.
+the touched input regions, `level.dat`, and both Java Lootr sidecar trees
+and refuses if they changed.
 This check does not replace stopping the worlds. Output preserves
 Horizon 26.3's `dimensions/minecraft/<dimension>/region` layout, not
 Java 1.21.1's region paths. Supported targets are
@@ -127,11 +131,12 @@ cargo run --locked --manifest-path tools/save-preflight/Cargo.toml -- --verify-o
 ```
 
 The read-only check compares SHA-256 fingerprints of the clone's `level.dat`,
-each affected original region, and each replacement region against
-`OVERLAY.txt`. It refuses incomplete manifests, extra or missing overlay
-files, and regions that already contain the replacement. This verifies only
-the listed files and is not a signature or a live save lock. Rebuild older
-overlays that lack the versioned SHA-256 manifest.
+Java Lootr sidecar tree, each affected original region, and each replacement
+region against `OVERLAY.txt`. It refuses incomplete manifests, extra or
+missing overlay files, and regions that already contain the replacement.
+This is not a signature or a live save lock. Rebuild older overlays with a
+v1 or missing manifest. The v2 manifest is required because older overlays
+did not bind the private claim and timer files.
 
 For a **live disposable fixture only**, materialize the overlay and the same
 stopped upgrade in one new directory. Do not point this command at a real save.

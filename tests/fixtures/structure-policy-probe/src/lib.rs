@@ -56,9 +56,13 @@ impl api::Hooks for StructurePolicyProbe {
         else {
             return;
         };
+        // Arm even when a previous process already consumed the natural
+        // chest. A quiet restart log is only evidence if the listener was
+        // active, and the fixture remains limited to one column and table.
+        self.observe_fixture.store(true, Relaxed);
+        eprintln!("Lootr structure probe armed chunk=0 0 new={}", event.new);
         for pos in TREASURE_HEIGHT.map(|y| [9, y, 9]) {
             if pending(host, level, pos) {
-                self.observe_fixture.store(true, Relaxed);
                 eprintln!(
                     "Lootr structure probe chunk new={} pending=true pos=9 {} 9",
                     event.new, pos[1]

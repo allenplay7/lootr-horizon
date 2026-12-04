@@ -140,6 +140,27 @@ Rust fixtures also cover an expiry processed exactly by an open, including
 decay priority when both deadlines are due. The client message contains only
 the timer kind and time, never the loot inventory, owner, or block position.
 
+### Check the two live action bars with Horizon control
+
+Use English (US) in both disposable instances and name the save
+`lootr-qa-timer-notice-<suffix>`. Start the host as an operator and open LAN
+to exactly one guest. Place both players within reach of the target and close
+their menus. The helper sets a different short action-bar control on each
+client, opens the target as the named actor, verifies only that actor's
+overlay changes, and checks fresh chat for leakage. It fails if either client
+cannot see its positive control. It reads the live UI state without checking
+rendered pixels, so the Windows visual check still applies.
+
+```powershell
+python tools/check_timer_feedback.py --ctl C:\Fixture\horizon-ctl.exe --host-socket C:\Fixture\host.json --guest-socket C:\Fixture\guest.json --world lootr-qa-timer-notice-a --guest LootrNoticeB --actor host --pos 9 150 9 --expect refresh-start
+```
+
+Close the host's menu and repeat as `--actor guest --expect refresh`. Compare
+the returned seconds with the saved deadline. If timing out during a restart
+check, use longer fixture durations so the deadline survives the restart.
+Run the same helper with `--expect silent` after disabling notifications and
+on the ordinary chest. It leaves menus open for the independent item checks.
+
 ## Verify ordinary container sounds
 
 Use a separate fresh disposable world with both client sound sliders enabled.

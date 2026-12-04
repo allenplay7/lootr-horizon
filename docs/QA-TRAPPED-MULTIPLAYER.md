@@ -127,3 +127,12 @@ no private loot. Do not add a fallback drop to the fixture itself.
 Record the package SHA-256, Horizon revision, both player identities, the five measured power
 values, and the restart observations. If any step fails, preserve the disposable world and both
 clients' logs before trying a fix.
+
+## Verify one half of a paired chest with the conversion fix
+
+Use this draft with the [pending-table fix in PR #35](https://github.com/allenplay7/lootr-horizon/pull/35). Take a new disposable normal-terrain seed-42 world with the [rearming observer and pack from PR #34](https://github.com/allenplay7/lootr-horizon/pull/34). Keep separate host logs for a fresh launch and a restart. The ordinary generated chest at `9 27 9` is the observer's positive control. Let a hopper beneath it fill, and verify exactly one ordinary roll and one emerald. Do not alter this generated chest otherwise.
+
+1. Build a platform at Y=149 and join two north-facing vanilla trapped chests at `9 150 9` and `10 150 9`. Confirm their states are `left` and `right`. Give the left chest the fixture's buried-treasure table and seed `-1234567890123L`. Give the right chest a **different** data-pack table that yields one diamond, seed `-4000000000L`, and blacklist that table in this isolated instance. Put supported wire at `8 150 9`.
+2. With two Survival players on opposite sides of the left chest, measure the wire as in the first fixture. The left half should convert to a single Lootr trap when first opened. The right half must stay vanilla, become single and keep its own unopened table and signed seed. The observer must report no old vanilla fill at `9 150 9`.
+3. Let the guest take their own emerald while both players are viewing. Close the host's menu and disconnect the guest without a menu-close input. The wire should read `0 → 1 → 2 → 1 → 0`. The host's emerald remains in their own saved claim. Reconnect the guest and open the ordinary right half. It should give exactly one shared diamond, then stay vanilla and empty.
+4. Save and restart. Check both identities, zero initial power, the signed seed, the stocked host claim and the depleted guest claim. Confirm the observer rearmed on the saved chunk and the ordinary chest did not reroll. In Survival break the left half with the guest out of pickup range. Collect exactly one vanilla trapped chest and no private items. Place that recovered item in a separate position and verify both players see an empty ordinary chest. No other inventory counts should change.

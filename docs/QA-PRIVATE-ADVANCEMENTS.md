@@ -218,8 +218,33 @@ Horizon 100-open milestone does not grant Java's trophy. Java's
 [#17](https://github.com/allenplay7/lootr-horizon/issues/17), not a filled-map item.
 This port uses an action bar for timer notices and does not provide Java's
 optional timer toast. Players can instead [mute and restore their own notices](#check-personal-timer-notice-preferences)
-with a persisted per-world preference. Claim-specific skins and particles
-are outside this first set. Shared block textures are unchanged.
+with a persisted per-world preference. A first new claim sends a brief local spark
+to that opener. This is not Lootr's ambient unopened or refreshing particle field.
+Per-viewer skins and persistent visual markers are still unsupported. Shared block textures are unchanged.
+
+## Check the private first-claim spark
+
+Start two Horizon clients on the pinned build with `--game-tests` and capture
+separate logs. In a new disposable LAN world, place a pending chest with the
+[one-emerald fixture](../tests/fixtures/custom-loot-pack) and stock a separate
+ordinary barrel with a diamond. Keep both players nearby. Do not use a real world.
+
+1. Let each player open the converted chest for the first time while the other
+   watches. Only the opener's log should show `Lootr first-claim cue` with the
+   dimension, chest position and `submitted 4`. Each player should see a short
+   burst in a rendered client with normal particle settings. Taking an item is
+   not required. Leave the host's emerald and have the guest take exactly one.
+2. Reopen after closing the menu. Neither client should report a second cue.
+   Restart the host and repeat. The guest's claim should still be empty, the host
+   should still have one private emerald, and neither should get another cue.
+3. Check the barrel remains vanilla with exactly one diamond and no cue.
+   There should be no loose items or extra withdrawals. Repeat on a disposable
+   copy of a v0.4.3 save. Old claims should not acquire a retrospective cue.
+4. Repeat with a client whose Lootr build lacks the optional channel. It should
+   still connect and receive its own loot normally. There is no fallback world
+   particle broadcast when that client cannot receive this cosmetic cue.
+
+Headless logs confirm recipient scope and local submission, not rendered visibility.
 
 ## Check personal timer notice preferences
 

@@ -17,7 +17,8 @@ This matrix describes v0.4.3 on Horizon revision `0b14f8acfd97fa2c750e42795249dc
 | Team-shared claims | Pending | [Issue #14](https://github.com/allenplay7/lootr-horizon/issues/14). |
 | Dimension and loot-table conversion filters | Supported on first manual open | Rust policy tests and native Horizon checks on built-in and custom tables, including restart. Structure generation policy is [still tracked](https://github.com/allenplay7/lootr-horizon/issues/15). |
 | Existing Java Lootr saves | No migration | [Issue #4](https://github.com/allenplay7/lootr-horizon/issues/4); back up worlds before enabling this port. |
-| Advancements, map commands, textures, particles, and notifications | Pending | [Issue #16](https://github.com/allenplay7/lootr-horizon/issues/16). |
+| Advancements and client feedback | Candidate adds owner-only advancements, timer notices and a first-claim spark | [Disposable feedback checks](QA-PRIVATE-ADVANCEMENTS.md). Persistent viewer-specific textures and ambient particles remain open under [#16](https://github.com/allenplay7/lootr-horizon/issues/16). |
+| Map-related operator commands | Pending | Java's `custom-map` is a dimension-wide conversion job, not a filled-map item. See [#17](https://github.com/allenplay7/lootr-horizon/issues/17). |
 | Other mods and custom adapters | No compatibility contract yet | Data-pack loot-table IDs work through Horizon's host roll. Upstream Java add-on APIs and Create/Jade/Sherds hooks are not available to Rust mods by default. Track any specific target with [issue #8](https://github.com/allenplay7/lootr-horizon/issues/8). |
 
 ## Pinned host gaps

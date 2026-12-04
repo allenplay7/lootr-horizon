@@ -68,6 +68,8 @@ An opening player sees a private action-bar notice when a timer is within `timer
 
 Players do not need operator permissions to use `/lootr notices` to check their preference, `/lootr notices false` to mute their own timer notices, or `/lootr notices true` to restore them. The preference belongs to that player in this world's save. It does not change anyone else's notices, the server's notice limits, loot, or timer deadlines.
 
+On a compatible client, a first new personal claim can show a small burst of particles near the container for the opener alone. It uses the client's ordinary particle settings and is separate from timer notices. Older clients that do not support the optional cue still get their private inventory.
+
 Set `power_comparators = false` to make converted-container comparators output 0. When Horizon reloads the setting, converted containers notify nearby comparators on their next block-entity tick. Containers outside ticking range catch up when they resume ticking.
 
 ## Conversion filters

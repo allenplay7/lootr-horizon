@@ -15,7 +15,7 @@ RUNTIME_DIRS = ("src", "assets", "data")
 METADATA = ("Cargo.toml", "Cargo.lock", "LICENSE", "LICENSE-Lootr", "NOTICE.md")
 REQUIRED_RUNTIME = {
     "src/lib.rs", "src/storage.rs", "src/lifecycle.rs", "src/advancements.rs",
-    "src/timer_feedback.rs", "src/container_sounds.rs", "src/private_transfer.rs",
+    "src/timer_feedback.rs", "src/container_sounds.rs", "src/private_transfer.rs", "src/claim_feedback.rs",
     "data/lootr/horizon/block/lootr_chest.json", "assets/lootr/lang/en_us.json",
     *(f"data/lootr/advancement/{name}.json"
       for name in ("root", "1chest", "trapped_chest", "1barrel", "1shulker",

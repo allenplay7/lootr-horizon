@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 mod advancements;
+mod claim_feedback;
 mod container_sounds;
 #[cfg(test)]
 mod drop_table_tests;
@@ -356,6 +357,12 @@ impl Lootr {
                 }
                 if count_first_open {
                     advancements::count_first_open(host, player);
+                    claim_feedback::send(
+                        host,
+                        player,
+                        container.level.dimension_id(),
+                        container.pos,
+                    );
                 }
                 timer_feedback::send(host, player, notice);
             }
@@ -386,8 +393,9 @@ impl Lootr {
 
 #[api::horizon_mod]
 impl Hooks for Lootr {
-    fn register(&self, registrar: &mut dyn Registrar, _: &RegistrationContext) {
+    fn register(&self, registrar: &mut dyn Registrar, context: &RegistrationContext) {
         advancements::register(registrar);
+        claim_feedback::register(registrar, context);
         let kind = registrar
             .block_entity_type("lootr:personal_loot")
             .blocks(&[CHEST, TRAPPED_CHEST, BARREL, SHULKER])

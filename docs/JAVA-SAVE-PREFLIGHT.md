@@ -339,11 +339,20 @@ Overworld game time. The default fixture still has no timers. The Rust check
 reads the actual Java bucket files, confirms the records match the holder,
 then checks the exact remaining refresh ticks and due decay against the
 stopped Horizon clock. It still verifies both private inventories and the
-ordinary chest. The export identifies the timer case in `fixture.json`.
+ordinary chest. A timed export records `destination_game_time`, `refresh_at`
+and `decay_at` in the `timers` field of `fixture.json`. These are absolute
+ticks checked from the final materialized region and its `level.dat`, not
+estimates from a live client. An untimed export has `timers: null`.
 
 To check the deadlines in an installed host, start from two separate copies
 of the **stopped** timed export, with the same two fixture identities. Set
-the world-specific Lootr settings before either copy is opened.
+the world-specific Lootr settings before either copy is opened. Use
+`/time query gametime` and compare the refresh copy's
+`/data get block <pos> lootr_refresh_at` with the recorded deadline before
+any open. Do not schedule a replacement timer. For a deterministic pickup
+check, a test data pack can replace `minecraft:chests/simple_dungeon` with a
+single emerald in each disposable copy. The old saved stacks must still be
+present before refresh and must never reappear as the new reward.
 
 1. With refresh enabled and decay disabled, record the migrated refresh
    deadline. Before it is due, the depleted claim stays empty and the other
@@ -358,8 +367,9 @@ the world-specific Lootr settings before either copy is opened.
    remain absent and the neighboring vanilla chest still contains both
    iron ingots.
 
-The timed export checks offline conversion only. Neither branch of the
-installed test is complete until it has been observed in Horizon.
+The Rust exporter validates the stopped checkpoint but cannot prove that
+Horizon applied it. Record the actual host tick, both distinct owners'
+inventories, and the state of ordinary storage before and after restarting.
 
 ### Remaining live validation
 

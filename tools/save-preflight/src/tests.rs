@@ -1217,6 +1217,48 @@ fn upstream_fixture_deadline(world: &Path, kind: &str, id: u128) -> i64 {
     *at
 }
 
+fn checked_fixture_timer_checkpoint(clock: i64, entity: &Tag) -> Option<(i64, i64, i64)> {
+    let Some(Tag::Long(refresh)) = entity.get("lootr_refresh_at") else {
+        return None;
+    };
+    let Some(Tag::Long(decay)) = entity.get("lootr_decay_at") else {
+        return None;
+    };
+    let remaining = refresh.checked_sub(clock)?;
+    (clock >= 0 && *decay == clock && (1..=1200).contains(&remaining))
+        .then_some((clock, *refresh, *decay))
+}
+
+#[test]
+fn checked_fixture_timer_checkpoint_requires_long_fields_and_exact_due_decay() {
+    let payload =
+        |refresh, decay| Tag::compound([("lootr_refresh_at", refresh), ("lootr_decay_at", decay)]);
+    for remaining in [1, 1200] {
+        assert_eq!(
+            checked_fixture_timer_checkpoint(
+                400,
+                &payload(Tag::Long(400 + remaining), Tag::Long(400)),
+            ),
+            Some((400, 400 + remaining, 400))
+        );
+    }
+    for (clock, refresh, decay) in [
+        (400, Tag::Long(400), Tag::Long(400)),
+        (400, Tag::Long(1601), Tag::Long(400)),
+        (400, Tag::Long(401), Tag::Long(399)),
+        (400, Tag::Long(401), Tag::Long(401)),
+        (400, Tag::Long(401), Tag::Int(400)),
+        (400, Tag::Int(401), Tag::Long(400)),
+        (-1, Tag::Long(401), Tag::Long(-1)),
+        (i64::MIN, Tag::Long(i64::MAX), Tag::Long(i64::MIN)),
+    ] {
+        assert_eq!(
+            checked_fixture_timer_checkpoint(clock, &payload(refresh, decay)),
+            None
+        );
+    }
+}
+
 #[test]
 #[ignore = "requires the opt-in upstream Java GameTest harness and pinned DataFixer"]
 fn upstream_java_gametest_then_lootr_overlay() {
@@ -1448,7 +1490,7 @@ fn upstream_java_gametest_then_lootr_overlay() {
         "expected a Java claim file in the upgraded input"
     );
     let replacement = fs::read(output.join(&region)).unwrap();
-    assert!(fixed.insert(region, replacement).is_some());
+    assert!(fixed.insert(region.clone(), replacement).is_some());
     assert!(
         overlay_manifest::verify(&checked, &output)
             .unwrap_err()
@@ -1461,6 +1503,15 @@ fn upstream_java_gametest_then_lootr_overlay() {
         fixed == after,
         "live fixture did not match the checked overlay"
     );
+    if with_timers {
+        let world_tag = read(&checked);
+        let holder =
+            block_entity(&world_tag, pos).expect("materialized fixture has migrated holder");
+        let (clock, refresh, decay) =
+            checked_fixture_timer_checkpoint(fixture_game_time(&checked), holder)
+                .expect("materialized fixture has its checked absolute deadlines");
+        println!("LOOTR_FIXTURE_TIMERS={clock},{refresh},{decay}");
+    }
 }
 
 #[test]

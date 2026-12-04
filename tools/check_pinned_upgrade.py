@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -38,6 +39,23 @@ def host_patches(horizon):
             raise SystemExit(f"Horizon Cargo patch escapes the pinned checkout: {name}")
         lines.append(f"{json.dumps(name)} = {{ path = {json.dumps(path.as_posix())} }}")
     return "\n".join(lines) + "\n"
+
+
+def timer_evidence(output, timed):
+    prefix = "LOOTR_FIXTURE_TIMERS="
+    rows = [line.removeprefix(prefix) for line in output.splitlines() if line.startswith(prefix)]
+    if not timed:
+        if rows:
+            raise SystemExit("An untimed fixture emitted timer evidence")
+        return None
+    match = re.fullmatch(r"([0-9]{1,19}),([0-9]{1,19}),([0-9]{1,19})", rows[0]) if len(rows) == 1 else None
+    if match is None:
+        raise SystemExit("Timed fixture must emit one checked destination timer checkpoint")
+    clock, refresh, decay = map(int, match.groups())
+    if refresh > 2**63 - 1 or decay != clock or not 1 <= refresh - clock <= 1200:
+        raise SystemExit("Invalid destination timer checkpoint")
+    return {"refresh_initial_delay_ticks": 1200, "decay_due": True,
+            "destination_game_time": clock, "refresh_at": refresh, "decay_at": decay}
 
 
 def check(horizon, java_inputs, fixture_export=None, fixture_owners=None, fixture_timers=False,
@@ -104,11 +122,14 @@ def check(horizon, java_inputs, fixture_export=None, fixture_owners=None, fixtur
                        LOOTR_FIXTURE_TIMERS="yes" if fixture_timers else "no",
                        LOOTR_FIXTURE_CONTAINER=fixture_container,
                        LOOTR_FIXTURE_TABLE=fixture_table)
-            run(
+            verified = subprocess.run(
                 [*cargo, "test", "--locked", "--manifest-path", str(preflight),
                  "upstream_java_gametest_then_lootr_overlay", "--", "--ignored", "--nocapture"],
-                ROOT, env=env,
+                cwd=ROOT, env=env, stdout=subprocess.PIPE, text=True, encoding="utf-8",
             )
+            print(verified.stdout, end="", flush=True)
+            verified.check_returncode()
+            timers = timer_evidence(verified.stdout, fixture_timers)
             if fixture_export is not None:
                 x, y, z = map(int, pos.split(","))
                 manifest = {
@@ -122,8 +143,7 @@ def check(horizon, java_inputs, fixture_export=None, fixture_owners=None, fixtur
                     "vanilla_chest": [x + (-1 if x & 15 == 15 else 1), y, z],
                     "owners": {"depleted": str(owners[0]), "pickaxe": str(owners[1])},
                     "offline_names": list(OFFLINE_NAMES) if fixture_owners is None else None,
-                    "timers": {"refresh_initial_delay_ticks": 1200, "decay_due": True}
-                    if fixture_timers else None,
+                    "timers": timers,
                 }
                 if fixture_container == "chest":
                     manifest["lootr_chest"] = [x, y, z]

@@ -95,4 +95,27 @@ cargo install --locked --debug --git https://github.com/Cha0sCollective/Horizon 
 python tools/package.py
 ```
 
-The package command writes `dist/lootr-0.4.3.hmod` and its SHA-256. Pass `--cli PATH` to use an existing build of the pinned CLI. The script validates the actual archive and checks the extracted source for native and WebAssembly builds. [License and notices](NOTICE.md)
+The default package command writes `dist/lootr-0.4.3.hmod` and its matching `.hmod.sha256`.
+It validates the native archive and checks the extracted source for both native and WebAssembly targets.
+Pass `--cli PATH` to use an existing build of the pinned CLI.
+
+To build a separate compiled WebAssembly candidate for QA, install the pinned Rust components
+and run the package script with `--wasm`:
+
+```text
+rustup toolchain install 1.99.1 --profile minimal --component rust-src --target wasm32-unknown-unknown
+python tools/package.py --wasm
+```
+
+This writes `dist/lootr-0.4.3-wasm.hmod` and its own `.hmod.sha256`. The CLI checks the compiled
+package, and the script checks that the packaged sources and resources match the checkout. Use
+distinct disposable instances for the native and WebAssembly checks. The native package goes
+through the launcher's native mod build. For WebAssembly, install the compiled package as a
+regular Horizon mod and enable Lootr on both clients. Do not install both variants in one
+instance because they share the same mod ID. Release support remains the native package unless
+the release notes explicitly include the WebAssembly variant.
+
+Compare the SHA-256 of each downloaded `.hmod` with its own sidecar before installing. On Windows,
+`Get-FileHash -Algorithm SHA256 <path-to-hmod>` prints the digest. When both downloaded files are
+in the same directory on Linux, use `sha256sum -c <filename>.hmod.sha256`.
+[License and notices](NOTICE.md)

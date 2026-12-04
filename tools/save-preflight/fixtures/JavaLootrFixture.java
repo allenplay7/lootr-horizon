@@ -2,6 +2,7 @@ package test.lootrfixture;
 
 import java.util.UUID;
 import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraft.class_1694;
 import net.minecraft.class_1799;
 import net.minecraft.class_1802;
 import net.minecraft.class_1890;
@@ -23,6 +24,7 @@ import noobanidus.mods.lootr.common.api.LootrAPI;
 import noobanidus.mods.lootr.common.api.data.NewTickingData;
 import noobanidus.mods.lootr.common.api.data.blockentity.ILootrBlockEntity;
 import noobanidus.mods.lootr.common.api.registry.LootrRegistry;
+import noobanidus.mods.lootr.common.entity.LootrChestMinecartEntity;
 
 /**
  * Compiled against Fabric's 1.21.1 intermediary names, so no Gradle workspace
@@ -93,6 +95,24 @@ public final class JavaLootrFixture implements FabricGameTest {
             }
         });
         var saved = test.method_36052(pos);
+        var withUnclaimedEntity = Boolean.getBoolean("lootr.fixture.unclaimed_entity");
+        if (withUnclaimedEntity) {
+            var world = test.method_35943();
+            // Keep both carts in the loaded chunk but above the GameTest structure,
+            // whose entities are removed when Java shuts down the test.
+            var cart = new LootrChestMinecartEntity(world,
+                saved.method_10263() + 0.5, saved.method_10264() + 16.0, saved.method_10260() + 0.5);
+            var ordinary = new class_1694(world,
+                saved.method_10263() + 0.5, saved.method_10264() + 18.0, saved.method_10260() + 0.5);
+            cart.method_5875(true);
+            ordinary.method_5875(true);
+            cart.method_7562(class_5321.method_29179(class_7924.field_50079,
+                class_2960.method_60654("minecraft:chests/" + table)), -4000000000L);
+            if (!world.method_8649(cart) || !world.method_8649(ordinary)) {
+                throw new IllegalStateException("could not add both disposable minecarts");
+            }
+            // Deliberately do not create a claim or call the personal inventory API on this entity.
+        }
         // The next cell must be in the same chunk even at an arbitrary test origin.
         var neighbor = new class_2338((saved.method_10263() & 15) == 15 ? 0 : 2, 2, 1);
         test.method_35984(neighbor, class_2246.field_10034);
@@ -105,9 +125,14 @@ public final class JavaLootrFixture implements FabricGameTest {
             NewTickingData.getRefreshData().setCompletesIn(server, holder.getInfoUUID(), 1200);
             NewTickingData.getDecayData().setCompletesIn(server, holder.getInfoUUID(), 0);
         }
-        server.method_39218(true, true, true);
-        System.out.printf("LOOTR_FIXTURE_POS=%d,%d,%d%n",
-            saved.method_10263(), saved.method_10264(), saved.method_10260());
-        test.method_36036();
+        Runnable complete = () -> {
+            server.method_39218(true, true, true);
+            System.out.printf("LOOTR_FIXTURE_POS=%d,%d,%d%n",
+                saved.method_10263(), saved.method_10264(), saved.method_10260());
+            test.method_36036();
+        };
+        // Let the entity chunk finish its asynchronous load before asking Java to save it.
+        if (withUnclaimedEntity) test.method_36003(20, complete);
+        else complete.run();
     }
 }

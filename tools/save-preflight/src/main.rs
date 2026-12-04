@@ -388,6 +388,12 @@ fn audit_with(
         scan.chunks, scan.unmatched
     )
     .map_err(io_err)?;
+    writeln!(
+        out,
+        "Entity audit: {} chunk(s) read; {} unsupported Lootr entity record(s).",
+        scan.entity_chunks, scan.unsupported_entities
+    )
+    .map_err(io_err)?;
     Ok(matched > 0 && blocked == 0)
 }
 

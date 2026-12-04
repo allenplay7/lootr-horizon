@@ -29,6 +29,17 @@ impl Region {
         Self::from_file(path, file)
     }
 
+    fn open_entities(world: &Path, path: &Path) -> Result<Option<Self>> {
+        let file = open(world, path).map_err(|e| format!("entity region unavailable: {e}"))?;
+        if file.metadata().map_err(io_err)?.len() == 0 {
+            // Java 1.21.1 can leave empty files after a lookup in an empty
+            // entity region. There is no header or saved entity to inspect.
+            region_pos(path)?;
+            return Ok(None);
+        }
+        Self::from_file(path, file).map(Some)
+    }
+
     pub(super) fn from_file(path: &Path, mut file: File) -> Result<Self> {
         let [rx, rz] = region_pos(path)?;
         let origin = [rx, rz].map(|n| n.checked_mul(32));
@@ -72,6 +83,31 @@ impl Region {
     }
 
     pub(super) fn chunk_version(&mut self, index: usize, version: i32) -> Result<Tag> {
+        let chunk = self.decode(index, version)?;
+        let [x, z] = self.chunk_position(index);
+        if int(&chunk, "xPos")? != x || int(&chunk, "zPos")? != z {
+            return Err("chunk position mismatch".into());
+        }
+        Ok(chunk)
+    }
+
+    fn chunk_position(&self, index: usize) -> [i32; 2] {
+        let [x, z] = self.origin;
+        [x + (index % 32) as i32, z + (index / 32) as i32]
+    }
+
+    fn entity_chunk(&mut self, index: usize) -> Result<Tag> {
+        let chunk = self.decode(index, VERSION)?;
+        if !matches!(chunk.get("Position"), Some(Tag::IntArray(pos))
+            if pos.as_slice() == self.chunk_position(index))
+        {
+            return Err("entity chunk position mismatch".into());
+        }
+        super::list(&chunk, "Entities")?;
+        Ok(chunk)
+    }
+
+    fn decode(&mut self, index: usize, version: i32) -> Result<Tag> {
         let (offset, span) = self.entries[index].ok_or("missing region chunk")?;
         self.file.seek(SeekFrom::Start(offset)).map_err(io_err)?;
         let mut header = [0; 5];
@@ -88,12 +124,8 @@ impl Region {
             3 => read_nbt(bytes.as_slice()),
             _ => return Err("unsupported Anvil compression or external chunk".into()),
         }?;
-        let [x, z] = self.origin;
-        if int(&chunk, "DataVersion")? != version
-            || int(&chunk, "xPos")? != x + (index % 32) as i32
-            || int(&chunk, "zPos")? != z + (index / 32) as i32
-        {
-            return Err("chunk version or position mismatch".into());
+        if int(&chunk, "DataVersion")? != version {
+            return Err("chunk version mismatch".into());
         }
         Ok(chunk)
     }
@@ -174,6 +206,8 @@ fn files(world: &Path, path: &Path) -> Result<Vec<PathBuf>> {
 pub(super) struct Audit {
     pub chunks: usize,
     pub unmatched: usize,
+    pub entity_chunks: usize,
+    pub unsupported_entities: usize,
     pub refusals: usize,
 }
 
@@ -188,6 +222,60 @@ fn rejected(
 }
 
 type MatchedBlocks = BTreeSet<(String, [i32; 3], u128)>;
+
+fn audit_entities(world: &Path, scan: &mut Audit, out: &mut impl Write) -> Result<()> {
+    for dir in ["entities", "DIM-1/entities", "DIM1/entities"] {
+        let paths = match files(world, &world.join(dir)) {
+            Ok(paths) => paths,
+            Err(reason) => {
+                rejected(scan, out, dir, &reason)?;
+                continue;
+            }
+        };
+        for path in paths {
+            let relative = path.strip_prefix(world).unwrap().display();
+            let mut region = match Region::open_entities(world, &path) {
+                Ok(Some(region)) => region,
+                Ok(None) => continue,
+                Err(reason) => {
+                    rejected(scan, out, relative, &reason)?;
+                    continue;
+                }
+            };
+            for index in 0..CELLS {
+                if region.entries[index].is_none() {
+                    continue;
+                }
+                let context = format_args!("{relative} slot {index}");
+                let chunk = match region.entity_chunk(index) {
+                    Ok(chunk) => chunk,
+                    Err(reason) => {
+                        rejected(scan, out, context, &reason)?;
+                        continue;
+                    }
+                };
+                scan.entity_chunks += 1;
+                let mut pending: Vec<_> = super::list(&chunk, "Entities")?.iter().collect();
+                while let Some(row) = pending.pop() {
+                    match string(row, "id") {
+                        Ok(id) if id.starts_with("lootr:") || row.get("LootrId").is_some() => {
+                            scan.unsupported_entities += 1;
+                            rejected(scan, out, context, "Lootr entity needs separate migration")?;
+                        }
+                        Ok(_) => {}
+                        Err(reason) => rejected(scan, out, context, &reason)?,
+                    }
+                    match row.get("Passengers") {
+                        Some(Tag::List(passengers)) => pending.extend(passengers),
+                        None => {}
+                        _ => rejected(scan, out, context, "invalid entity passenger list")?,
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
 
 pub(super) fn audit(world: &Path, matched: &MatchedBlocks, mut out: impl Write) -> Result<Audit> {
     let mut scan = Audit::default();
@@ -302,5 +390,6 @@ pub(super) fn audit(world: &Path, matched: &MatchedBlocks, mut out: impl Write) 
             }
         }
     }
+    audit_entities(world, &mut scan, &mut out)?;
     Ok(scan)
 }

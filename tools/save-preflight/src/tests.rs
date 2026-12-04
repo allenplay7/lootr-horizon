@@ -289,6 +289,94 @@ fn staging_world(inventories: Vec<Tag>, entity: Tag) -> Scratch {
     world
 }
 
+fn entity_chunk(position: [i32; 2], rows: Vec<Tag>) -> Tag {
+    Tag::compound([
+        ("DataVersion", Tag::Int(VERSION)),
+        ("Position", Tag::IntArray(position.to_vec())),
+        ("Entities", Tag::List(rows)),
+    ])
+}
+
+#[test]
+fn unclaimed_java_entities_block_staging_even_as_passengers() {
+    let world = staging_world(
+        vec![inventory(11, None), inventory(22, Some(vec![item(7)]))],
+        block("lootr:lootr_chest", ID, SEED),
+    );
+    let position = [POS[0].div_euclid(16), POS[2].div_euclid(16)];
+    let path = world.0.join("DIM-1/entities/r.-1.-1.mca");
+    let entity = |kind| Tag::compound([("id", text(kind))]);
+    write_region(
+        &path,
+        entity_chunk(position, vec![entity("minecraft:chest_minecart")]),
+    );
+    assert!(
+        audit(&world.0, io::sink()).unwrap(),
+        "ordinary cart should not block"
+    );
+
+    let passengers = Tag::compound([
+        ("id", text("minecraft:oak_boat")),
+        ("Passengers", Tag::List(vec![entity("lootr:item_frame")])),
+    ]);
+    write_region(
+        &path,
+        entity_chunk(position, vec![entity("lootr:lootr_minecart"), passengers]),
+    );
+    let before = fs::read(&path).unwrap();
+    let output = Scratch::new();
+    let stage = output.0.join("claims.lootr-stage");
+    let mut report = Vec::new();
+    assert!(!stage_claims(&world.0, &stage, &mut report).unwrap());
+    assert!(!stage.exists());
+    assert_eq!(fs::read(path).unwrap(), before);
+    let report = String::from_utf8(report).unwrap();
+    assert!(report.contains("matched=1 blocked=2"), "{report}");
+    assert!(
+        report.contains("2 unsupported Lootr entity record(s)"),
+        "{report}"
+    );
+}
+
+#[test]
+fn invalid_entity_chunk_locations_and_unreadable_lists_do_not_pass() {
+    let world = staging_world(
+        vec![inventory(11, None)],
+        block("lootr:lootr_chest", ID, SEED),
+    );
+    let path = world.0.join("DIM1/entities/r.-1.-1.mca");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, []).unwrap();
+    assert!(
+        audit(&world.0, io::sink()).unwrap(),
+        "empty Java file has no entities"
+    );
+    fs::write(&path, [0; 40]).unwrap();
+    let mut report = Vec::new();
+    assert!(!audit(&world.0, &mut report).unwrap());
+    assert!(
+        String::from_utf8(report)
+            .unwrap()
+            .contains("truncated region header")
+    );
+
+    write_region(&path, entity_chunk([0, 0], vec![]));
+    let mut report = Vec::new();
+    assert!(!audit(&world.0, &mut report).unwrap());
+    assert!(
+        String::from_utf8(report)
+            .unwrap()
+            .contains("entity chunk position mismatch")
+    );
+
+    let mut invalid = entity_chunk([POS[0].div_euclid(16), POS[2].div_euclid(16)], vec![]);
+    *invalid.get_mut("Entities").unwrap() = Tag::Int(1);
+    write_region(&path, invalid);
+    let mut report = Vec::new();
+    assert!(!audit(&world.0, &mut report).unwrap());
+    assert!(String::from_utf8(report).unwrap().contains("Entities"));
+}
+
 fn upgraded_world(mut entities: Vec<Tag>, clock: i64) -> Scratch {
     let world = Scratch::new();
     let version = horizon_core::version::DATA_VERSION;
@@ -1302,6 +1390,28 @@ fn upstream_java_gametest_then_lootr_overlay() {
     let dimension = "minecraft:overworld";
     let mut before = BTreeMap::new();
     fixture_files(&source, &source, &mut before);
+    if std::env::var("LOOTR_FIXTURE_ENTITY_REFUSAL").as_deref() == Ok("yes") {
+        let output = Scratch::new();
+        let stage = output.0.join("claims.lootr-stage");
+        let overlay = output.0.join("overlay");
+        let destination = output.0.join("stopped-destination");
+        fs::create_dir(&destination).unwrap();
+        let mut report = Vec::new();
+        assert!(!stage_claims(&source, &stage, &mut report).unwrap());
+        let report = String::from_utf8(report).unwrap();
+        assert!(report.contains("matched=1 blocked=1"), "{report}");
+        assert!(
+            report.contains("1 unsupported Lootr entity record(s)"),
+            "{report}"
+        );
+        assert!(!build_region_overlay(&source, &destination, &overlay, io::sink()).unwrap());
+        assert!(!stage.exists() && !overlay.exists());
+        let mut after = BTreeMap::new();
+        fixture_files(&source, &source, &mut after);
+        assert_eq!(after, before, "source save changed during a refused export");
+        println!("The real unclaimed Java Lootr minecart blocked both kinds of export.");
+        return;
+    }
     let upgraded = Scratch::new();
     for (name, bytes) in &before {
         let dest = upgraded.0.join(name);

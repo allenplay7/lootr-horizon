@@ -59,7 +59,7 @@ def timer_evidence(output, timed):
 
 
 def check(horizon, java_inputs, fixture_export=None, fixture_owners=None, fixture_timers=False,
-          fixture_container="chest", fixture_table="simple_dungeon"):
+          fixture_container="chest", fixture_table="simple_dungeon", fixture_entity_refusal=False):
     actual = run(["git", "rev-parse", "HEAD"], horizon, capture_output=True, text=True)
     if actual.stdout.strip() != REV:
         raise SystemExit("Horizon source must be at the repository's pinned revision")
@@ -114,12 +114,14 @@ def check(horizon, java_inputs, fixture_export=None, fixture_owners=None, fixtur
 
             owners = fixture_owners or default_owners()
             world, pos = generate(java_inputs, root / "java-game-test", owners, fixture_timers,
-                                  fixture_container, fixture_table)
+                                  fixture_container, fixture_table,
+                                  with_unclaimed_entity=fixture_entity_refusal)
             checked = root / "checked-world"
             env.update(LOOTR_JAVA_FIXTURE=str(world), LOOTR_JAVA_FIXTURE_POS=pos,
                        LOOTR_FIXTURE_EMPTY=owners[0].hex, LOOTR_FIXTURE_STOCKED=owners[1].hex,
                        LOOTR_FIXTURE_CHECKED_WORLD=str(checked),
                        LOOTR_FIXTURE_TIMERS="yes" if fixture_timers else "no",
+                       LOOTR_FIXTURE_ENTITY_REFUSAL="yes" if fixture_entity_refusal else "no",
                        LOOTR_FIXTURE_CONTAINER=fixture_container,
                        LOOTR_FIXTURE_TABLE=fixture_table)
             verified = subprocess.run(
@@ -129,6 +131,8 @@ def check(horizon, java_inputs, fixture_export=None, fixture_owners=None, fixtur
             )
             print(verified.stdout, end="", flush=True)
             verified.check_returncode()
+            if fixture_entity_refusal:
+                return
             timers = timer_evidence(verified.stdout, fixture_timers)
             if fixture_export is not None:
                 x, y, z = map(int, pos.split(","))
@@ -165,19 +169,23 @@ if __name__ == "__main__":
                         help="two distinct disposable-test owner UUIDs, in that order")
     parser.add_argument("--fixture-timers", action="store_true",
                         help="add an upstream future refresh and a due decay to the fixture")
+    parser.add_argument("--fixture-entity-refusal", action="store_true",
+                        help="require a refusal for one real, unclaimed Java Lootr minecart")
     parser.add_argument("--fixture-container", choices=("chest", "trapped-chest", "barrel", "shulker"),
                         default="chest", help="upstream Lootr container type to generate")
     parser.add_argument("--fixture-table", choices=("simple_dungeon", "abandoned_mineshaft"),
                         default="simple_dungeon", help="pending loot table and saved stack fixture")
     args = parser.parse_args()
-    if (args.export_fixture or args.fixture_owners or args.fixture_timers
+    if (args.export_fixture or args.fixture_owners or args.fixture_timers or args.fixture_entity_refusal
         or args.fixture_container != "chest"
         or args.fixture_table != "simple_dungeon") and not args.java_fixture_inputs:
         parser.error("fixture options require --java-fixture-inputs")
+    if args.fixture_entity_refusal and args.export_fixture:
+        parser.error("the unsupported entity fixture must not be exported")
     if args.fixture_owners and (len(set(args.fixture_owners)) != 2 or any(not u.int for u in args.fixture_owners)):
         parser.error("fixture owners must be distinct non-nil UUIDs")
     if args.export_fixture and (args.export_fixture.exists() or args.export_fixture.is_symlink()):
         parser.error("the fixture export directory already exists")
     check(args.horizon_source.resolve(strict=True), args.java_fixture_inputs,
           args.export_fixture, args.fixture_owners, args.fixture_timers, args.fixture_container,
-          args.fixture_table)
+          args.fixture_table, args.fixture_entity_refusal)

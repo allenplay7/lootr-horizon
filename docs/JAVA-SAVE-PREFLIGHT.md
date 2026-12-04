@@ -164,16 +164,24 @@ files to their recorded locations, then walks saved Anvil chunks in the
 Overworld, Nether and End looking for Lootr block entity records without a
 verified match at their exact location. An unclaimed block with no file
 is reported for review, not assumed empty, since an orphaned or copied
-block can look similar. It does not audit entity region files, custom
-dimensions, or block states with no block entity. Inline gzip, zlib, and
-uncompressed chunks are supported. A different chunk version, external
-chunk, unsupported compression, or broken sector map blocks the audit
-instead of letting it silently skip that region. The command does not
+block can look similar. The three vanilla dimensions' separate entity regions
+are checked too. A saved Lootr minecart or item frame refuses the whole
+export even if it has no claim file or is a passenger of another entity.
+Ordinary vanilla entities do not block the audit. The entity report counts
+unsupported holders without printing their saved data. The tool still does
+not audit custom dimensions or block states with no block entity. Inline
+gzip, zlib, and uncompressed chunks are supported. A different chunk version,
+external chunk, unsupported compression, or broken sector map blocks the
+audit instead of letting it silently skip that region. The command does not
 classify team-owned UUIDs or establish that the destination can load
 every component or table. Block-state planning
 preserves facing and chest waterlogging. It refuses joined chest halves
 and leaves out the Java barrel's transient `open` property, which has
 no destination equivalent. No block changes are applied.
+
+Java can leave a zero-byte entity region behind when no entities were saved
+there. Preflight treats that file as empty, but refuses nonempty files with
+an incomplete header or invalid chunk records.
 
 The fixture writer does not resolve the proposed state or items in a live
 registry. Applying the full Java item data upgrades, handling unsupported
@@ -330,6 +338,18 @@ inventory check to the eight extra slots above as well.
 
 The export and these expected results do not substitute for running those
 checks on two installed Horizon clients.
+
+### Verify refusal of a real unclaimed Lootr entity
+
+Run the Java fixture command with `--fixture-entity-refusal` in place of
+`--export-fixture`. The pinned Java Lootr mod saves a real Lootr chest minecart
+alongside the normally migratable chest, without ever creating a minecart
+claim. The expected result is one matched chest and one unsupported entity.
+The harness checks that neither a staging bundle nor an overlay was written
+and that the Java fixture is byte-for-byte unchanged. This mode proves a
+refusal. It does not migrate minecarts or item frames, which remain tracked
+in [#2](https://github.com/allenplay7/lootr-horizon/issues/2) and
+[#13](https://github.com/allenplay7/lootr-horizon/issues/13).
 
 ### Optional upstream timer fixture
 

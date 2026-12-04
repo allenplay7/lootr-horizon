@@ -48,7 +48,8 @@ def provision(inputs, root):
         shutil.copyfile(inputs / name, root / "mods" / name)
 
 
-def generate(inputs, root, owners, with_timers=False, container="chest", table="simple_dungeon"):
+def generate(inputs, root, owners, with_timers=False, container="chest", table="simple_dungeon",
+             *, with_unclaimed_entity=False):
     provision(inputs, root)
     fixtures = ROOT / "tools/save-preflight/fixtures"
     java = ["java", "-Xmx2G"]
@@ -77,6 +78,7 @@ def generate(inputs, root, owners, with_timers=False, container="chest", table="
          f"-Dlootr.fixture.stocked={owners[1]}", f"-Dlootr.fixture.timers={str(with_timers).lower()}",
          f"-Dlootr.fixture.container={container}",
          f"-Dlootr.fixture.table={table}",
+         f"-Dlootr.fixture.unclaimed_entity={str(with_unclaimed_entity).lower()}",
          "-jar", LAUNCHER, "--world", world.name, "nogui"],
         cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
         encoding="utf-8", errors="replace", timeout=180,

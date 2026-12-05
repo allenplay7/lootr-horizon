@@ -73,6 +73,13 @@ dimensions and tables, and bare table namespaces for `*_modids`. Changing
 selectors does not cancel existing deadlines or restrict operator schedules.
 Existing configs without these options keep the global behavior.
 
+Set `replace_when_decayed = true` to leave an empty vanilla counterpart
+when a decay deadline expires. It keeps the facing and chest waterlogging,
+but not private items, pending loot, or the old Lootr title. It does not
+drop a container item in addition to placing the block. The default is
+still removal, and the immediate `/lootr decay` command still removes
+the target regardless of this setting.
+
 An opening player sees a private action-bar notice when a timer is within `timer_notify_ticks` (600 ticks by default, about 30 seconds at full tick rate). If both qualify, the nearer deadline is shown, with decay breaking ties. An expiry processed by the open action also gives private feedback. Tick-driven expiry stays silent. Set `timer_notify_ticks = 0` to silence notices without changing the timers.
 
 Players do not need operator permissions to use `/lootr notices` to check their preference, `/lootr notices false` to mute their own timer notices, or `/lootr notices true` to restore them. The preference belongs to that player in this world's save. It does not change anyone else's notices, the server's notice limits, loot, or timer deadlines.

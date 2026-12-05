@@ -61,3 +61,43 @@ For a separate namespace control, start a fresh disposable copy with
 tables now start refresh despite having different IDs. Setting `refresh_all`
 back to `true` restores the existing global behavior. None of these cases
 uses a structure tag or infers structure membership from a nearby start.
+
+## Leave empty vanilla storage after timed decay
+
+Use a new disposable LAN fixture on the pinned host with
+`decay_ticks = 120`, `replace_when_decayed = true`, and refresh disabled.
+Use the one-emerald table from the fixture data pack. Keep both players
+in Survival with empty inventories and record the initial item-entity count.
+
+1. Convert four isolated pending holders: a facing, waterlogged single
+   chest, a trapped chest wired to supported dust, an upward-facing barrel
+   and a downward-facing shulker. Record each original state and signed seed.
+   Put a normal vanilla chest with a diamond nearby, away from the trapped
+   chest's redstone. Do not leave the shulker's opening face obstructed.
+2. With the clock frozen at tick T, open each as both players. Leave one
+   stocked owner and one depleted owner on each holder. Advance to T+60
+   and explicitly reschedule only the other three holders for T+180.
+   Keep the last trapped-chest menu open while the clock advances to
+   T+121, past its original deadline. Its owner should lose the private
+   menu, the wire should return to zero, and neither player's item count
+   should increase. The dust should respond normally to a later vanilla
+   trapped-chest open and close.
+3. Save and restart **before** T+180, then let those three deadlines
+   expire on the restarted host. All four replacement blocks must be vanilla
+   with their original facing. The chest is still single and waterlogged.
+   Read their saved block-entity data and require no live LootTable,
+   LootTableSeed, Lootr owner keys or Lootr deadlines. Open them as both
+   players and check zero starting items. Put one ordinary diamond in one
+   of the replacement barrels and confirm both players see that same item.
+4. Save and restart again. Verify the replacements stay vanilla and only
+   the deliberately stocked barrel contains an item. The ordinary control
+   still shares its one diamond. No emeralds, container items or unexpected
+   loose items should have spawned at any replacement.
+5. In a separate disposable control use the default `replace_when_decayed =
+   false`. A waterlogged private chest should still leave only water at
+   expiry. With replacement enabled, the immediate operator `/lootr decay`
+   command should still remove instead of replacing the target. In another
+   disposable replacement case, insert a synthetic pending `LootTable` in
+   the mod block entity before expiry. The candidate must refuse the
+   replacement until that unsupported field is removed. Do not open or
+   move a real save to exercise this negative control.

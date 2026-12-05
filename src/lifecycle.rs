@@ -7,6 +7,7 @@ pub const DEFAULT_CONFIG: &str = "# Durations in server ticks. Zero disables the
 # A timer starts when the container is first opened.
 refresh_ticks = 0
 decay_ticks = 0
+replace_when_decayed = false
 # Keep global behavior unless an operator opts into a selective timer.
 refresh_all = true
 refresh_dimensions =
@@ -40,6 +41,7 @@ const COMPARATOR_POWER: &str = "lootr_comparator_power";
 pub struct Settings {
     refresh_ticks: i64,
     decay_ticks: i64,
+    replace_when_decayed: bool,
     timer_notify_ticks: i64,
     power_comparators: bool,
     conversion_enabled: bool,
@@ -107,6 +109,7 @@ impl Default for Settings {
         Self {
             refresh_ticks: 0,
             decay_ticks: 0,
+            replace_when_decayed: false,
             timer_notify_ticks: 600,
             power_comparators: true,
             conversion_enabled: true,
@@ -161,6 +164,7 @@ impl Settings {
             match key {
                 "refresh_ticks" => settings.refresh_ticks = i64::from(value.parse::<u32>().ok()?),
                 "decay_ticks" => settings.decay_ticks = i64::from(value.parse::<u32>().ok()?),
+                "replace_when_decayed" => settings.replace_when_decayed = value.parse().ok()?,
                 "timer_notify_ticks" => {
                     settings.timer_notify_ticks = i64::from(value.parse::<u32>().ok()?);
                 }
@@ -220,6 +224,10 @@ impl Settings {
 
     pub fn power_comparators(&self) -> bool {
         self.power_comparators
+    }
+
+    pub fn replace_when_decayed(&self) -> bool {
+        self.replace_when_decayed
     }
 
     pub fn sync_comparator_power(&self, data: &mut Compound) -> bool {
@@ -408,6 +416,30 @@ fn set_deadline(data: &mut Compound, field: &str, now: i64, ticks: i64) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn leaving_a_vanilla_block_after_timed_decay_requires_an_explicit_opt_in() {
+        assert!(!Settings::default().replace_when_decayed());
+        assert!(
+            !Settings::parse(DEFAULT_CONFIG)
+                .unwrap()
+                .replace_when_decayed()
+        );
+        assert!(
+            !Settings::parse("decay_ticks = 10")
+                .unwrap()
+                .replace_when_decayed()
+        );
+        assert!(
+            Settings::parse("decay_ticks = 10\nreplace_when_decayed = true")
+                .unwrap()
+                .replace_when_decayed()
+        );
+        assert!(Settings::parse("replace_when_decayed = yes").is_none());
+        assert!(
+            Settings::parse("replace_when_decayed = true\nreplace_when_decayed = false").is_none()
+        );
+    }
 
     fn timer_holder(table: &str) -> Compound {
         Compound::from([(crate::storage::TABLE.into(), Tag::String(table.into()))])

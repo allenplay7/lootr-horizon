@@ -14,3 +14,52 @@ The fixed reward exercises routing and persistence. It does not prove determinis
 Use the [structure-policy probe in PR #34](https://github.com/allenplay7/lootr-horizon/pull/34) in a disposable instance on the pinned host. Start a fresh seed-42 normal terrain world with its fixture data pack. With v0.4.3, a newly converted chest can emit one extra openerless vanilla fill while its old block entity is removed, even though the converted block has no shared slots. Later private opens are not vanilla fills.
 
 With the fix, the generated chest's first hopper access still emits exactly one ordinary fill and transfers one emerald. Opening the separate pending chest at `9 150 9` converts it **without** any fill event at that position. Check the original signed seed, two independent claims, zero shared items, and a normal manually stocked chest. After a restart, the guest's emptied claim must stay empty and the host's untouched claim and ordinary inventories must remain unchanged. Also reopen a disposable save from the last prerelease to check that already-depleted and already-unopened claims work without a data migration.
+## Verify containers with unportable metadata stay vanilla
+
+Use a fresh disposable world with two Survival players. Set up two separate
+unopened vanilla chests with the same one-emerald fixture table and distinct
+signed seeds. Give one a literal `CustomName` string and the other a styled
+compound such as `{text:"Styled",color:"aqua",extra:[{text:" cache",bold:1b}]}`.
+Confirm the host saved the compound before opening. Keep an ordinary stocked
+chest with one diamond for a second vanilla control.
+
+The styled chest should stay vanilla and retain its exact title. The guest
+can take its one shared emerald. The host must then see the same chest
+empty, with no saved Lootr claims. The literal-named chest should convert
+normally, keep its literal title and signed seed, and give each player an
+independent one-emerald claim. Let only the guest take their own private item.
+
+Save and restart. The rich title and depleted shared chest should remain
+unchanged. The guest's spent private claim should still be empty and the
+host's should still be stocked. The ordinary diamond stays shared, the
+guest owns exactly two emeralds, and there should be no loose items.
+
+### Check the recovered literal title
+
+In Survival, break the literal-named Lootr chest after confirming it still
+holds an unspent private claim. With the guest out of pickup range, collect
+exactly one vanilla chest with the existing `minecraft:custom_name` only.
+Do not expect any private items, pending table, or claim data on the drop.
+Place the recovered chest and verify that its literal name remains while
+both players see the same empty ordinary inventory. Repeat after restart.
+
+The drop hook uses the removed block entity when the host provides its
+snapshot. Explosion drops on this Horizon pin do not supply a block-entity
+snapshot, so they do not gain a recovered title. Lootr never spawns a
+replacement drop to compensate for missing data or another mod's drop rules.
+
+### Check shulker lid clearance
+
+In a disposable LAN world, put a solid block immediately east of an east-facing
+pending vanilla shulker and another above an up-facing one. Click from an
+unobstructed side. Neither box should open or convert, and both pending tables
+and signed seeds should remain. Remove the blockers and verify that either box
+converts with its original facing. A slab whose occupied half lies outside the
+lid sweep must not obstruct an up-facing box.
+
+After a private shulker has one claim, put the blocker back and let the other
+player try to open it. No menu or guest claim should appear. Save and restart
+with the blocker in place, then repeat the blocked attempt. Remove the blocker
+and let the guest take their one item. The host's stock remains unchanged and
+the guest's spent claim stays empty. An ordinary stocked box or chest must
+remain shared, and no private item should spill.

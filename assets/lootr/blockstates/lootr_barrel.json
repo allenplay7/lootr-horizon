@@ -1,26 +1,49 @@
 {
   "variants": {
-    "facing=north": {
+    "facing=north,open=false": {
       "model": "lootr:block/lootr_barrel"
     },
-    "facing=east": {
+    "facing=north,open=true": {
+      "model": "lootr:block/lootr_barrel_open"
+    },
+    "facing=east,open=false": {
       "model": "lootr:block/lootr_barrel",
       "y": 90
     },
-    "facing=south": {
+    "facing=east,open=true": {
+      "model": "lootr:block/lootr_barrel_open",
+      "y": 90
+    },
+    "facing=south,open=false": {
       "model": "lootr:block/lootr_barrel",
       "y": 180
     },
-    "facing=west": {
+    "facing=south,open=true": {
+      "model": "lootr:block/lootr_barrel_open",
+      "y": 180
+    },
+    "facing=west,open=false": {
       "model": "lootr:block/lootr_barrel",
       "y": 270
     },
-    "facing=up": {
+    "facing=west,open=true": {
+      "model": "lootr:block/lootr_barrel_open",
+      "y": 270
+    },
+    "facing=up,open=false": {
       "model": "lootr:block/lootr_barrel",
       "x": 270
     },
-    "facing=down": {
+    "facing=up,open=true": {
+      "model": "lootr:block/lootr_barrel_open",
+      "x": 270
+    },
+    "facing=down,open=false": {
       "model": "lootr:block/lootr_barrel",
+      "x": 90
+    },
+    "facing=down,open=true": {
+      "model": "lootr:block/lootr_barrel_open",
       "x": 90
     }
   }

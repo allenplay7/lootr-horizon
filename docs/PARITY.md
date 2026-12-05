@@ -17,7 +17,7 @@ This matrix describes v0.4.3 on Horizon revision `0b14f8acfd97fa2c750e42795249dc
 | Team-shared claims | Pending | [Issue #14](https://github.com/allenplay7/lootr-horizon/issues/14). |
 | Dimension and loot-table conversion filters | Supported on first manual open | Rust policy tests and native Horizon checks on built-in and custom tables, including restart. Structure generation policy is [still tracked](https://github.com/allenplay7/lootr-horizon/issues/15). |
 | Existing Java Lootr saves | No migration | [Issue #4](https://github.com/allenplay7/lootr-horizon/issues/4); back up worlds before enabling this port. |
-| Advancements and client feedback | Candidate adds owner-only advancements, timer notices and a first-claim spark | [Disposable feedback checks](QA-PRIVATE-ADVANCEMENTS.md). Persistent viewer-specific textures and ambient particles remain open under [#16](https://github.com/allenplay7/lootr-horizon/issues/16). |
+| Advancements and client feedback | Candidate adds owner-only advancements, timer notices, a first-claim spark and a barrel front that follows viewer presence | [Disposable feedback checks](QA-PRIVATE-ADVANCEMENTS.md). Persistent viewer-specific textures and ambient particles remain open under [#16](https://github.com/allenplay7/lootr-horizon/issues/16). |
 | Map-related operator commands | Pending | Java's `custom-map` is a dimension-wide conversion job, not a filled-map item. See [#17](https://github.com/allenplay7/lootr-horizon/issues/17). |
 | Other mods and custom adapters | No compatibility contract yet | Data-pack loot-table IDs work through Horizon's host roll. Upstream Java add-on APIs and Create/Jade/Sherds hooks are not available to Rust mods by default. Track any specific target with [issue #8](https://github.com/allenplay7/lootr-horizon/issues/8). |
 
@@ -28,9 +28,20 @@ This matrix describes v0.4.3 on Horizon revision `0b14f8acfd97fa2c750e42795249dc
 
 ## Automation policy
 
+The candidate refuses a saved private claim with an unrecognized slot key
+or a value that is not an item compound. It does not expose or rewrite
+the affected claim on open or withdrawal. Other players' claims remain
+independent. See the [disposable save check](QA-PRIVATE-OVERFLOW.md#refuse-an-unrecognized-slot-without-changing-the-save).
+
 Player claims are saved in the Lootr block entity under player-specific keys. They are never part of the block's shared inventory. The mod declares a zero-slot `ModContainer` for every converted block so hoppers and item capability consumers have no slots to read or write. A player can take their own loot through the server-managed menu. In the candidate, a click transfers only as much as fits into the player's main inventory. The rest stays in that player's saved slot, not on the ground. See the [full inventory fixture](QA-PRIVATE-OVERFLOW.md). Automation must not see unclaimed items or another player's claim. The comparator's fixed signal is public state and does not reveal the contents or claim status of any player.
 
 An ordinary vanilla container is unaffected until it converts on a player's first eligible open. A container that has already unpacked its loot table remains vanilla and retains its normal automation behavior. Breaking a converted block discards its private contents. The published v0.4.3 drop tables use an older condition format and can yield no container on 26.3. The [break fixture](QA-TRAPPED-MULTIPLAYER.md#restart-and-check-for-duplication) checks the corrected tables for exactly one empty vanilla container and no private loot.
+
+Automatic conversion requires a portable vanilla block-entity payload. Literal names and signed seeds are preserved. Styled or translated names, unknown fields exposed by the host, nonempty components and locks leave the container vanilla. The SDK's name accessor returns a plain string, so the port does not flatten a rich title to make it convertible. [Disposable metadata fixture](QA-CUSTOM-LOOT.md#verify-containers-with-unportable-metadata-stay-vanilla).
+
+When a break supplies the removed block entity, the candidate copies a saved literal name to the one existing empty vanilla recovery item. It does not copy claims, add a drop, or override a name or removal supplied by another mod. The pinned explosion hook does not supply that snapshot. [Recovery fixture](QA-CUSTOM-LOOT.md#check-the-recovered-literal-title).
+
+Shulkers check block collisions in the half-block sweep on their saved facing. An obstructed vanilla shulker does not convert on click, and an obstructed private shulker does not open or roll a claim. This does not query entity shapes or simulate a lid animation. [Clearance fixture](QA-CUSTOM-LOOT.md#check-shulker-lid-clearance).
 
 During first conversion the menu is deferred briefly so the client can learn the new block state. A subsequent main-hand click on another block supersedes that deferred menu. It does not undo the conversion, and it must not open the old target or claim its items. See the [two-click disposable check](QA-PRIVATE-ADVANCEMENTS.md#verify-that-a-newer-vanilla-click-keeps-its-menu).
 

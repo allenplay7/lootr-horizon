@@ -1,0 +1,6 @@
+{
+  "parent": "lootr:block/lootr_barrel",
+  "textures": {
+    "front": "minecraft:block/barrel_top_open"
+  }
+}

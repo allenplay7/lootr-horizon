@@ -1,9 +1,10 @@
 use mod_api as api;
 
 use api::{
-    BlockEntityRef, BlockUpdateFlags, Flow, Hand, Hooks, HostSide, HostTransaction,
-    InteractionResult, ItemStack, LevelRef, MenuClickedEvent, MenuClosedEvent, MenuReplace,
-    PlayerRef, Registrar, RegistrationContext, RightClickBlockEvent, ServerHost, Tag, Text,
+    BlockEntityRef, BlockUpdateFlags, Flow, Hand, Hooks, HostBlockStates, HostSide,
+    HostTransaction, InteractionResult, ItemStack, LevelRef, MenuClickedEvent, MenuClosedEvent,
+    MenuReplace, PlayerRef, Registrar, RegistrationContext, RightClickBlockEvent, ServerHost, Tag,
+    Text,
 };
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -25,6 +26,87 @@ const CHEST: &str = "lootr:lootr_chest";
 const TRAPPED_CHEST: &str = "lootr:lootr_trapped_chest";
 const BARREL: &str = "lootr:lootr_barrel";
 const SHULKER: &str = "lootr:lootr_shulker";
+const RECOVERY_ITEMS: [&str; 4] = [
+    "minecraft:chest",
+    "minecraft:trapped_chest",
+    "minecraft:barrel",
+    "minecraft:shulker_box",
+];
+
+fn recovery_index(block: &str) -> Option<usize> {
+    match block {
+        CHEST => Some(0),
+        TRAPPED_CHEST => Some(1),
+        BARREL => Some(2),
+        SHULKER => Some(3),
+        _ => None,
+    }
+}
+
+fn preserve_recovered_title(drops: &mut [api::ItemDrop], item: api::ItemKey, title: Option<&Tag>) {
+    let Some(title @ Tag::String(_)) = title else {
+        return;
+    };
+    let mut matching = drops.iter_mut().filter(|drop| drop.stack.item() == item);
+    let Some(drop) = matching.next().filter(|drop| drop.stack.count() == 1) else {
+        return;
+    };
+    if matching.next().is_some()
+        || drop.stack.components().is_some_and(|patch| {
+            let patch = patch.as_nbt();
+            patch.contains_key(&"minecraft:custom_name".into())
+                || patch.contains_key(&"!minecraft:custom_name".into())
+        })
+    {
+        return;
+    }
+    // Change only the already-existing empty vanilla container drop. Never
+    // add a drop or copy the saved claim, table, components or owner data.
+    let _ = drop.stack.apply_components(&api::Compound::from([(
+        "minecraft:custom_name".into(),
+        title.clone(),
+    )]));
+}
+
+#[cfg(test)]
+mod recovered_title_tests {
+    use super::*;
+    use api::{prelude::ItemsHost, testing::FakeHost};
+
+    #[test]
+    fn recovered_item_only_copies_literal_title_without_adding_or_merging_drops() {
+        let mut host = FakeHost::new();
+        let chest = api::Identifier::parse(RECOVERY_ITEMS[0]).unwrap();
+        let emerald = api::Identifier::parse("minecraft:emerald").unwrap();
+        host.registries
+            .resolve_items([chest.clone(), emerald.clone()])
+            .unwrap();
+        let chest = host.item_key(&chest).unwrap();
+        let emerald = host.item_key(&emerald).unwrap();
+        let drop = |item| api::ItemDrop::new(ItemStack::of(item), [1.0; 3], [0.0; 3], 10);
+        let title = Tag::String("Saved title".into());
+        let expected = api::Compound::from([("minecraft:custom_name".into(), title.clone())]);
+        let mut drops = vec![drop(chest), drop(emerald)];
+        preserve_recovered_title(&mut drops, chest, Some(&title));
+        assert_eq!(drops.len(), 2);
+        assert_eq!(drops[0].stack.count(), 1);
+        assert_eq!(drops[0].stack.components().unwrap().as_nbt(), &expected);
+        assert!(drops[1].stack.components().is_none());
+
+        let mut ambiguous = vec![drop(chest), drop(chest)];
+        preserve_recovered_title(&mut ambiguous, chest, Some(&title));
+        assert!(ambiguous.iter().all(|d| d.stack.components().is_none()));
+        let mut removed = vec![drop(chest)];
+        let existing = api::Compound::from([(
+            "!minecraft:custom_name".into(),
+            Tag::Compound(api::Compound::new()),
+        )]);
+        removed[0].stack.apply_components(&existing).unwrap();
+        let before = removed[0].stack.clone();
+        preserve_recovered_title(&mut removed, chest, Some(&title));
+        assert_eq!(removed[0].stack, before);
+    }
+}
 
 fn replacement(block: &str) -> Option<&'static str> {
     match block {
@@ -40,6 +122,71 @@ fn replacement(block: &str) -> Option<&'static str> {
         }
         _ => None,
     }
+}
+
+/// Closed shulker lid's half-block sweep, deflated like Horizon's vanilla
+/// shulker so faces touching the box itself are not tested as collisions.
+fn shulker_lid_box(pos: [i32; 3], facing: &str) -> Option<[f64; 6]> {
+    let (axis, forward) = match facing {
+        "down" => (1, false),
+        "up" => (1, true),
+        "north" => (2, false),
+        "south" => (2, true),
+        "west" => (0, false),
+        "east" => (0, true),
+        _ => return None,
+    };
+    let [x, y, z] = pos.map(f64::from);
+    let mut box_ = [x, y, z, x + 1.0, y + 1.0, z + 1.0];
+    if forward {
+        box_[axis] = box_[axis + 3];
+        box_[axis + 3] += 0.5;
+    } else {
+        box_[axis + 3] = box_[axis];
+        box_[axis] -= 0.5;
+    }
+    for axis in 0..3 {
+        box_[axis] += 1.0e-6;
+        box_[axis + 3] -= 1.0e-6;
+    }
+    Some(box_)
+}
+
+fn shulker_lid_clear(host: &dyn api::ServerHost, level: LevelRef, pos: [i32; 3]) -> bool {
+    level
+        .block_property(host, pos, "facing")
+        .and_then(|facing| shulker_lid_box(pos, &facing))
+        .and_then(|sweep| level.has_collisions(host, sweep))
+        == Some(false)
+}
+
+#[cfg(test)]
+#[test]
+fn shulker_clearance_uses_only_the_deflated_half_block_on_its_opening_face() {
+    let pos = [-10, 64, 7];
+    let origin = pos.map(f64::from);
+    for (facing, axis, forward) in [
+        ("down", 1, false),
+        ("up", 1, true),
+        ("north", 2, false),
+        ("south", 2, true),
+        ("west", 0, false),
+        ("east", 0, true),
+    ] {
+        let sweep = shulker_lid_box(pos, facing).unwrap();
+        for i in 0..3 {
+            let (min, max) = if i != axis {
+                (0.0, 1.0)
+            } else if forward {
+                (1.0, 1.5)
+            } else {
+                (-0.5, 0.0)
+            };
+            assert_eq!(sweep[i], origin[i] + min + 1.0e-6);
+            assert_eq!(sweep[i + 3], origin[i] + max - 1.0e-6);
+        }
+    }
+    assert!(shulker_lid_box(pos, "unknown").is_none());
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,6 +221,43 @@ struct Session {
 
 type MenuSessions = Arc<Mutex<HashMap<u128, Session>>>;
 type ChangedViewers = (Container, Option<Edge>);
+type BarrelVisuals = Arc<Mutex<Vec<Container>>>;
+
+fn barrel_visual_change(block: &str, open: &str, occupied: bool) -> Option<&'static str> {
+    match (block, open, occupied) {
+        (BARREL, "false", true) => Some("true"),
+        (BARREL, "true", false) => Some("false"),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn barrel_appearance_tracks_occupancy_without_touching_vanilla_or_unknown_states() {
+    assert_eq!(barrel_visual_change(BARREL, "false", true), Some("true"));
+    assert_eq!(barrel_visual_change(BARREL, "true", false), Some("false"));
+    assert_eq!(barrel_visual_change(BARREL, "false", false), None);
+    assert_eq!(barrel_visual_change(BARREL, "true", true), None);
+    assert_eq!(barrel_visual_change(BARREL, "missing", true), None);
+    assert_eq!(
+        barrel_visual_change("minecraft:barrel", "false", true),
+        None
+    );
+    assert_eq!(barrel_visual_change(CHEST, "true", false), None);
+}
+
+fn barrel_visual_target(
+    host: &dyn ServerHost,
+    menus: &MenuSessions,
+    barrel: Container,
+) -> Option<&'static str> {
+    let block = barrel.level.block(host, barrel.pos)?.id(host);
+    if block != BARREL {
+        return None;
+    }
+    let open = barrel.level.block_property(host, barrel.pos, "open")?;
+    barrel_visual_change(&block, &open, occupied(&menus.lock().unwrap(), barrel))
+}
 
 fn occupied(menus: &HashMap<u128, Session>, container: Container) -> bool {
     menus.values().any(|session| session.container == container)
@@ -256,6 +440,7 @@ fn close_menus_at(
 }
 
 struct TimerPart {
+    barrel_visuals: BarrelVisuals,
     settings: Arc<Mutex<Settings>>,
     menus: MenuSessions,
     sounds: container_sounds::Queue,
@@ -286,6 +471,20 @@ impl api::BlockEntityPart for TimerPart {
         let settings = self.settings.lock().unwrap().clone();
         let power_changed = settings.sync_comparator_power(&mut event.entity.nbt);
         let visit = settings.visit(&mut event.entity.nbt, now, false);
+        // Reconcile saved public barrel state, including after a crash or a chunk unload.
+        // Do not set the state while the host has temporarily taken the entity out to tick it.
+        if !matches!(visit, Visit::Decayed)
+            && let Some(entity) = host.block_entity_identity(level, event.pos)
+        {
+            let barrel = Container {
+                entity,
+                level,
+                pos: event.pos,
+            };
+            if barrel_visual_target(host, &self.menus, barrel).is_some() {
+                self.barrel_visuals.lock().unwrap().push(barrel);
+            }
+        }
         // Wake comparators through Horizon's output-signal update. Merely
         // changing an analog hook's answer does not queue an evaluation.
         if power_changed
@@ -313,10 +512,12 @@ impl api::BlockEntityPart for TimerPart {
 
 #[derive(Default)]
 struct Lootr {
+    barrel_visuals: BarrelVisuals,
     menus: MenuSessions,
     sounds: container_sounds::Queue,
     pending: Mutex<HashMap<u128, (Container, i64)>>,
     settings: Arc<Mutex<Settings>>,
+    recovery_items: Mutex<Option<[api::ItemKey; 4]>>,
 }
 
 impl Lootr {
@@ -387,6 +588,29 @@ impl Lootr {
         }
     }
 
+    fn flush_barrel_visuals(&self, host: &mut dyn ServerHost, level: LevelRef) {
+        let ready: Vec<_> = self
+            .barrel_visuals
+            .lock()
+            .unwrap()
+            .extract_if(.., |barrel| barrel.level == level)
+            .collect();
+        for barrel in ready {
+            // A queued position can be broken, replaced or closed before this hook.
+            if host.block_entity_identity(level, barrel.pos) != Some(barrel.entity) {
+                continue;
+            }
+            let Some(open) = barrel_visual_target(host, &self.menus, barrel) else {
+                continue;
+            };
+            if let Some(state) = level.block_state(host, barrel.pos)
+                && let Ok(state) = state.with(&host.block_states(), "open", open)
+            {
+                let _ = level.set_block(host, barrel.pos, state, BlockUpdateFlags::CLIENTS);
+            }
+        }
+    }
+
     fn close_unreachable_menus(&self, host: &mut dyn ServerHost, level: LevelRef) {
         let viewers: Vec<_> = self
             .menus
@@ -440,6 +664,14 @@ impl Lootr {
     }
 
     fn open_for(&self, host: &mut dyn ServerHost, player: PlayerRef, container: Container) {
+        if container
+            .level
+            .block(host, container.pos)
+            .is_some_and(|block| block.id(host) == SHULKER)
+            && !shulker_lid_clear(host, container.level, container.pos)
+        {
+            return;
+        }
         let settings = self.settings.lock().unwrap().clone();
         match open(host, container, player.uuid(), &settings) {
             Ok(OpenOutcome::Opened(OpenedMenu {
@@ -504,6 +736,8 @@ impl Lootr {
 #[api::horizon_mod]
 impl Hooks for Lootr {
     fn register(&self, registrar: &mut dyn Registrar, context: &RegistrationContext) {
+        *self.recovery_items.lock().unwrap() =
+            Some(RECOVERY_ITEMS.map(|id| registrar.item_key(id)));
         advancements::register(registrar);
         claim_feedback::register(registrar, context);
         let kind = registrar
@@ -514,6 +748,7 @@ impl Hooks for Lootr {
             .block_entity_part(
                 &kind,
                 TimerPart {
+                    barrel_visuals: Arc::clone(&self.barrel_visuals),
                     settings: Arc::clone(&self.settings),
                     menus: Arc::clone(&self.menus),
                     sounds: Arc::clone(&self.sounds),
@@ -922,6 +1157,7 @@ impl Hooks for Lootr {
         let (entity, converted) = match block.as_str() {
             CHEST | TRAPPED_CHEST | BARREL | SHULKER => (host.block_entity(level, pos), false),
             _ => match replacement(&block) {
+                Some(SHULKER) if !shulker_lid_clear(host, level, pos) => return Flow::Continue,
                 Some(target) => {
                     let settings = self.settings.lock().unwrap().clone();
                     (convert(host, level, pos, target, &settings), true)
@@ -975,6 +1211,7 @@ impl Hooks for Lootr {
                 self.open_for(host, player, container);
             }
         }
+        self.flush_barrel_visuals(host, level);
         container_sounds::flush(host, &self.sounds, level);
     }
 
@@ -1052,6 +1289,27 @@ impl Hooks for Lootr {
         }
     }
 
+    fn block_drops(
+        &self,
+        level: &dyn api::LevelHost,
+        event: &mut api::BlockDropsEvent<'_>,
+    ) -> Flow {
+        if let Some(index) = level.state_block(event.state).and_then(recovery_index)
+            && let Some(entity) = event.block_entity
+            && let Some(saved) = level.block_entity_data(entity)
+        {
+            let item = self
+                .recovery_items
+                .lock()
+                .unwrap()
+                .map(|items| items[index]);
+            if let Some(item) = item {
+                preserve_recovered_title(event.drops, item, saved.get(&storage::TITLE.into()));
+            }
+        }
+        Flow::Continue
+    }
+
     fn menu_closed(&self, host: &mut dyn ServerHost, event: &mut MenuClosedEvent) {
         if let Some((closed, edge)) = remove_session(&self.menus, event.uuid, Some(event.window)) {
             notify_menu_change(host, &self.sounds, closed, edge);
@@ -1071,6 +1329,10 @@ impl Hooks for Lootr {
     }
 
     fn level_unload(&self, _: &mut dyn ServerHost, event: &mut api::LevelUnloadEvent<'_>) {
+        self.barrel_visuals
+            .lock()
+            .unwrap()
+            .retain(|barrel| barrel.level.dimension_id() != event.dimension);
         self.sounds
             .lock()
             .unwrap()
@@ -1144,22 +1406,8 @@ fn validate_prepare_data(
     dimension: &str,
     settings: &Settings,
 ) -> Result<(), &'static str> {
-    for (field, value) in data {
-        let safe = match field.to_string_lossy().as_str() {
-            "LootTable" => matches!(value, Tag::String(_)),
-            "LootTableSeed" => matches!(value, Tag::Long(_)),
-            "Items" => matches!(value, Tag::List(items) if items.is_empty()),
-            "components" => matches!(value, Tag::Compound(parts) if parts.is_empty()),
-            "keepPacked" => matches!(value, Tag::Byte(0)),
-            // Do not re-create custom names, locks, mod data or arbitrary
-            // contents on a different block type during an operator command.
-            _ => false,
-        };
-        if !safe {
-            return Err(
-                "Prepare will not replace shared items, custom data, or malformed metadata.",
-            );
-        }
+    if !portable_conversion_data(data) {
+        return Err("Prepare will not replace shared items, custom data, or malformed metadata.");
     }
     let table = storage::table(data, "LootTable")
         .ok_or("Prepare requires a valid, unopened vanilla loot table.")?;
@@ -1167,6 +1415,22 @@ fn validate_prepare_data(
         .allows_conversion(dimension, &table)
         .then_some(())
         .ok_or("Lootr conversion filters exclude this container.")
+}
+
+fn portable_conversion_data(data: &api::Compound) -> bool {
+    data.iter()
+        .all(|(field, value)| match field.to_string_lossy().as_str() {
+            "LootTable" => matches!(value, Tag::String(_)),
+            "LootTableSeed" => matches!(value, Tag::Long(_)),
+            "Items" => matches!(value, Tag::List(items) if items.is_empty()),
+            "components" => matches!(value, Tag::Compound(parts) if parts.is_empty()),
+            "keepPacked" => matches!(value, Tag::Byte(0)),
+            // Lootr's saved title is a literal string. The host name accessor
+            // flattens styled, translated and composite names, so accepting their
+            // projection would silently lose the original title.
+            "CustomName" => matches!(value, Tag::String(title) if title.to_string().is_ok()),
+            _ => false,
+        })
 }
 
 fn prepare_conversion(
@@ -1457,17 +1721,17 @@ fn convert(
     if !settings.allows_conversion(level.dimension_id(), &table) {
         return None;
     }
-    if data.contains_key(&"lock".into())
-        || data.contains_key(&"Lock".into())
-        || matches!(data.get(&"Items".into()), Some(Tag::List(items)) if !items.is_empty())
-    {
+    if !portable_conversion_data(&data) {
         return None;
     }
     let previous_state = level.block_state(host, pos)?;
     // Lootr turns each eligible half into a single chest. Neighbor shape updates
     // separate the other half without replacing its pending table or inventory.
     let next_state = replacement_state(host, level, pos, target)?;
-    let title = original.name(host);
+    let title = match data.get(&"CustomName".into()) {
+        Some(Tag::String(title)) => Some(title.to_string().ok()?),
+        _ => None,
+    };
     let flags = BlockUpdateFlags::CLIENTS
         | BlockUpdateFlags::NEIGHBORS
         | BlockUpdateFlags::SKIP_BLOCK_ENTITY_SIDE_EFFECTS;
@@ -1563,7 +1827,9 @@ fn open(
     };
     let table = storage::table(&data, storage::TABLE).ok_or(())?;
     let claimed = storage::has_inventory(&data, player);
-    if !claimed {
+    if claimed {
+        storage::validate_inventory_layout(&data, player)?;
+    } else {
         let stacks = container
             .level
             .roll_loot(host, &table, center(container.pos), None, None)
@@ -1661,6 +1927,43 @@ mod open_publication_tests {
 
     const OWNER: u128 = 11;
     const OTHER: u128 = 22;
+
+    #[test]
+    fn a_changed_slot_layout_cannot_publish_or_charge_first_open_credit() {
+        let mut host = FakeHost::new();
+        let item = api::Identifier::parse("minecraft:emerald").unwrap();
+        host.registries.resolve_items([item.clone()]).unwrap();
+        let stack = ItemStack::of(host.item_key(&item).unwrap());
+        let mut data = api::Compound::new();
+        for player in [OWNER, OTHER] {
+            storage::set_inventory(&host, &mut data, player, &[Some(stack.clone())]).unwrap();
+            assert!(storage::prepare_open_history(&mut data, player, false));
+        }
+        let generation = lifecycle::generation(&data);
+        // A different hook changed this save between open and publication.
+        let key = format!("lootr_player_{OWNER:032x}");
+        let Some(Tag::Compound(slots)) = data.get_mut(&key.as_str().into()) else {
+            unreachable!();
+        };
+        slots.insert("27".into(), Tag::Compound(stack.to_nbt(&host).unwrap()));
+        let original = data.get(&key.as_str().into()).cloned();
+        assert_eq!(
+            finish_open(&mut host, data.clone(), OWNER, generation, |_, _| {
+                panic!("ambiguous inventory must not reach its player's window")
+            }),
+            Err(())
+        );
+        let saved = finish_open(&mut host, data, OTHER, generation, |_, slots| {
+            assert_eq!(slots[0], Some(stack));
+            assert_eq!(slots.iter().flatten().count(), 1);
+            Ok(())
+        })
+        .unwrap()
+        .unwrap();
+        assert_eq!(saved.get(&key.as_str().into()), original.as_ref());
+        assert!(storage::pending_first_open(&saved, OWNER));
+        assert!(!storage::pending_first_open(&saved, OTHER));
+    }
 
     #[test]
     fn replacement_menu_cannot_publish_a_reset_legacy_claim_or_an_old_generation() {
@@ -2087,6 +2390,47 @@ mod command_tests {
     }
 
     #[test]
+    fn bulk_reset_refuses_the_entire_batch_if_one_selected_claim_has_an_unknown_slot() {
+        let area = InspectArea::new([0, 64, 0], [1, 64, 0]).unwrap();
+        let owner = 11_u128;
+        let unaffected = 22_u128;
+        let key = |uuid| format!("lootr_player_{uuid:032x}");
+        let containers = [
+            api::Compound::from([(
+                key(owner).as_str().into(),
+                Tag::Compound(api::Compound::new()),
+            )]),
+            api::Compound::from([
+                (
+                    key(owner).as_str().into(),
+                    Tag::Compound(api::Compound::from([(
+                        "27".into(),
+                        Tag::Compound(api::Compound::new()),
+                    )])),
+                ),
+                (
+                    key(unaffected).as_str().into(),
+                    Tag::Compound(api::Compound::new()),
+                ),
+            ]),
+        ];
+        let read = |uuid, pos: [i32; 3]| {
+            storage::resettable_claim(&containers[pos[0] as usize], uuid)
+                .map(|matches| matches.then_some(pos))
+        };
+        assert_eq!(
+            reset_plan(&area, |pos| read(owner, pos)),
+            Err(ResetPlanError::Unreadable([1, 64, 0]))
+        );
+        assert!(storage::has_inventory(&containers[0], owner));
+        assert!(storage::has_inventory(&containers[1], owner));
+        assert_eq!(
+            reset_plan(&area, |pos| read(unaffected, pos)),
+            Ok(vec![[1, 64, 0]])
+        );
+    }
+
+    #[test]
     fn area_bounds_are_inclusive_reversible_and_safe_at_coordinate_limits() {
         let mut visited = Vec::new();
         InspectArea::new([0, 65, 1], [-1, 64, 0])
@@ -2270,6 +2614,10 @@ mod command_tests {
         let disabled = Settings::parse("disable_conversion = true").unwrap();
         assert!(validate_prepare_data(&data, dimension, &disabled).is_err());
 
+        let Tag::String(mut malformed_title) = Tag::String("".into()) else {
+            unreachable!();
+        };
+        malformed_title.0.push(0xd800);
         for (key, value) in [
             (
                 "Items",
@@ -2278,7 +2626,14 @@ mod command_tests {
             ("Items", Tag::Int(0)),
             ("lock", Tag::Compound(api::Compound::new())),
             ("Lock", Tag::String("key".into())),
-            ("CustomName", Tag::String("Keep this".into())),
+            (
+                "CustomName",
+                Tag::Compound(api::Compound::from([
+                    ("text".into(), Tag::String("Do not flatten".into())),
+                    ("color".into(), Tag::String("gold".into())),
+                ])),
+            ),
+            ("CustomName", Tag::String(malformed_title)),
             ("LootTableSeed", Tag::Int(-99)),
             ("keepPacked", Tag::Byte(1)),
             (
@@ -2301,9 +2656,37 @@ mod command_tests {
                 "{key}"
             );
             assert_eq!(changed, before);
+            assert!(!portable_conversion_data(&changed), "{key}");
         }
+        data.insert("CustomName".into(), Tag::String("Keep this — Δ".into()));
+        let before = data.clone();
+        assert_eq!(validate_prepare_data(&data, dimension, &stock), Ok(()));
+        assert_eq!(data, before);
         data.remove(&"LootTable".into());
         assert!(validate_prepare_data(&data, dimension, &stock).is_err());
+    }
+
+    #[test]
+    fn automatic_conversion_does_not_flatten_a_structured_vanilla_title() {
+        let mut data = api::Compound::from([(
+            "LootTable".into(),
+            Tag::String("minecraft:chests/simple_dungeon".into()),
+        )]);
+        assert!(portable_conversion_data(&data));
+        data.insert(
+            "CustomName".into(),
+            Tag::Compound(api::Compound::from([
+                ("text".into(), Tag::String("Styled".into())),
+                ("color".into(), Tag::String("aqua".into())),
+            ])),
+        );
+        assert!(!portable_conversion_data(&data));
+        data.insert("CustomName".into(), Tag::String("Plain".into()));
+        assert!(portable_conversion_data(&data));
+        assert_eq!(
+            validate_prepare_data(&data, "minecraft:overworld", &Settings::default()),
+            Ok(())
+        );
     }
 
     #[test]

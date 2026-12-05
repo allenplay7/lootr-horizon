@@ -106,7 +106,7 @@ permissions. Create eligible unopened chests using the one-emerald pack:
    timer deadlines. Neither player opens a menu or receives an item from the
    command. Repeating the command must refuse the converted block.
 2. Add negative controls using a normal chest with a manually inserted
-   diamond, a locked table chest, a named chest, a paired chest, and a
+   diamond, a locked table chest, a styled-name chest, a paired chest, and a
    pending chest whose table is blacklisted. Confirm each refusal preserves
    the block and data. Open the normal chest as both players and confirm
    it remains shared vanilla storage. Do not open unopened table controls
@@ -119,6 +119,30 @@ permissions. Create eligible unopened chests using the one-emerald pack:
 4. Verify an unloaded position is refused with no changed or generated
    chunks and check a prepared vanilla barrel, trapped chest and
    uncoloured shulker box on the pinned build as additional type controls.
+
+### Prepare literal names without consuming loot
+
+In a disposable LAN world with the one-emerald loot pack, set up an unopened
+east-facing single chest named `Survey cache — Δ` and an unopened barrel
+named `Barrel map`, each with a different signed seed. Use
+`CustomName:"Survey cache — Δ"` and `CustomName:"Barrel map"` respectively.
+Add an unopened chest with `CustomName:{text:"Styled control",color:"aqua"}`
+and an ordinary chest with one diamond as controls.
+
+As a level-0 or level-1 guest, try both preparation commands and confirm
+nothing changed. As the operator, prepare the literal chest with
+`/lootr prepare`. Preview an area containing the barrel and the two controls.
+Only the pending literal barrel should be a candidate. Prepare the area
+and check that both converted blocks have their exact facing, seed and
+`lootr_title` with zero claims and no timers. The styled chest must retain
+its exact title and pending table. The ordinary diamond stays shared.
+Neither preparation opens a menu or awards items.
+
+Restart the host before opening. Let both players open the named private
+chest and barrel and confirm the exact titles. Let only the guest take the
+one emerald from each. A second restart must leave the host’s stock and the
+guest’s empty claims unchanged. Open the styled chest normally and verify
+it still offers one shared vanilla emerald, never a private claim.
 
 ## Preview an area without changing the save
 
@@ -218,8 +242,8 @@ This check covers the interaction between the operator commands and the [convers
 Use the separate [structure-policy fixture and probe from PR #34](https://github.com/allenplay7/lootr-horizon/pull/34), including the update that logs an arming marker even after restart. Use seed 42 on fresh normal terrain in a disposable Windows instance on the pinned host. Capture the output from each of the three host processes to a separate UTF-8 log. Start each with `--game-tests`, the probe installed and the same throwaway save after the initial phase. These are expected controls for this data pack, not changes to normal structure generation.
 
 1. Load chunk `0 0`. Place a downward-facing hopper at `9 26 9` without opening the generated chest at `9 27 9`. It should take one emerald. Confirm the chest remains vanilla, is now empty, and has no pending table. This is the one expected fill event and proves the observer can detect a real roll.
-2. Place safe platforms and four separate pending containers in the column at `x=9, z=9`. Put a chest at Y=150, trapped chest at Y=95, barrel at Y=85 and shulker box at Y=75. Give all four `{LootTable:"minecraft:chests/buried_treasure",LootTableSeed:-1234567890123L}`. Put an ordinary stocked barrel with one diamond at `10 85 9` and a vanilla named pending chest at `10 95 9` with that same table and seed.
-3. Verify a level-0 guest cannot prepare a target. As operator, preview `/lootr inspect-area 9 75 9 10 95 9`, then explicitly try and refuse the named chest with `/lootr prepare 10 95 9`. Verify both ordinary controls and each pending target stay unchanged. Use `/lootr prepare 9 150 9` and `/lootr prepare-area 9 75 9 10 95 9`. Verify all four conversions retained facing, table and signed seed, each reports zero claims and no timers, and there is no vanilla pending tag or shared inventory on any converted block.
+2. Place safe platforms and four separate pending containers in the column at `x=9, z=9`. Put a chest at Y=150, trapped chest at Y=95, barrel at Y=85 and shulker box at Y=75. Give all four `{LootTable:"minecraft:chests/buried_treasure",LootTableSeed:-1234567890123L}`. Put an ordinary stocked barrel with one diamond at `10 85 9` and a vanilla pending chest at `10 95 9` with that same table and seed and the rich name `CustomName:{text:"Styled control",color:"aqua"}`.
+3. Verify a level-0 guest cannot prepare a target. As operator, preview `/lootr inspect-area 9 75 9 10 95 9`, then explicitly try and refuse the styled-name chest with `/lootr prepare 10 95 9`. Verify both ordinary controls and each pending target stay unchanged. Use `/lootr prepare 9 150 9` and `/lootr prepare-area 9 75 9 10 95 9`. Verify all four conversions retained facing, table and signed seed, each reports zero claims and no timers, and there is no vanilla pending tag or shared inventory on any converted block.
 4. Save and restart the whole host process. Reconnect the same two identities. Verify the prepared state still has no claims and repeat the ordinary controls. Now both players open every converted container. Let only the guest take one emerald from each. Check that the host retained one private emerald per container and that the guest's inventory contains exactly four.
 5. Save and restart the host again. Confirm all four guest claims stay empty on open, each host claim still has its original slot, and all ordinary controls and exact item totals are unchanged. There should be no loose items. After stopping the host, run `python tools/check_operator_roll_log.py first-host.log prepared-restart.log claimed-restart.log`. The checker expects one genuine vanilla fill in the first process and none in the prepared targets in any process. It refuses a quiet log unless the observer was armed in that process.
 
@@ -248,7 +272,8 @@ Both require permission level 2 and a full UUID, in canonical or compact
 form. The corners are inclusive and can be given in either order. The area
 must be loaded in the command's dimension and must contain at most 4,096
 positions and at most 32 matching saved claims. A malformed UUID, unreadable
-target, or excess size refuses the batch without changing any claims.
+target, unrecognized private slot layout, or excess size refuses the batch
+without changing any claims.
 The preview reports counts, not identifiers or items. The apply command
 rescans and commits the selected NBT resets before closing that owner's
 affected window. It never clears another owner's claim or resets timers.
@@ -266,3 +291,12 @@ absent. The outside claim stays spent and the ordinary chest stays shared.
 Save and restart before any reclaim. Confirm exactly one fresh claim when
 explicitly reopening a reset target, with no repeat refill, other claim
 changes or loose items.
+
+Repeat with a new disposable copy and use the
+[unrecognized-slot setup](QA-PRIVATE-OVERFLOW.md#refuse-an-unrecognized-slot-without-changing-the-save)
+to add slot 27 to the selected player's claim in the second container.
+Both preview and apply must refuse the entire batch. Confirm the first
+claim, the malformed second claim, and the other player's claims and window
+are unchanged. Save and restart before checking their saved data again.
+After removing just the synthetic slot, repeat the valid reset and check
+the same inventory, shared chest and no-drop controls.

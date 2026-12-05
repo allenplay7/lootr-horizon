@@ -272,7 +272,7 @@ Both require permission level 2 and a full UUID, in canonical or compact
 form. The corners are inclusive and can be given in either order. The area
 must be loaded in the command's dimension and must contain at most 4,096
 positions and at most 32 matching saved claims. A malformed UUID, unreadable
-target, unrecognized private slot layout, or excess size refuses the batch
+target, unrecognized private slot layout, unsupported stack record, or excess size refuses the batch
 without changing any claims.
 The preview reports counts, not identifiers or items. The apply command
 rescans and commits the selected NBT resets before closing that owner's
@@ -300,3 +300,5 @@ claim, the malformed second claim, and the other player's claims and window
 are unchanged. Save and restart before checking their saved data again.
 After removing just the synthetic slot, repeat the valid reset and check
 the same inventory, shared chest and no-drop controls.
+Run the same refusal once more with slot 27 absent and the explicit count
+removed from an otherwise valid slot in the second target.

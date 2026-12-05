@@ -46,3 +46,21 @@ players with room for the four emeralds and no emeralds in their inventory.
 A level-2 operator may explicitly reset a broken claim, and a configured
 refresh can still replace old claims. Opening or withdrawing does not repair
 or discard an unrecognized private slot.
+
+### Refuse a malformed saved stack in an otherwise valid slot
+
+Repeat the two-player check on separate disposable copies, using an existing
+stocked slot in A's claim instead of adding slot 27. Confirm its original
+saved item and explicit count before each variant.
+
+- Remove just the slot's `count` via `data remove block`. A must not see an
+  implied one-item stack. B can still withdraw B's own four emeralds once.
+- On a different disposable copy, add a synthetic top-level `extension:1`
+  inside that same slot via `data modify block`, beside `id` and `count`,
+  not inside `components`. A must not get a menu that silently ignores it.
+
+Compare the entire affected claim after the attempted open and again after
+a full host restart. Restore the original count or remove only the synthetic
+field, then verify that A can withdraw the original four emeralds once.
+Both depleted claims, the ordinary barrel, exact item totals and absence
+of loose items are the same controls as in the unrecognized-slot test.

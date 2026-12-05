@@ -2390,44 +2390,49 @@ mod command_tests {
     }
 
     #[test]
-    fn bulk_reset_refuses_the_entire_batch_if_one_selected_claim_has_an_unknown_slot() {
+    fn bulk_reset_refuses_the_entire_batch_if_one_selected_claim_is_malformed() {
         let area = InspectArea::new([0, 64, 0], [1, 64, 0]).unwrap();
         let owner = 11_u128;
         let unaffected = 22_u128;
         let key = |uuid| format!("lootr_player_{uuid:032x}");
-        let containers = [
-            api::Compound::from([(
-                key(owner).as_str().into(),
-                Tag::Compound(api::Compound::new()),
-            )]),
-            api::Compound::from([
-                (
+        for (slot, stack) in [
+            ("27", api::Compound::new()),
+            (
+                "0",
+                api::Compound::from([("id".into(), Tag::String("minecraft:diamond".into()))]),
+            ),
+        ] {
+            let containers = [
+                api::Compound::from([(
                     key(owner).as_str().into(),
-                    Tag::Compound(api::Compound::from([(
-                        "27".into(),
-                        Tag::Compound(api::Compound::new()),
-                    )])),
-                ),
-                (
-                    key(unaffected).as_str().into(),
                     Tag::Compound(api::Compound::new()),
-                ),
-            ]),
-        ];
-        let read = |uuid, pos: [i32; 3]| {
-            storage::resettable_claim(&containers[pos[0] as usize], uuid)
-                .map(|matches| matches.then_some(pos))
-        };
-        assert_eq!(
-            reset_plan(&area, |pos| read(owner, pos)),
-            Err(ResetPlanError::Unreadable([1, 64, 0]))
-        );
-        assert!(storage::has_inventory(&containers[0], owner));
-        assert!(storage::has_inventory(&containers[1], owner));
-        assert_eq!(
-            reset_plan(&area, |pos| read(unaffected, pos)),
-            Ok(vec![[1, 64, 0]])
-        );
+                )]),
+                api::Compound::from([
+                    (
+                        key(owner).as_str().into(),
+                        Tag::Compound(api::Compound::from([(slot.into(), Tag::Compound(stack))])),
+                    ),
+                    (
+                        key(unaffected).as_str().into(),
+                        Tag::Compound(api::Compound::new()),
+                    ),
+                ]),
+            ];
+            let read = |uuid, pos: [i32; 3]| {
+                storage::resettable_claim(&containers[pos[0] as usize], uuid)
+                    .map(|matches| matches.then_some(pos))
+            };
+            assert_eq!(
+                reset_plan(&area, |pos| read(owner, pos)),
+                Err(ResetPlanError::Unreadable([1, 64, 0]))
+            );
+            assert!(storage::has_inventory(&containers[0], owner));
+            assert!(storage::has_inventory(&containers[1], owner));
+            assert_eq!(
+                reset_plan(&area, |pos| read(unaffected, pos)),
+                Ok(vec![[1, 64, 0]])
+            );
+        }
     }
 
     #[test]

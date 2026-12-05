@@ -1,0 +1,2788 @@
+use super::*;
+use flate2::{
+    Compression,
+    write::{GzEncoder, ZlibEncoder},
+};
+use horizon_core::nbt::{Compound, NamedTag, read_named, write_named};
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+const ID: u128 = 0xf001_0000_0000_0000_0000_0000_0000_0001;
+const POS: [i32; 3] = [-17, 61, -1];
+const TABLE: &str = "minecraft:chests/simple_dungeon";
+const SEED: i64 = -4_000_000_000;
+const SOURCE_TIME: i64 = 9_000_000_000;
+
+struct Scratch(PathBuf);
+impl Scratch {
+    fn new() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        loop {
+            let path = std::env::temp_dir().join(format!(
+                "lootr-preflight-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            match fs::create_dir(&path) {
+                Ok(()) => return Self(path),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(e) => panic!("{e}"),
+            }
+        }
+    }
+}
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+
+fn tag_uuid(n: u128) -> Tag {
+    Tag::IntArray([96, 64, 32, 0].map(|shift| (n >> shift) as i32).to_vec())
+}
+
+fn text(s: &str) -> Tag {
+    Tag::String(s.into())
+}
+
+fn payload(tag: Tag) -> Vec<u8> {
+    write_named(
+        &NamedTag {
+            name: Default::default(),
+            tag,
+        },
+        Limits::default(),
+    )
+    .unwrap()
+}
+
+fn gzip(path: &Path, tag: Tag) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let mut w = GzEncoder::new(File::create(path).unwrap(), Compression::fast());
+    w.write_all(&payload(tag)).unwrap();
+    w.finish().unwrap();
+}
+
+fn inventory(owner: u128, items: Option<Vec<Tag>>) -> Tag {
+    Tag::compound([
+        ("uuid", tag_uuid(owner)),
+        (
+            "chest",
+            items.map_or_else(
+                || Tag::compound([] as [(&str, Tag); 0]),
+                |items| Tag::compound([("Items", Tag::List(items))]),
+            ),
+        ),
+    ])
+}
+
+fn item(slot: i8) -> Tag {
+    Tag::compound([
+        ("Slot", Tag::Byte(slot)),
+        ("id", text("minecraft:diamond_pickaxe")),
+        ("count", Tag::Int(1)),
+        (
+            "components",
+            Tag::compound([("minecraft:damage", Tag::Int(37))]),
+        ),
+    ])
+}
+
+fn claim_file(inventories: Vec<Tag>) -> Tag {
+    Tag::compound([
+        ("DataVersion", Tag::Int(VERSION)),
+        (
+            "data",
+            Tag::compound([
+                ("newType", text("lootr:chest")),
+                ("dimension", text("minecraft:overworld")),
+                ("position", Tag::IntArray(POS.to_vec())),
+                ("uuid", tag_uuid(ID)),
+                ("key", text(&format!("lootr/{}", uuid_key(ID)))),
+                ("size", Tag::Int(27)),
+                ("table", text(TABLE)),
+                ("seed", Tag::Long(SEED)),
+                ("inventories", Tag::List(inventories)),
+            ]),
+        ),
+    ])
+}
+
+fn block(kind: &str, id: u128, seed: i64) -> Tag {
+    Tag::compound([
+        ("id", text(kind)),
+        ("LootrId", tag_uuid(id)),
+        ("x", Tag::Int(POS[0])),
+        ("y", Tag::Int(POS[1])),
+        ("z", Tag::Int(POS[2])),
+        ("LootTable", text(TABLE)),
+        ("LootTableSeed", Tag::Long(seed)),
+    ])
+}
+
+fn state(kind: &str, properties: &[(&str, &str)]) -> Tag {
+    Tag::compound([
+        ("Name", text(kind)),
+        (
+            "Properties",
+            Tag::compound(properties.iter().map(|&(k, v)| (k, text(v)))),
+        ),
+    ])
+}
+
+fn chest_state(kind: &str, pairing: &str) -> Tag {
+    state(
+        kind,
+        &[
+            ("facing", "east"),
+            ("type", pairing),
+            ("waterlogged", "true"),
+        ],
+    )
+}
+
+fn section(palette: Vec<Tag>, data: Option<Vec<i64>>) -> Tag {
+    let mut entries = vec![("palette", Tag::List(palette))];
+    if let Some(data) = data {
+        entries.push(("data", Tag::LongArray(data)));
+    }
+    Tag::compound([
+        ("Y", Tag::Byte(POS[1].div_euclid(16) as i8)),
+        ("block_states", Tag::compound(entries)),
+    ])
+}
+
+fn chunk_tag(blocks: Vec<Tag>) -> Tag {
+    let ordinary = state("minecraft:chest", &[]);
+    let mut words = vec![0_i64; 256];
+    // Only the saved cell contains Lootr. A uniform Lootr section would
+    // represent 4096 containers, not the single holder in this test.
+    let lootr_at_target = blocks.iter().any(|row| {
+        row.get("LootrId").is_some()
+            && ["x", "y", "z"]
+                .into_iter()
+                .zip(POS)
+                .all(|(field, n)| int(row, field) == Ok(n))
+    });
+    words[223] = i64::from(lootr_at_target) << 60;
+    Tag::compound([
+        ("DataVersion", Tag::Int(VERSION)),
+        ("xPos", Tag::Int(POS[0].div_euclid(16))),
+        ("zPos", Tag::Int(POS[2].div_euclid(16))),
+        ("block_entities", Tag::List(blocks)),
+        (
+            "sections",
+            Tag::List(vec![section(
+                vec![ordinary, chest_state("lootr:lootr_chest", "single")],
+                Some(words),
+            )]),
+        ),
+    ])
+}
+
+fn write_region(path: &Path, tag: Tag) {
+    write_region_at(path, tag, [POS[0].div_euclid(16), POS[2].div_euclid(16)]);
+}
+
+fn write_region_at(path: &Path, tag: Tag, [x, z]: [i32; 2]) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let mut encoded = ZlibEncoder::new(Vec::new(), Compression::fast());
+    encoded.write_all(&payload(tag)).unwrap();
+    let encoded = encoded.finish().unwrap();
+    let sectors = (encoded.len() + 5).div_ceil(4096);
+    let mut region = vec![0; 8192 + sectors * 4096];
+    let offset = ((x.rem_euclid(32) + 32 * z.rem_euclid(32)) * 4) as usize;
+    region[offset..offset + 4].copy_from_slice(&[0, 0, 2, u8::try_from(sectors).unwrap()]);
+    region[8192..8196].copy_from_slice(&(encoded.len() as u32 + 1).to_be_bytes());
+    region[8196] = 2;
+    region[8197..8197 + encoded.len()].copy_from_slice(&encoded);
+    fs::write(path, region).unwrap();
+}
+
+fn level_data() -> Tag {
+    Tag::compound([
+        ("DataVersion", Tag::Int(VERSION)),
+        ("Time", Tag::Long(SOURCE_TIME)),
+    ])
+}
+
+fn timer_row(id: u128, value: Tag) -> Tag {
+    Tag::compound([("id", tag_uuid(id)), ("value", value)])
+}
+
+fn timer_file(name: Option<&str>, rows: Vec<Tag>) -> Tag {
+    let mut data = vec![("result", Tag::List(rows))];
+    if let Some(name) = name {
+        data.push(("cachedName", text(name)));
+    }
+    Tag::compound([
+        ("DataVersion", Tag::Int(VERSION)),
+        ("data", Tag::compound(data)),
+    ])
+}
+
+#[test]
+fn two_player_dry_run_joins_the_anvil_block_and_does_not_write() {
+    let world = Scratch::new();
+    let level = world.0.join("level.dat");
+    let claim = world.0.join(format!("data/lootr/{}.dat", uuid_key(ID)));
+    let refresh = world.0.join("data/lootr/ticking/refresh/f0.dat");
+    let decay = world.0.join("data/lootr/ticking/decay/f0.dat");
+    let region = world.0.join("region/r.-1.-1.mca");
+    gzip(&level, Tag::compound([("Data", level_data())]));
+    gzip(
+        &claim,
+        claim_file(vec![
+            inventory(11, None),
+            inventory(22, Some(vec![item(7)])),
+        ]),
+    );
+    write_region(
+        &region,
+        chunk_tag(vec![block("lootr:lootr_chest", ID, SEED)]),
+    );
+    assert!(audit(&world.0, io::sink()).unwrap());
+    gzip(
+        &refresh,
+        timer_file(
+            Some("f0"),
+            vec![
+                timer_row(ID, Tag::Long(SOURCE_TIME + 250)),
+                timer_row(ID + 1, Tag::Long(-1)),
+            ],
+        ),
+    );
+    gzip(
+        &decay,
+        timer_file(
+            Some("f0"),
+            vec![timer_row(ID, Tag::Long(SOURCE_TIME - 100))],
+        ),
+    );
+    let paths = [&level, &claim, &region, &refresh, &decay];
+    let before = paths.map(|p| fs::read(p).unwrap());
+    let mut output = Vec::new();
+    assert!(audit(&world.0, &mut output).unwrap());
+    assert_eq!(paths.map(|p| fs::read(p).unwrap()), before);
+    let output = String::from_utf8(output).unwrap();
+    assert!(
+        output.contains("seed=-4000000000 claims=2 empty=1 stacks=1"),
+        "{output}"
+    );
+    assert!(
+        output.contains("matched=1 blocked=0 timer_files=2 planned_timers=2"),
+        "{output}"
+    );
+    assert!(output.contains("state=lootr:lootr_chest[facing=east,type=single,waterlogged=true]"));
+    assert!(output.contains("refresh_in=250 decay_in=0"), "{output}");
+    assert!(!output.contains("diamond_pickaxe"), "{output}");
+    assert!(!output.contains(&format!("{ID:032x}")), "{output}");
+
+    // A live timer with no matching accepted container must not silently drop.
+    gzip(
+        &decay,
+        timer_file(Some("f0"), vec![timer_row(ID + 1, Tag::Long(SOURCE_TIME))]),
+    );
+    let mut output = Vec::new();
+    assert!(!audit(&world.0, &mut output).unwrap());
+    let output = String::from_utf8(output).unwrap();
+    assert!(output.contains("1 active timer record(s) have no matched Lootr container"));
+    assert!(output.contains("matched=1 blocked=1 timer_files=2 planned_timers=1"));
+}
+
+fn staging_world(inventories: Vec<Tag>, entity: Tag) -> Scratch {
+    let world = Scratch::new();
+    gzip(
+        &world.0.join("level.dat"),
+        Tag::compound([("Data", level_data())]),
+    );
+    gzip(
+        &world.0.join(format!("data/lootr/{}.dat", uuid_key(ID))),
+        claim_file(inventories),
+    );
+    write_region(&world.0.join("region/r.-1.-1.mca"), chunk_tag(vec![entity]));
+    world
+}
+
+fn entity_chunk(position: [i32; 2], rows: Vec<Tag>) -> Tag {
+    Tag::compound([
+        ("DataVersion", Tag::Int(VERSION)),
+        ("Position", Tag::IntArray(position.to_vec())),
+        ("Entities", Tag::List(rows)),
+    ])
+}
+
+#[test]
+fn orphaned_lootr_state_blocks_both_exports_but_unused_palette_does_not() {
+    let holder = block("lootr:lootr_chest", ID, SEED);
+    let world = staging_world(vec![inventory(11, None)], holder.clone());
+    let destination = upgraded_world(vec![holder.clone()], 1230);
+    copy_java_sidecars(&world.0, &destination.0);
+    let root = Scratch::new();
+    let custom = world
+        .0
+        .join("dimensions/fixture/ruins/storage/region/r.-1.-1.mca");
+    let mut chunk = chunk_tag(vec![]);
+    // An unused Lootr palette entry does not place a block. The ordinary
+    // terrain consists entirely of palette index zero.
+    write_region(&custom, chunk.clone());
+    assert!(stage_claims(&world.0, &root.0.join("control.lootr-stage"), io::sink()).unwrap());
+
+    // Reuse the authentic packed layout with a set cell but no BE list.
+    // The equally positioned verified Overworld claim must not mask it.
+    let Tag::Compound(fields) = &mut chunk else {
+        unreachable!()
+    };
+    fields.remove(&"block_entities".into());
+    fields.insert(
+        "sections".into(),
+        chunk_tag(vec![holder]).get("sections").unwrap().clone(),
+    );
+    write_region(&custom, chunk);
+    let before = fs::read(&custom).unwrap();
+    let stage = root.0.join("orphan.lootr-stage");
+    let overlay = root.0.join("orphan-overlay");
+    let mut report = Vec::new();
+    assert!(!stage_claims(&world.0, &stage, &mut report).unwrap());
+    assert!(!build_region_overlay(&world.0, &destination.0, &overlay, io::sink()).unwrap());
+    assert!(!stage.exists() && !overlay.exists());
+    assert_eq!(fs::read(&custom).unwrap(), before);
+    let report = String::from_utf8(report).unwrap();
+    assert!(
+        report.contains("Lootr block state at [-17, 61, -1] has no Lootr block entity"),
+        "{report}"
+    );
+    assert!(report.contains("matched=1 blocked=1"), "{report}");
+}
+
+#[test]
+fn lootr_palette_audit_handles_uniform_sections_and_rejects_bad_indices() {
+    let pos = [POS[0].div_euclid(16), POS[2].div_euclid(16)];
+    let kind = chest_state("lootr:lootr_chest", "single");
+    let mut chunk = chunk_tag(vec![]);
+    *chunk.get_mut("sections").unwrap() = Tag::List(vec![section(vec![kind.clone()], None)]);
+    assert_eq!(
+        block_state::first_orphan(&chunk, pos, &Default::default()),
+        Ok(Some([-32, 48, -16])),
+    );
+    let mut data = vec![0; 256];
+    data[0] = 15;
+    *chunk.get_mut("sections").unwrap() = Tag::List(vec![section(
+        vec![state("minecraft:air", &[]), kind],
+        Some(data),
+    )]);
+    assert_eq!(
+        block_state::first_orphan(&chunk, pos, &Default::default()),
+        Err("block-state index outside palette".into()),
+    );
+}
+
+#[test]
+fn nested_custom_dimension_audit_refuses_lootr_blocks_and_entity_passengers() {
+    let world = staging_world(
+        vec![inventory(11, None), inventory(22, Some(vec![item(7)]))],
+        block("lootr:lootr_chest", ID, SEED),
+    );
+    // "region" can also be a component of a Java dimension's namespaced ID.
+    let custom = world.0.join("dimensions/fixture/caves/region/deep");
+    let region = custom.join("region/r.-1.-1.mca");
+    let entities = custom.join("entities/r.-1.-1.mca");
+    let chunk_pos = [POS[0].div_euclid(16), POS[2].div_euclid(16)];
+    let ordinary = Tag::compound([("id", text("minecraft:chest"))]);
+    let boat = Tag::compound([("id", text("minecraft:oak_boat"))]);
+    write_region(&region, chunk_tag(vec![ordinary]));
+    write_region(&entities, entity_chunk(chunk_pos, vec![boat]));
+    assert!(
+        audit(&world.0, io::sink()).unwrap(),
+        "ordinary custom storage must not block"
+    );
+
+    // An otherwise exact match to the Overworld record must never cover a
+    // saved copy at the same coordinates in a different dimension.
+    write_region(
+        &region,
+        chunk_tag(vec![block("lootr:lootr_chest", ID, SEED)]),
+    );
+    let frame = Tag::compound([("id", text("lootr:item_frame"))]);
+    let boat = Tag::compound([
+        ("id", text("minecraft:oak_boat")),
+        ("Passengers", Tag::List(vec![frame])),
+    ]);
+    write_region(&entities, entity_chunk(chunk_pos, vec![boat]));
+    let before = [fs::read(&region).unwrap(), fs::read(&entities).unwrap()];
+    let output = Scratch::new();
+    let path = output.0.join("claims.lootr-stage");
+    let mut report = Vec::new();
+    assert!(!stage_claims(&world.0, &path, &mut report).unwrap());
+    assert!(!path.exists());
+    assert_eq!(
+        [fs::read(region).unwrap(), fs::read(entities).unwrap()],
+        before
+    );
+    let report = String::from_utf8(report).unwrap();
+    assert!(report.contains("Lootr block entity in a custom dimension needs separate migration"));
+    assert!(report.contains("Lootr entity needs separate migration"));
+    assert!(report.contains("matched=1 blocked=2"), "{report}");
+    assert!(!report.contains(&format!("{ID:032x}")), "{report}");
+    assert!(!report.contains("item_frame"), "{report}");
+}
+
+#[cfg(unix)]
+#[test]
+fn custom_dimension_links_are_refused_without_following_them() {
+    let world = staging_world(vec![], block("lootr:lootr_chest", ID, SEED));
+    let other = Scratch::new();
+    let namespace = world.0.join("dimensions/fixture");
+    fs::create_dir_all(&namespace).unwrap();
+    std::os::unix::fs::symlink(&other.0, namespace.join("borrowed")).unwrap();
+    let mut report = Vec::new();
+    assert!(!audit(&world.0, &mut report).unwrap());
+    let report = String::from_utf8(report).unwrap();
+    assert!(report.contains("linked entry inside the custom dimension tree"));
+    assert!(!report.contains(other.0.to_str().unwrap()));
+}
+
+#[test]
+fn unclaimed_java_entities_block_staging_even_as_passengers() {
+    let world = staging_world(
+        vec![inventory(11, None), inventory(22, Some(vec![item(7)]))],
+        block("lootr:lootr_chest", ID, SEED),
+    );
+    let position = [POS[0].div_euclid(16), POS[2].div_euclid(16)];
+    let path = world.0.join("DIM-1/entities/r.-1.-1.mca");
+    let entity = |kind| Tag::compound([("id", text(kind))]);
+    write_region(
+        &path,
+        entity_chunk(position, vec![entity("minecraft:chest_minecart")]),
+    );
+    assert!(
+        audit(&world.0, io::sink()).unwrap(),
+        "ordinary cart should not block"
+    );
+
+    let passengers = Tag::compound([
+        ("id", text("minecraft:oak_boat")),
+        ("Passengers", Tag::List(vec![entity("lootr:item_frame")])),
+    ]);
+    write_region(
+        &path,
+        entity_chunk(position, vec![entity("lootr:lootr_minecart"), passengers]),
+    );
+    let before = fs::read(&path).unwrap();
+    let output = Scratch::new();
+    let stage = output.0.join("claims.lootr-stage");
+    let mut report = Vec::new();
+    assert!(!stage_claims(&world.0, &stage, &mut report).unwrap());
+    assert!(!stage.exists());
+    assert_eq!(fs::read(path).unwrap(), before);
+    let report = String::from_utf8(report).unwrap();
+    assert!(report.contains("matched=1 blocked=2"), "{report}");
+    assert!(
+        report.contains("2 unsupported Lootr entity record(s)"),
+        "{report}"
+    );
+}
+
+#[test]
+fn invalid_entity_chunk_locations_and_unreadable_lists_do_not_pass() {
+    let world = staging_world(
+        vec![inventory(11, None)],
+        block("lootr:lootr_chest", ID, SEED),
+    );
+    let path = world.0.join("DIM1/entities/r.-1.-1.mca");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, []).unwrap();
+    assert!(
+        audit(&world.0, io::sink()).unwrap(),
+        "empty Java file has no entities"
+    );
+    fs::write(&path, [0; 40]).unwrap();
+    let mut report = Vec::new();
+    assert!(!audit(&world.0, &mut report).unwrap());
+    assert!(
+        String::from_utf8(report)
+            .unwrap()
+            .contains("truncated region header")
+    );
+
+    write_region(&path, entity_chunk([0, 0], vec![]));
+    let mut report = Vec::new();
+    assert!(!audit(&world.0, &mut report).unwrap());
+    assert!(
+        String::from_utf8(report)
+            .unwrap()
+            .contains("entity chunk position mismatch")
+    );
+
+    let mut invalid = entity_chunk([POS[0].div_euclid(16), POS[2].div_euclid(16)], vec![]);
+    *invalid.get_mut("Entities").unwrap() = Tag::Int(1);
+    write_region(&path, invalid);
+    let mut report = Vec::new();
+    assert!(!audit(&world.0, &mut report).unwrap());
+    assert!(String::from_utf8(report).unwrap().contains("Entities"));
+}
+
+fn copy_java_sidecars(source: &Path, clone: &Path) {
+    let mut files = BTreeMap::new();
+    fixture_files(source, &source.join("data/lootr"), &mut files);
+    for (relative, bytes) in files {
+        let destination = clone.join(relative);
+        fs::create_dir_all(destination.parent().unwrap()).unwrap();
+        fs::write(destination, bytes).unwrap();
+    }
+}
+
+fn upgraded_world(mut entities: Vec<Tag>, clock: i64) -> Scratch {
+    let world = Scratch::new();
+    let version = horizon_core::version::DATA_VERSION;
+    gzip(
+        &world.0.join("level.dat"),
+        Tag::compound([(
+            "Data",
+            Tag::compound([
+                ("DataVersion", Tag::Int(version)),
+                ("Time", Tag::Long(clock)),
+            ]),
+        )]),
+    );
+    let mut vanilla = block("minecraft:chest", ID + 1, 0);
+    *vanilla.get_mut("x").unwrap() = Tag::Int(POS[0] - 1);
+    let Tag::Compound(fields) = &mut vanilla else {
+        unreachable!()
+    };
+    for key in ["LootrId", "LootTable", "LootTableSeed"] {
+        fields.remove(&key.into());
+    }
+    fields.insert("Items".into(), Tag::List(vec![item(2)]));
+    entities.push(vanilla);
+    let mut chunk = chunk_tag(entities);
+    *chunk.get_mut("DataVersion").unwrap() = Tag::Int(version);
+    let Tag::Compound(fields) = &mut chunk else {
+        unreachable!()
+    };
+    fields.insert("Status".into(), text("minecraft:full"));
+    let target = Tag::compound([
+        ("id", text("lootr:lootr_chest")),
+        (
+            "properties",
+            Tag::compound([
+                ("facing", text("east")),
+                ("type", text("single")),
+                ("waterlogged", text("true")),
+            ]),
+        ),
+    ]);
+    // The exact target is cell 3583 in a four-bit palette. The neighbor
+    // and every other cell remains the vanilla/default name form.
+    let mut words = vec![0_i64; 256];
+    words[223] = 1_i64 << 60;
+    fields.insert(
+        "sections".into(),
+        Tag::List(vec![section(
+            vec![text("minecraft:chest"), target],
+            Some(words),
+        )]),
+    );
+    write_region(
+        &world
+            .0
+            .join("dimensions/minecraft/overworld/region/r.-1.-1.mca"),
+        chunk,
+    );
+    world
+}
+
+fn upgraded_barrel(facing: &str, open: Option<&str>) -> Tag {
+    let mut properties = vec![("facing", text(facing))];
+    if let Some(open) = open {
+        properties.push(("open", text(open)));
+    }
+    Tag::compound([
+        ("id", text("lootr:lootr_barrel")),
+        ("properties", Tag::compound(properties)),
+    ])
+}
+
+#[test]
+fn rewriting_a_shared_barrel_state_grows_a_full_four_bit_palette_without_touching_neighbors() {
+    let original = upgraded_barrel("down", Some("true"));
+    let mut palette = (0..15)
+        .map(|n| text(&format!("synthetic:block_{n}")))
+        .collect::<Vec<_>>();
+    palette.push(original.clone());
+    // The target is cell 3583. Its neighbor at cell 3582 uses the
+    // exact same palette index, so modifying that entry would be wrong.
+    let mut words = vec![0_i64; 256];
+    words[223] = ((15_u64 << 60) | (15_u64 << 56)) as i64;
+    let mut chunk = chunk_tag(vec![]);
+    *chunk.get_mut("sections").unwrap() = Tag::List(vec![section(palette, Some(words))]);
+    block_state::normalize_barrel(&mut chunk, POS).unwrap();
+    let neighbor = [POS[0] - 1, POS[1], POS[2]];
+    assert_eq!(
+        block_state::at(&chunk, POS).unwrap(),
+        &upgraded_barrel("down", None)
+    );
+    assert_eq!(block_state::at(&chunk, neighbor).unwrap(), &original);
+    let states = list(&chunk, "sections").unwrap()[0]
+        .get("block_states")
+        .unwrap();
+    assert_eq!(list(states, "palette").unwrap().len(), 17);
+    assert!(matches!(states.get("data"), Some(Tag::LongArray(words)) if words.len() == 342));
+}
+
+#[test]
+fn barrel_rewrite_rejects_corrupt_neighbor_indices_without_mutating_the_section() {
+    let palette = vec![
+        text("minecraft:stone"),
+        upgraded_barrel("north", Some("false")),
+        text("minecraft:air"),
+    ];
+    let mut words = vec![0_i64; 256];
+    words[0] = 15;
+    words[223] = 1_i64 << 60;
+    let mut chunk = chunk_tag(vec![]);
+    *chunk.get_mut("sections").unwrap() = Tag::List(vec![section(palette, Some(words))]);
+    let original = chunk.clone();
+    assert!(
+        block_state::normalize_barrel(&mut chunk, POS)
+            .unwrap_err()
+            .contains("outside palette")
+    );
+    assert_eq!(chunk, original);
+}
+
+#[test]
+fn region_overlay_migrates_a_barrel_with_its_facing_and_private_claims() {
+    let holder = block("lootr:lootr_barrel", ID, SEED);
+    let owners = vec![inventory(11, None), inventory(22, Some(vec![item(5)]))];
+    let source = staging_world(owners.clone(), holder.clone());
+    let mut claim = claim_file(owners);
+    *claim.get_mut("data").unwrap().get_mut("newType").unwrap() = text("lootr:barrel");
+    gzip(
+        &source.0.join(format!("data/lootr/{}.dat", uuid_key(ID))),
+        claim,
+    );
+    let mut source_chunk = chunk_tag(vec![holder.clone()]);
+    let mut words = vec![0_i64; 256];
+    words[223] = 1_i64 << 60;
+    *source_chunk.get_mut("sections").unwrap() = Tag::List(vec![section(
+        vec![
+            state("minecraft:chest", &[]),
+            state(
+                "lootr:lootr_barrel",
+                &[("facing", "down"), ("open", "true")],
+            ),
+        ],
+        Some(words),
+    )]);
+    write_region(&source.0.join("region/r.-1.-1.mca"), source_chunk);
+
+    let dest = upgraded_world(vec![holder], 1230);
+    copy_java_sidecars(&source.0, &dest.0);
+    let (relative, index) = region::upgraded_address("minecraft:overworld", POS).unwrap();
+    let path = dest.0.join(&relative);
+    let dest_root = dest.0.canonicalize().unwrap();
+    let version = horizon_core::version::DATA_VERSION;
+    let mut chunk = region::Region::open(&dest_root, &path)
+        .unwrap()
+        .chunk_version(index, version)
+        .unwrap();
+    let Some(Tag::List(sections)) = chunk.get_mut("sections") else {
+        unreachable!()
+    };
+    let Some(Tag::List(palette)) = sections[0]
+        .get_mut("block_states")
+        .unwrap()
+        .get_mut("palette")
+    else {
+        unreachable!()
+    };
+    palette[1] = upgraded_barrel("down", Some("true"));
+    write_region(&path, chunk);
+    let original = fs::read(&path).unwrap();
+
+    let tmp = Scratch::new();
+    let output = tmp.0.join("overlay");
+    assert!(build_region_overlay(&source.0, &dest.0, &output, io::sink()).unwrap());
+    let upgraded = region::Region::open(&output.canonicalize().unwrap(), &output.join(relative))
+        .unwrap()
+        .chunk_version(index, version)
+        .unwrap();
+    assert_eq!(
+        block_state::at(&upgraded, POS).unwrap(),
+        &upgraded_barrel("down", None)
+    );
+    let barrel = block_entity(&upgraded, POS).unwrap();
+    assert_eq!(string(barrel, "id").unwrap(), "lootr:personal_loot");
+    assert_eq!(
+        barrel.get(&format!("lootr_player_{:032x}", 11)),
+        Some(&Tag::compound([] as [(&str, Tag); 0]))
+    );
+    assert_eq!(
+        string(
+            barrel
+                .get(&format!("lootr_player_{:032x}", 22))
+                .unwrap()
+                .get("5")
+                .unwrap(),
+            "id"
+        )
+        .unwrap(),
+        "minecraft:diamond_pickaxe"
+    );
+    assert_eq!(fs::read(&path).unwrap(), original);
+    let neighbor = [POS[0] - 1, POS[1], POS[2]];
+    assert_eq!(
+        block_state::at(&upgraded, neighbor).unwrap(),
+        &text("minecraft:chest")
+    );
+    assert_eq!(
+        list(block_entity(&upgraded, neighbor).unwrap(), "Items").unwrap(),
+        &[item(2)]
+    );
+}
+
+#[test]
+fn region_overlay_rebases_deadlines_and_leaves_vanilla_and_both_inputs_unchanged() {
+    let holder = block("lootr:lootr_chest", ID, SEED);
+    let source = staging_world(
+        vec![inventory(11, None), inventory(22, Some(vec![item(7)]))],
+        holder.clone(),
+    );
+    let dest = upgraded_world(vec![holder], 1230);
+    let refresh = source.0.join("data/lootr/ticking/refresh/f0.dat");
+    let decay = source.0.join("data/lootr/ticking/decay/f0.dat");
+    gzip(
+        &refresh,
+        timer_file(
+            Some("f0"),
+            vec![timer_row(ID, Tag::Long(SOURCE_TIME + 250))],
+        ),
+    );
+    gzip(
+        &decay,
+        timer_file(Some("f0"), vec![timer_row(ID, Tag::Long(SOURCE_TIME - 9))]),
+    );
+    copy_java_sidecars(&source.0, &dest.0);
+    let (source_relative, index) = region::address("minecraft:overworld", POS).unwrap();
+    let (relative, upgraded_index) = region::upgraded_address("minecraft:overworld", POS).unwrap();
+    assert_eq!(index, upgraded_index);
+    assert_ne!(source_relative, relative);
+    let inputs = [
+        source.0.join(source_relative),
+        source.0.join(format!("data/lootr/{}.dat", uuid_key(ID))),
+        source.0.join("level.dat"),
+        dest.0.join(&relative),
+        dest.0.join("level.dat"),
+    ];
+    let before = inputs.clone().map(|p| fs::read(p).unwrap());
+    let temp = Scratch::new();
+    let output = temp.0.join("overlay");
+    assert!(build_region_overlay(&source.0, &dest.0, &output, io::sink()).unwrap());
+    assert_eq!(inputs.map(|p| fs::read(p).unwrap()), before);
+    assert!(!output.join("level.dat").exists());
+    let bytes = fs::read(output.join(&relative)).unwrap();
+    assert_eq!(&bytes[..index * 4], &before[3][..index * 4]);
+    assert_eq!(
+        &bytes[index * 4 + 4..before[3].len()],
+        &before[3][index * 4 + 4..]
+    );
+    let patched = region::Region::open(&output.canonicalize().unwrap(), &output.join(&relative))
+        .unwrap()
+        .chunk_version(index, horizon_core::version::DATA_VERSION)
+        .unwrap();
+    let updated = block_entity(&patched, POS).unwrap();
+    assert_eq!(string(updated, "id").unwrap(), "lootr:personal_loot");
+    assert_eq!(updated.get("lootr_table_seed"), Some(&Tag::Long(SEED)));
+    assert_eq!(updated.get("lootr_refresh_at"), Some(&Tag::Long(1480)));
+    assert_eq!(updated.get("lootr_decay_at"), Some(&Tag::Long(1230)));
+    assert!(updated.get("Items").is_none());
+    let owner = |id| updated.get(&format!("lootr_player_{id:032x}")).unwrap();
+    assert_eq!(owner(11), &Tag::compound([] as [(&str, Tag); 0]));
+    assert_eq!(
+        int(
+            owner(22).get("7").unwrap().get("components").unwrap(),
+            "minecraft:damage"
+        ),
+        Ok(37)
+    );
+    let neighbor = [POS[0] - 1, POS[1], POS[2]];
+    assert_eq!(
+        block_state::at(&patched, neighbor).unwrap(),
+        &text("minecraft:chest")
+    );
+    assert_eq!(
+        list(block_entity(&patched, neighbor).unwrap(), "Items").unwrap(),
+        &[item(2)]
+    );
+    assert!(build_region_overlay(&source.0, &dest.0, &output, io::sink()).is_err());
+    assert_eq!(fs::read(output.join(&relative)).unwrap(), bytes);
+}
+
+#[test]
+fn overlay_verifies_exact_base_and_refuses_stale_replayed_or_damaged_inputs() {
+    let holder = block("lootr:lootr_chest", ID, SEED);
+    let source = staging_world(vec![inventory(11, Some(vec![item(7)]))], holder.clone());
+    let dest = upgraded_world(vec![holder], 1230);
+    let tmp = Scratch::new();
+    let output = tmp.0.join("overlay");
+    copy_java_sidecars(&source.0, &dest.0);
+    assert!(build_region_overlay(&source.0, &dest.0, &output, io::sink()).unwrap());
+    let (relative, _) = region::upgraded_address("minecraft:overworld", POS).unwrap();
+    let base_level = fs::read(dest.0.join("level.dat")).unwrap();
+    let base_region = fs::read(dest.0.join(&relative)).unwrap();
+    let patched = output.join(&relative);
+    let replacement = fs::read(&patched).unwrap();
+    let manifest = output.join("OVERLAY.txt");
+    let full_manifest = fs::read_to_string(&manifest).unwrap();
+
+    let clone = Scratch::new();
+    let level = clone.0.join("level.dat");
+    let region = clone.0.join(&relative);
+    fs::create_dir_all(region.parent().unwrap()).unwrap();
+    fs::write(&level, &base_level).unwrap();
+    fs::write(&region, &base_region).unwrap();
+    copy_java_sidecars(&dest.0, &clone.0);
+    let verify = || overlay_manifest::verify(&clone.0, &output);
+    assert_eq!(verify(), Ok(1));
+    assert_eq!(fs::read(&level).unwrap(), base_level);
+    assert_eq!(fs::read(&region).unwrap(), base_region);
+    assert_eq!(fs::read(&patched).unwrap(), replacement);
+
+    fs::write(&level, [&base_level[..], &[0]].concat()).unwrap();
+    assert!(verify().unwrap_err().contains("level.dat differs"));
+    fs::write(&level, &base_level).unwrap();
+    fs::write(&region, [&base_region[..], &[0]].concat()).unwrap();
+    assert!(verify().unwrap_err().contains("base region differs"));
+    fs::write(&region, &replacement).unwrap();
+    assert!(verify().unwrap_err().contains("base region differs"));
+    fs::write(&region, &base_region).unwrap();
+    fs::write(&patched, &base_region).unwrap();
+    assert!(verify().unwrap_err().contains("replacement region differs"));
+    fs::remove_file(&patched).unwrap();
+    assert!(verify().unwrap_err().contains("missing manifest-listed"));
+    fs::write(&patched, &replacement).unwrap();
+    let extra = patched.with_file_name("r.0.0.mca");
+    fs::write(&extra, &replacement).unwrap();
+    assert!(verify().unwrap_err().contains("unlisted path"));
+    fs::remove_file(extra).unwrap();
+    fs::write(&manifest, full_manifest.strip_suffix("end 1\n").unwrap()).unwrap();
+    assert!(verify().unwrap_err().contains("incomplete"));
+    fs::write(&manifest, full_manifest).unwrap();
+    assert_eq!(verify(), Ok(1));
+    #[cfg(unix)]
+    {
+        let alias_target = clone.0.join("level-original.dat");
+        fs::rename(&level, &alias_target).unwrap();
+        std::os::unix::fs::symlink(&alias_target, &level).unwrap();
+        assert!(verify().unwrap_err().contains("aliased overlay target"));
+    }
+}
+
+#[test]
+fn staged_title_must_remain_the_same_literal_after_upgrade() {
+    let named = |title: Tag| {
+        let Tag::Compound(mut holder) = block("lootr:lootr_chest", ID, SEED) else {
+            unreachable!()
+        };
+        holder.insert("CustomName".into(), title);
+        Tag::Compound(holder)
+    };
+    let source_title = "Supply cache — Δ";
+    let source_holder = named(text(r#"{"text":"Supply cache — Δ"}"#));
+    let source = staging_world(
+        vec![inventory(11, None), inventory(22, Some(vec![item(7)]))],
+        source_holder,
+    );
+    let scratch = Scratch::new();
+
+    for (label, holder) in [
+        ("missing", block("lootr:lootr_chest", ID, SEED)),
+        ("changed", named(text(r#"{"text":"Other cache"}"#))),
+        (
+            "styled",
+            named(text(r#"{"text":"Supply cache — Δ","color":"gold"}"#)),
+        ),
+    ] {
+        let dest = upgraded_world(vec![holder], 1230);
+        copy_java_sidecars(&source.0, &dest.0);
+        let output = scratch.0.join(label);
+        let error = build_region_overlay(&source.0, &dest.0, &output, io::sink()).unwrap_err();
+        assert!(error.contains("container title"), "{label}: {error}");
+        assert!(!output.exists(), "{label}");
+    }
+
+    let dest = upgraded_world(vec![named(text(r#""Supply cache — \u0394""#))], 1230);
+    copy_java_sidecars(&source.0, &dest.0);
+    let output = scratch.0.join("valid");
+    assert!(build_region_overlay(&source.0, &dest.0, &output, io::sink()).unwrap());
+    let (region_path, index) = region::upgraded_address("minecraft:overworld", POS).unwrap();
+    let patched = region::Region::open(&output.canonicalize().unwrap(), &output.join(region_path))
+        .unwrap()
+        .chunk_version(index, horizon_core::version::DATA_VERSION)
+        .unwrap();
+    let entity = block_entity(&patched, POS).unwrap();
+    assert_eq!(entity.get("lootr_title"), Some(&text(source_title)));
+    assert!(entity.get("CustomName").is_none());
+}
+
+#[test]
+fn structured_or_ambiguous_java_names_are_not_flattened() {
+    use horizon_core::nbt::JavaString;
+    for json in [
+        r#"{"text":"original","text":"override"}"#,
+        r#"{"text":"plain","extra":[]}"#,
+        r#"{"text":"plain","bold":true}"#,
+        r#"{"translate":"container.chest"}"#,
+        r#"{"selector":"@s"}"#,
+        r#"{"text":7}"#,
+        r#"["two","parts"]"#,
+        r#""line\nbreak""#,
+        r#"not json"#,
+    ] {
+        let Tag::Compound(mut holder) = block("lootr:lootr_chest", ID, SEED) else {
+            unreachable!()
+        };
+        holder.insert("CustomName".into(), text(json));
+        assert!(
+            stage::validate_block(&Tag::Compound(holder)).is_err(),
+            "{json}"
+        );
+    }
+    let Tag::Compound(mut holder) = block("lootr:lootr_chest", ID, SEED) else {
+        unreachable!()
+    };
+    holder.insert("CustomName".into(), Tag::String(JavaString(vec![0xd800])));
+    assert!(stage::validate_block(&Tag::Compound(holder.clone())).is_err());
+    let too_long = format!("\"{}\"", "Δ".repeat(257));
+    holder.insert("CustomName".into(), text(&too_long));
+    let world = staging_world(vec![inventory(11, None)], Tag::Compound(holder));
+    let scratch = Scratch::new();
+    let output = scratch.0.join("named.lootr-stage");
+    let mut report = Vec::new();
+    assert!(!stage_claims(&world.0, &output, &mut report).unwrap());
+    assert!(!output.exists());
+    assert!(!String::from_utf8_lossy(&report).contains('Δ'));
+}
+
+#[test]
+fn overlay_rejects_changed_claims_and_timer_paths_before_writing_a_new_world() {
+    let holder = block("lootr:lootr_chest", ID, SEED);
+    let source = staging_world(
+        vec![inventory(11, None), inventory(22, Some(vec![item(7)]))],
+        holder.clone(),
+    );
+    let dest = upgraded_world(vec![holder], 1230);
+    let scratch = Scratch::new();
+    let overlay = scratch.0.join("overlay");
+    let materialized = scratch.0.join("copied");
+    let claim = format!("data/lootr/{}.dat", uuid_key(ID));
+    let valid_claim = fs::read(source.0.join(&claim)).unwrap();
+    let timer = "data/lootr/ticking/refresh/f0.dat";
+    gzip(
+        &source.0.join(timer),
+        timer_file(Some("f0"), vec![timer_row(ID, Tag::Long(SOURCE_TIME + 12))]),
+    );
+    copy_java_sidecars(&source.0, &dest.0);
+
+    // The block, region and level headers are still identical. Only the
+    // personal claim in the purported offline upgrade changed.
+    gzip(
+        &dest.0.join(&claim),
+        claim_file(vec![inventory(11, None), inventory(22, None)]),
+    );
+    let spent = fs::read(dest.0.join(&claim)).unwrap();
+    assert!(
+        build_region_overlay(&source.0, &dest.0, &overlay, io::sink())
+            .unwrap_err()
+            .contains("different Lootr sidecars")
+    );
+    assert!(!overlay.exists());
+    assert_eq!(fs::read(dest.0.join(&claim)).unwrap(), spent);
+    fs::write(dest.0.join(&claim), &valid_claim).unwrap();
+    assert!(build_region_overlay(&source.0, &dest.0, &overlay, io::sink()).unwrap());
+    assert_eq!(overlay_manifest::verify(&dest.0, &overlay), Ok(1));
+
+    // Moving identical bytes between two relative paths changes the digest.
+    let timer_path = dest.0.join(timer);
+    let moved = timer_path.with_file_name("ff.dat");
+    fs::rename(&timer_path, &moved).unwrap();
+    assert!(
+        overlay_manifest::verify(&dest.0, &overlay)
+            .unwrap_err()
+            .contains("sidecars differ")
+    );
+    assert!(
+        fixture_copy::create(&dest.0, &overlay, &materialized)
+            .unwrap_err()
+            .contains("sidecars differ")
+    );
+    assert!(!materialized.exists());
+    fs::rename(moved, timer_path).unwrap();
+    assert_eq!(
+        fixture_copy::create(&dest.0, &overlay, &materialized),
+        Ok(1)
+    );
+    assert!(!materialized.join("data/lootr").exists());
+    assert_eq!(fs::read(dest.0.join(&claim)).unwrap(), valid_claim);
+}
+
+#[test]
+fn overlay_reads_the_hashed_snapshot_and_refuses_a_changed_input_before_publication() {
+    let holder = block("lootr:lootr_chest", ID, SEED);
+    let dest = upgraded_world(vec![holder], 1230);
+    let base = dest.0.canonicalize().unwrap();
+    let scratch = Scratch::new();
+    let (relative, index) = region::upgraded_address("minecraft:overworld", POS).unwrap();
+    let level = base.join("level.dat");
+    let region_file = base.join(&relative);
+    let original_level = fs::read(&level).unwrap();
+    let (clock, base_level) = overlay::snapshot_clock(&base).unwrap();
+    assert_eq!(clock, 1230);
+    let (copy, mut snapshot, base_region) =
+        overlay::snapshot_region(&base, &relative, &scratch.0.join("snapshot.mca")).unwrap();
+    drop(copy);
+    let manifest = overlay_manifest::Manifest {
+        base_level,
+        base_lootr: overlay_manifest::claim_tree(&base).unwrap(),
+        regions: BTreeMap::from([(relative.clone(), (base_region, String::new()))]),
+    };
+    assert_eq!(manifest.verify_base(&base), Ok(()));
+
+    let mut changed_level = saved(&base, &level).unwrap();
+    *changed_level
+        .get_mut("Data")
+        .unwrap()
+        .get_mut("Time")
+        .unwrap() = Tag::Long(1270);
+    gzip(&level, changed_level);
+    let error = manifest.publish(&base, &scratch.0).unwrap_err();
+    assert!(error.contains("level.dat differs"), "{error}");
+    assert!(!scratch.0.join("OVERLAY.txt").exists());
+    fs::write(&level, original_level).unwrap();
+
+    let version = horizon_core::version::DATA_VERSION;
+    let mut changed = region::Region::open(&base, &region_file)
+        .unwrap()
+        .chunk_version(index, version)
+        .unwrap();
+    let neighbor = [POS[0] - 1, POS[1], POS[2]];
+    let Some(Tag::List(rows)) = changed.get_mut("block_entities") else {
+        panic!("expected block entities");
+    };
+    let ordinary = rows
+        .iter_mut()
+        .find(|b| int(b, "x") == Ok(neighbor[0]))
+        .unwrap();
+    *ordinary.get_mut("Items").unwrap() = Tag::List(vec![item(1)]);
+    write_region(&region_file, changed);
+
+    let captured = snapshot.chunk_version(index, version).unwrap();
+    assert_eq!(
+        list(block_entity(&captured, neighbor).unwrap(), "Items").unwrap(),
+        &[item(2)],
+        "changed vanilla inventory must not enter the overlay's earlier snapshot"
+    );
+    let error = manifest.publish(&base, &scratch.0).unwrap_err();
+    assert!(error.contains("base region differs"), "{error}");
+    assert!(!scratch.0.join("OVERLAY.txt").exists());
+}
+
+#[test]
+fn materialized_fixture_has_independent_vanilla_files_and_no_stale_claim_data() {
+    let holder = block("lootr:lootr_chest", ID, SEED);
+    let source = staging_world(vec![inventory(11, Some(vec![item(7)]))], holder.clone());
+    let base = upgraded_world(vec![holder], 1230);
+    let temp = Scratch::new();
+    let overlay = temp.0.join("overlay");
+    let output = temp.0.join("fixture");
+    let (relative, _) = region::upgraded_address("minecraft:overworld", POS).unwrap();
+    let ordinary = relative.with_file_name("r.1.1.mca");
+    fs::write(base.0.join(&ordinary), b"untouched ordinary region").unwrap();
+    copy_java_sidecars(&source.0, &base.0);
+    fs::write(base.0.join("data/map_0.dat"), b"ordinary map").unwrap();
+    fs::write(base.0.join("level.dat_old"), b"old level").unwrap();
+    fs::write(base.0.join("session.lock"), b"stale lock").unwrap();
+    assert!(build_region_overlay(&source.0, &base.0, &overlay, io::sink()).unwrap());
+
+    let bytes = |root| {
+        let mut all = BTreeMap::new();
+        fixture_files(root, root, &mut all);
+        all
+    };
+    let before = bytes(&base.0);
+    let before_overlay = bytes(&overlay);
+    assert!(fixture_copy::create(&base.0, &overlay, &source.0.join("nested")).is_err());
+    assert!(!source.0.join("nested").exists());
+    assert!(fixture_copy::create(&base.0, &overlay, &overlay.join("nested")).is_err());
+    assert_eq!(fixture_copy::create(&base.0, &overlay, &output), Ok(1));
+    let mut want = before.clone();
+    for omitted in [
+        format!("data/lootr/{}.dat", uuid_key(ID)),
+        "level.dat_old".into(),
+        "session.lock".into(),
+    ] {
+        assert!(want.remove(Path::new(&omitted)).is_some());
+    }
+    want.insert(relative.clone(), before_overlay[&relative].clone());
+    assert_eq!(bytes(&output), want);
+    assert!(fixture_copy::create(&base.0, &overlay, &output).is_err());
+    assert_eq!(bytes(&output), want);
+    assert!(fixture_copy::create(&output, &overlay, &temp.0.join("replayed")).is_err());
+    assert!(!temp.0.join("replayed").exists());
+
+    fs::write(output.join(&ordinary), b"changed after copy").unwrap();
+    assert_eq!(bytes(&base.0), before);
+    assert_eq!(bytes(&overlay), before_overlay);
+
+    let collision = base.0.join(".lootr-level.dat.tmp");
+    fs::write(&collision, b"ordinary source file").unwrap();
+    let late_failure = temp.0.join("late-failure");
+    assert!(fixture_copy::create(&base.0, &overlay, &late_failure).is_err());
+    assert!(!late_failure.exists());
+    assert_eq!(fs::read(&collision).unwrap(), b"ordinary source file");
+    fs::remove_file(collision).unwrap();
+
+    #[cfg(unix)]
+    {
+        let link = base.0.join("outside-link");
+        std::os::unix::fs::symlink(&overlay, &link).unwrap();
+        let failed = temp.0.join("failed");
+        assert!(fixture_copy::create(&base.0, &overlay, &failed).is_err());
+        assert!(!failed.exists());
+    }
+}
+
+#[test]
+fn region_overlay_refuses_the_wrong_or_already_migrated_destination() {
+    let holder = block("lootr:lootr_chest", ID, SEED);
+    let source = staging_world(vec![inventory(11, None)], holder.clone());
+    let temp = Scratch::new();
+    for (wrong, error) in [
+        (block("lootr:lootr_chest", ID + 2, SEED), "UUID mismatch"),
+        (block("lootr:personal_loot", ID, SEED), "already contains"),
+        (block("minecraft:chest", ID, SEED), "UUID mismatch"),
+    ] {
+        let world = upgraded_world(vec![wrong], 1230);
+        copy_java_sidecars(&source.0, &world.0);
+        let output = temp.0.join("overlay");
+        let error_actual =
+            build_region_overlay(&source.0, &world.0, &output, io::sink()).unwrap_err();
+        assert!(error_actual.contains(error), "{error_actual}");
+        assert!(!output.exists());
+    }
+    let dest = upgraded_world(vec![holder], 1230);
+    assert!(build_region_overlay(&source.0, &dest.0, &dest.0.join("overlay"), io::sink()).is_err());
+    assert!(!dest.0.join("overlay").exists());
+    assert!(
+        build_region_overlay(&source.0, &source.0, &temp.0.join("overlay"), io::sink()).is_err()
+    );
+    copy_java_sidecars(&source.0, &dest.0);
+    let unrelated_world = upgraded_world(vec![], 1230);
+    let nested_output = unrelated_world.0.join("overlay");
+    assert!(
+        build_region_overlay(&source.0, &dest.0, &nested_output, io::sink())
+            .unwrap_err()
+            .contains("outside all world directories")
+    );
+    assert!(!nested_output.exists());
+}
+
+#[test]
+#[ignore = "requires an executable linked to the pinned Horizon DataFixer"]
+fn pinned_offline_datafix_then_lootr_overlay() {
+    let executable =
+        std::env::var_os("LOOTR_FIXTURE_DATAFIXER").expect("set LOOTR_FIXTURE_DATAFIXER");
+    let holder = block("lootr:lootr_chest", ID, SEED);
+    let source = staging_world(
+        vec![inventory(11, None), inventory(22, Some(vec![item(7)]))],
+        holder.clone(),
+    );
+    let mut chunk = chunk_tag(vec![holder]);
+    let Tag::Compound(fields) = &mut chunk else {
+        unreachable!()
+    };
+    fields.insert("Status".into(), text("minecraft:full"));
+    fields.insert("yPos".into(), Tag::Int(-4));
+    fields.insert("InhabitedTime".into(), Tag::Long(0));
+    fields.insert("LastUpdate".into(), Tag::Long(SOURCE_TIME));
+
+    // A mixed palette makes the real DataFixer handle both a Java Lootr
+    // state and an ordinary state. No hand-written 26.3 fixture is used.
+    let mut words = vec![0_i64; 256];
+    words[223] = 1_i64 << 60;
+    fields.insert(
+        "sections".into(),
+        Tag::List(vec![section(
+            vec![
+                state("minecraft:stone", &[]),
+                chest_state("lootr:lootr_chest", "single"),
+            ],
+            Some(words),
+        )]),
+    );
+    let (source_region, _) = region::address("minecraft:overworld", POS).unwrap();
+    write_region(&source.0.join(&source_region), chunk);
+    let input_files = [
+        source.0.join("level.dat"),
+        source.0.join(&source_region),
+        source.0.join(format!("data/lootr/{}.dat", uuid_key(ID))),
+    ];
+    let before = input_files.clone().map(|p| fs::read(p).unwrap());
+
+    let upgraded = Scratch::new();
+    for file in &input_files {
+        let dest = upgraded.0.join(file.strip_prefix(&source.0).unwrap());
+        fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        fs::copy(file, dest).unwrap();
+    }
+    let result = std::process::Command::new(executable)
+        .arg(&upgraded.0)
+        .output()
+        .expect("start the pinned offline DataFixer");
+    assert!(
+        result.status.success(),
+        "offline DataFixer failed: {}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    println!("{}", String::from_utf8_lossy(&result.stdout));
+    assert_eq!(input_files.map(|p| fs::read(p).unwrap()), before);
+
+    let (relative, index) = region::upgraded_address("minecraft:overworld", POS).unwrap();
+    let fixed_region = upgraded.0.join(&relative);
+    let fixed_bytes = fs::read(&fixed_region).unwrap();
+    let fixed = region::Region::open(&upgraded.0.canonicalize().unwrap(), &fixed_region)
+        .unwrap()
+        .chunk_version(index, horizon_core::version::DATA_VERSION)
+        .unwrap();
+    let scratch = Scratch::new();
+    let output = scratch.0.join("overlay");
+    let mut report = Vec::new();
+    let completed = build_region_overlay(&source.0, &upgraded.0, &output, &mut report);
+    assert_eq!(completed, Ok(true), "{}", String::from_utf8_lossy(&report));
+    assert_eq!(fs::read(fixed_region).unwrap(), fixed_bytes);
+    let patched = region::Region::open(&output.canonicalize().unwrap(), &output.join(relative))
+        .unwrap()
+        .chunk_version(index, horizon_core::version::DATA_VERSION)
+        .unwrap();
+    let entity = block_entity(&patched, POS).unwrap();
+    assert_eq!(string(entity, "id").unwrap(), "lootr:personal_loot");
+    let one = entity.get(&format!("lootr_player_{:032x}", 11)).unwrap();
+    let two = entity.get(&format!("lootr_player_{:032x}", 22)).unwrap();
+    assert_eq!(one, &Tag::compound([] as [(&str, Tag); 0]));
+    assert!(entity.get("Items").is_none());
+    let stack = two.get("7").unwrap();
+    assert_eq!(string(stack, "id").unwrap(), "minecraft:diamond_pickaxe");
+    assert_eq!(
+        int(stack.get("components").unwrap(), "minecraft:damage"),
+        Ok(37)
+    );
+    let neighbor = [POS[0] - 1, POS[1], POS[2]];
+    let before_overlay = block_state::at(&fixed, neighbor).unwrap();
+    assert!(
+        before_overlay == &text("minecraft:stone")
+            || string(before_overlay, "id") == Ok("minecraft:stone".into())
+    );
+    assert_eq!(block_state::at(&patched, neighbor).unwrap(), before_overlay);
+}
+
+#[test]
+fn portable_items_use_their_specific_stack_bounds() {
+    let mut seen = std::collections::BTreeSet::new();
+    for &(name, cap) in stage::PORTABLE_STACK_LIMITS {
+        assert!(seen.insert(name));
+        for count in [0, 1, cap, cap + 1] {
+            let tag = Tag::compound([("id", text(name)), ("count", Tag::Int(count))]);
+            assert_eq!(
+                stage::portable_stack(&tag).is_ok(),
+                (1..=cap).contains(&count),
+                "{name}"
+            );
+        }
+    }
+}
+
+const MINESHAFT_SAMPLE: &[(&str, i32)] = &[
+    ("minecraft:activator_rail", 64),
+    ("minecraft:detector_rail", 64),
+    ("minecraft:glow_berries", 64),
+    ("minecraft:iron_pickaxe", 1),
+    ("minecraft:lapis_lazuli", 64),
+    ("minecraft:powered_rail", 64),
+    ("minecraft:rail", 64),
+    ("minecraft:torch", 64),
+];
+
+#[test]
+fn mineshaft_items_do_not_admit_custom_components_or_26_3_only_loot() {
+    for &(id, count) in MINESHAFT_SAMPLE {
+        let plain = Tag::compound([("id", text(id)), ("count", Tag::Int(count))]);
+        assert_eq!(stage::portable_stack(&plain), Ok(plain), "{id}");
+        let name = Tag::compound([("minecraft:custom_name", text("custom"))]);
+        let item = Tag::compound([
+            ("id", text(id)),
+            ("count", Tag::Int(count)),
+            ("components", name),
+        ]);
+        assert!(stage::portable_stack(&item).is_err(), "{id}");
+    }
+    let new_disc = Tag::compound([
+        ("id", text("minecraft:music_disc_bounce")),
+        ("count", Tag::Int(1)),
+    ]);
+    assert!(stage::portable_stack(&new_disc).is_err());
+}
+
+fn java_book(levels: Tag, tooltip: Option<Tag>, count: i32) -> Tag {
+    let mut stored = Compound::from([("levels".into(), levels)]);
+    if let Some(tooltip) = tooltip {
+        stored.insert("show_in_tooltip".into(), tooltip);
+    }
+    Tag::compound([
+        ("id", text("minecraft:enchanted_book")),
+        ("count", Tag::Int(count)),
+        (
+            "components",
+            Tag::compound([("minecraft:stored_enchantments", Tag::Compound(stored))]),
+        ),
+    ])
+}
+
+#[test]
+fn book_conversion_preserves_valid_levels_and_tooltip_but_refuses_ambiguous_data() {
+    let mut seen = std::collections::BTreeSet::new();
+    for &(id, max) in stage::BOOK_ENCHANTMENT_LIMITS {
+        assert!(seen.insert(id));
+        let key = format!("minecraft:{id}");
+        let levels = |level| Tag::compound([(key.as_str(), Tag::Int(level))]);
+        assert!(stage::portable_stack(&java_book(levels(max), None, 1)).is_ok());
+        for wrong in [0, max + 1] {
+            assert!(stage::portable_stack(&java_book(levels(wrong), None, 1)).is_err());
+        }
+    }
+    let levels = Tag::compound([
+        ("minecraft:efficiency", Tag::Int(3)),
+        ("minecraft:mending", Tag::Int(1)),
+    ]);
+    let sample = |tooltip| stage::portable_stack(&java_book(levels.clone(), tooltip, 1));
+    let hidden = sample(Some(Tag::Byte(0))).unwrap();
+    let patch = hidden.get("components").unwrap();
+    assert_eq!(patch.get("minecraft:stored_enchantments"), Some(&levels));
+    assert_eq!(
+        patch.get("minecraft:tooltip_display"),
+        Some(&Tag::compound([
+            ("hide_tooltip", Tag::Byte(0)),
+            (
+                "hidden_components",
+                Tag::List(vec![text("minecraft:stored_enchantments")])
+            ),
+        ]))
+    );
+    assert_eq!(sample(None), sample(Some(Tag::Byte(1))));
+    assert!(sample(Some(Tag::Byte(2))).is_err());
+    assert!(sample(Some(Tag::Int(0))).is_err());
+    for wrong in [
+        Tag::Compound(Compound::new()),
+        Tag::compound([("custom:mending", Tag::Int(1))]),
+        Tag::compound([("minecraft:mending", Tag::Byte(1))]),
+    ] {
+        assert!(stage::portable_stack(&java_book(wrong, None, 1)).is_err());
+    }
+    assert!(stage::portable_stack(&java_book(levels.clone(), None, 2)).is_err());
+    let mut custom = java_book(levels, None, 1);
+    let Some(Tag::Compound(patch)) = custom.get_mut("components") else {
+        unreachable!()
+    };
+    patch.insert(
+        "minecraft:custom_name".into(),
+        text("unsupported custom name"),
+    );
+    assert!(stage::portable_stack(&custom).is_err());
+}
+
+fn java_pickaxe(levels: Tag, tooltip: Tag, damage: Tag) -> Tag {
+    Tag::compound([
+        ("id", text("minecraft:diamond_pickaxe")),
+        ("count", Tag::Int(1)),
+        (
+            "components",
+            Tag::compound([
+                ("minecraft:damage", damage),
+                (
+                    "minecraft:enchantments",
+                    Tag::compound([("levels", levels), ("show_in_tooltip", tooltip)]),
+                ),
+            ]),
+        ),
+    ])
+}
+
+fn java_iron_pickaxe(levels: Tag, tooltip: Tag, damage: Tag) -> Tag {
+    let mut item = java_pickaxe(levels, tooltip, damage);
+    *item.get_mut("id").unwrap() = text("minecraft:iron_pickaxe");
+    item
+}
+
+fn plain_stack(id: &str, count: i32) -> Tag {
+    Tag::compound([("id", text(id)), ("count", Tag::Int(count))])
+}
+
+fn with_item_name(mut item: Tag, name: Tag) -> Tag {
+    let Tag::Compound(fields) = &mut item else {
+        unreachable!();
+    };
+    let Tag::Compound(patch) = fields
+        .entry("components".into())
+        .or_insert_with(|| Tag::Compound(Compound::new()))
+    else {
+        unreachable!();
+    };
+    patch.insert("minecraft:custom_name".into(), name);
+    item
+}
+
+#[test]
+fn portable_stacks_keep_only_plain_names_without_losing_other_components() {
+    use horizon_core::nbt::JavaString;
+
+    let pick = java_pickaxe(
+        Tag::compound([("minecraft:efficiency", Tag::Int(4))]),
+        Tag::Byte(0),
+        Tag::Int(37),
+    );
+    let name = text(r#"{"text":"Mine \"α\" ⛏"}"#);
+    let named = stage::portable_stack(&with_item_name(pick.clone(), name)).unwrap();
+    let mut unnamed = stage::portable_stack(&pick).unwrap();
+    let Some(Tag::Compound(patch)) = unnamed.get_mut("components") else {
+        unreachable!();
+    };
+    patch.insert(
+        "minecraft:custom_name".into(),
+        Tag::compound([("text", text("Mine \"α\" ⛏"))]),
+    );
+    assert_eq!(named, unnamed);
+    let bucket = plain_stack("minecraft:bucket", 16);
+    let named_bucket =
+        stage::portable_stack(&with_item_name(bucket.clone(), text(r#""Cache""#))).unwrap();
+    assert_eq!(int(&named_bucket, "count"), Ok(16));
+    assert_eq!(
+        named_bucket
+            .get("components")
+            .unwrap()
+            .get("minecraft:custom_name"),
+        Some(&text("Cache")),
+    );
+    for invalid in [
+        text(r#"{"text":"a","text":"b"}"#),
+        text(r#"{"text":"a","italic":false}"#),
+        text(r#"{"text":"a","extra":["b"]}"#),
+        text(r#"{"translate":"item.minecraft.bucket"}"#),
+        text(r#""control\u000a""#),
+        text(&format!("\"{}\"", "a".repeat(257))),
+        Tag::compound([("text", text("already modern"))]),
+        Tag::String(JavaString(vec![0xd800])),
+    ] {
+        assert!(stage::portable_stack(&with_item_name(bucket.clone(), invalid)).is_err());
+    }
+    assert!(
+        stage::portable_stack(&with_item_name(
+            plain_stack("minecraft:enchanted_book", 1),
+            text(r#""Missing enchantments""#),
+        ))
+        .is_err()
+    );
+}
+
+#[test]
+fn iron_pickaxe_keeps_hidden_vanilla_enchantments_and_uses_its_own_durability() {
+    let levels = Tag::compound([("minecraft:efficiency", Tag::Int(2))]);
+    let sample = |damage| java_iron_pickaxe(levels.clone(), Tag::Byte(0), damage);
+    let stack = stage::portable_stack(&sample(Tag::Int(249))).unwrap();
+    let patch = stack.get("components").unwrap();
+    assert_eq!(patch.get("minecraft:damage"), Some(&Tag::Int(249)));
+    assert_eq!(patch.get("minecraft:enchantments"), Some(&levels));
+    assert_eq!(
+        patch.get("minecraft:tooltip_display"),
+        Some(&Tag::compound([
+            ("hide_tooltip", Tag::Byte(0)),
+            (
+                "hidden_components",
+                Tag::List(vec![text("minecraft:enchantments")])
+            ),
+        ]))
+    );
+    for bad in [Tag::Int(-1), Tag::Int(250), Tag::Int(1560), Tag::Short(249)] {
+        assert!(stage::portable_stack(&sample(bad)).is_err());
+    }
+    let mut stacked = sample(Tag::Int(1));
+    *stacked.get_mut("count").unwrap() = Tag::Int(2);
+    assert!(stage::portable_stack(&stacked).is_err());
+}
+
+#[test]
+fn pickaxe_conversion_keeps_damage_and_valid_enchantments_only() {
+    let levels = Tag::compound([
+        ("minecraft:efficiency", Tag::Int(5)),
+        ("minecraft:silk_touch", Tag::Int(1)),
+        ("minecraft:unbreaking", Tag::Int(3)),
+    ]);
+    let sample = |tooltip, damage| java_pickaxe(levels.clone(), tooltip, damage);
+    let visible = stage::portable_stack(&sample(Tag::Byte(1), Tag::Int(37))).unwrap();
+    let patch = visible.get("components").unwrap();
+    assert_eq!(patch.get("minecraft:enchantments"), Some(&levels));
+    assert_eq!(patch.get("minecraft:damage"), Some(&Tag::Int(37)));
+    assert!(patch.get("minecraft:tooltip_display").is_none());
+    for damage in [Tag::Int(-1), Tag::Int(1561), Tag::Byte(37)] {
+        assert!(stage::portable_stack(&sample(Tag::Byte(1), damage)).is_err());
+    }
+    assert!(stage::portable_stack(&sample(Tag::Byte(2), Tag::Int(37))).is_err());
+    for bad_enchants in [
+        Tag::compound([("minecraft:sharpness", Tag::Int(1))]),
+        Tag::compound([("custom:unbreaking", Tag::Int(1))]),
+        Tag::compound([("minecraft:efficiency", Tag::Int(6))]),
+        Tag::compound([
+            ("minecraft:fortune", Tag::Int(3)),
+            ("minecraft:silk_touch", Tag::Int(1)),
+        ]),
+    ] {
+        assert!(
+            stage::portable_stack(&java_pickaxe(bad_enchants, Tag::Byte(1), Tag::Int(37))).is_err()
+        );
+    }
+    let mut custom = sample(Tag::Byte(0), Tag::Int(37));
+    if let Some(Tag::Compound(patch)) = custom.get_mut("components") {
+        patch.insert("minecraft:repair_cost".into(), Tag::Int(2));
+    } else {
+        unreachable!();
+    }
+    assert!(stage::portable_stack(&custom).is_err());
+}
+
+#[test]
+#[ignore = "requires an executable linked to the pinned Horizon DataFixer"]
+fn pinned_offline_datafix_checks_portable_item_shapes() {
+    use std::io::Write as _;
+    use std::process::{Command, Stdio};
+
+    let stack = |id: &str, count| Tag::compound([("id", text(id)), ("count", Tag::Int(count))]);
+    let mut samples: Compound = stage::PORTABLE_STACK_LIMITS
+        .iter()
+        .map(|&(id, cap)| (id.into(), stack(id, cap)))
+        .collect();
+    for damage in [0, 37, 1560] {
+        let Tag::Compound(mut pick) = stack("minecraft:diamond_pickaxe", 1) else {
+            unreachable!()
+        };
+        pick.insert(
+            "components".into(),
+            Tag::compound([("minecraft:damage", Tag::Int(damage))]),
+        );
+        samples.insert(
+            format!("damage_{damage}").as_str().into(),
+            Tag::Compound(pick),
+        );
+    }
+    let enchants = Tag::compound([
+        ("minecraft:efficiency", Tag::Int(5)),
+        ("minecraft:fortune", Tag::Int(3)),
+        ("minecraft:unbreaking", Tag::Int(3)),
+        ("minecraft:mending", Tag::Int(1)),
+        ("minecraft:vanishing_curse", Tag::Int(1)),
+    ]);
+    samples.insert(
+        "visible_pickaxe".into(),
+        java_pickaxe(enchants, Tag::Byte(1), Tag::Int(37)),
+    );
+    samples.insert(
+        "hidden_pickaxe".into(),
+        java_pickaxe(
+            Tag::compound([("minecraft:silk_touch", Tag::Int(1))]),
+            Tag::Byte(0),
+            Tag::Int(1560),
+        ),
+    );
+    for tooltip in [0, 1] {
+        let iron = java_iron_pickaxe(
+            Tag::compound([("minecraft:efficiency", Tag::Int(2))]),
+            Tag::Byte(tooltip),
+            Tag::Int(249),
+        );
+        samples.insert(
+            format!("iron_pickaxe_tooltip_{tooltip}").as_str().into(),
+            iron,
+        );
+    }
+    let wrong_item_enchant = java_pickaxe(
+        Tag::compound([("minecraft:sharpness", Tag::Int(1))]),
+        Tag::Byte(1),
+        Tag::Int(37),
+    );
+    assert!(stage::portable_stack(&wrong_item_enchant).is_err());
+    samples.insert("unsupported_pickaxe".into(), wrong_item_enchant);
+    let levels = Tag::Compound(
+        stage::BOOK_ENCHANTMENT_LIMITS
+            .iter()
+            .map(|&(name, max)| (format!("minecraft:{name}").as_str().into(), Tag::Int(max)))
+            .collect(),
+    );
+    samples.insert("visible_book".into(), java_book(levels.clone(), None, 1));
+    samples.insert(
+        "named_book".into(),
+        with_item_name(
+            java_book(levels.clone(), None, 1),
+            text(r#"{"text":"Notes — Δ"}"#),
+        ),
+    );
+    samples.insert(
+        "named_pickaxe".into(),
+        with_item_name(
+            java_pickaxe(
+                Tag::compound([("minecraft:efficiency", Tag::Int(4))]),
+                Tag::Byte(0),
+                Tag::Int(37),
+            ),
+            text(r#"{"text":"Mine \"α\" ⛏"}"#),
+        ),
+    );
+    samples.insert(
+        "named_bucket_stack".into(),
+        with_item_name(plain_stack("minecraft:bucket", 16), text(r#""Cache""#)),
+    );
+    samples.insert(
+        "hidden_book".into(),
+        java_book(levels, Some(Tag::Byte(0)), 1),
+    );
+    let samples = NamedTag {
+        name: "generated_item_samples".into(),
+        tag: Tag::Compound(samples),
+    };
+    let limit = Limits {
+        max_bytes: 65536,
+        max_depth: 16,
+        ..Limits::default()
+    };
+    let bytes = write_named(&samples, limit).unwrap();
+    let mut child = Command::new(std::env::var_os("LOOTR_FIXTURE_DATAFIXER").unwrap())
+        .arg("--item-samples")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(&bytes).unwrap();
+    let result = child.wait_with_output().unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let (fixed, used) = read_named(&result.stdout, limit).unwrap();
+    assert_eq!(used, result.stdout.len());
+    let Tag::Compound(source) = samples.tag else {
+        unreachable!()
+    };
+    for (name, item) in source {
+        let name = name.to_string_lossy();
+        let actual = fixed.tag.get(&name).unwrap();
+        if name == "unsupported_pickaxe" {
+            // The negative control proves the real upgrade ran and why copying
+            // arbitrary Java component NBT into a private slot is unsafe.
+            assert_ne!(&item, actual);
+            assert_eq!(
+                actual
+                    .get("components")
+                    .unwrap()
+                    .get("minecraft:enchantments"),
+                Some(&Tag::compound([("minecraft:sharpness", Tag::Int(1))]))
+            );
+        } else {
+            assert_eq!(
+                &stage::portable_stack(&item).unwrap(),
+                actual,
+                "sample {name}"
+            );
+        }
+    }
+}
+
+fn fixture_files(root: &Path, dir: &Path, files: &mut BTreeMap<PathBuf, Vec<u8>>) {
+    for entry in fs::read_dir(dir).unwrap() {
+        let entry = entry.unwrap();
+        let path = entry.path();
+        let kind = entry.file_type().unwrap();
+        if kind.is_dir() {
+            fixture_files(root, &path, files);
+        } else {
+            assert!(kind.is_file(), "unexpected fixture file type");
+            files.insert(
+                path.strip_prefix(root).unwrap().into(),
+                fs::read(&path).unwrap(),
+            );
+        }
+    }
+}
+
+fn fixture_game_time(world: &Path) -> i64 {
+    let level = saved(world, &world.join("level.dat")).unwrap();
+    let Some(Tag::Long(time)) = level.get("Data").unwrap().get("Time") else {
+        panic!("missing fixture world clock");
+    };
+    *time
+}
+
+fn upstream_fixture_deadline(world: &Path, kind: &str, id: u128) -> i64 {
+    let bucket = format!("{:02x}", id >> 120);
+    let path = world.join(format!("data/lootr/ticking/{kind}/{bucket}.dat"));
+    let root = saved(world, &path).unwrap();
+    let data = root.get("data").unwrap();
+    let rows = list(data, "result").unwrap();
+    assert_eq!(rows.len(), 1, "fixture should write one real {kind} record");
+    assert_eq!(
+        uuid(rows[0].get("id")),
+        Ok(id),
+        "timer must match the source holder"
+    );
+    let Some(Tag::Long(at)) = rows[0].get("value") else {
+        panic!("expected upstream's long deadline");
+    };
+    assert!(*at >= 0, "active timer cannot be a cleared record");
+    *at
+}
+
+fn checked_fixture_timer_checkpoint(clock: i64, entity: &Tag) -> Option<(i64, i64, i64)> {
+    let Some(Tag::Long(refresh)) = entity.get("lootr_refresh_at") else {
+        return None;
+    };
+    let Some(Tag::Long(decay)) = entity.get("lootr_decay_at") else {
+        return None;
+    };
+    let remaining = refresh.checked_sub(clock)?;
+    (clock >= 0 && *decay == clock && (1..=1200).contains(&remaining))
+        .then_some((clock, *refresh, *decay))
+}
+
+#[test]
+fn checked_fixture_timer_checkpoint_requires_long_fields_and_exact_due_decay() {
+    let payload =
+        |refresh, decay| Tag::compound([("lootr_refresh_at", refresh), ("lootr_decay_at", decay)]);
+    for remaining in [1, 1200] {
+        assert_eq!(
+            checked_fixture_timer_checkpoint(
+                400,
+                &payload(Tag::Long(400 + remaining), Tag::Long(400)),
+            ),
+            Some((400, 400 + remaining, 400))
+        );
+    }
+    for (clock, refresh, decay) in [
+        (400, Tag::Long(400), Tag::Long(400)),
+        (400, Tag::Long(1601), Tag::Long(400)),
+        (400, Tag::Long(401), Tag::Long(399)),
+        (400, Tag::Long(401), Tag::Long(401)),
+        (400, Tag::Long(401), Tag::Int(400)),
+        (400, Tag::Int(401), Tag::Long(400)),
+        (-1, Tag::Long(401), Tag::Long(-1)),
+        (i64::MIN, Tag::Long(i64::MAX), Tag::Long(i64::MIN)),
+    ] {
+        assert_eq!(
+            checked_fixture_timer_checkpoint(clock, &payload(refresh, decay)),
+            None
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires the opt-in upstream Java GameTest harness and pinned DataFixer"]
+fn upstream_java_gametest_then_lootr_overlay() {
+    let source = PathBuf::from(std::env::var_os("LOOTR_JAVA_FIXTURE").unwrap());
+    let (table, extra_stacks) = match std::env::var("LOOTR_FIXTURE_TABLE").as_deref() {
+        Ok("simple_dungeon") => (TABLE, &[][..]),
+        Ok("abandoned_mineshaft") => ("minecraft:chests/abandoned_mineshaft", MINESHAFT_SAMPLE),
+        _ => panic!("fixture generator must set a supported loot table"),
+    };
+    let with_timers = match std::env::var("LOOTR_FIXTURE_TIMERS").as_deref() {
+        Ok("yes") => true,
+        Ok("no") => false,
+        _ => panic!("fixture generator must set its timer mode"),
+    };
+    let (kind, facing, chest_waterlogged) =
+        match std::env::var("LOOTR_FIXTURE_CONTAINER").as_deref() {
+            Ok("chest") => ("lootr:lootr_chest", "north", Some("false")),
+            Ok("trapped-chest") => ("lootr:lootr_trapped_chest", "east", Some("true")),
+            Ok("barrel") => ("lootr:lootr_barrel", "up", None),
+            Ok("shulker") => ("lootr:lootr_shulker", "east", None),
+            _ => panic!("fixture generator must set a supported container kind"),
+        };
+    let owner_id = |variable| {
+        let raw = std::env::var(variable).unwrap();
+        let id = u128::from_str_radix(&raw, 16).unwrap();
+        assert_ne!(id, 0);
+        id
+    };
+    let empty = format!("lootr_player_{:032x}", owner_id("LOOTR_FIXTURE_EMPTY"));
+    let stocked = format!("lootr_player_{:032x}", owner_id("LOOTR_FIXTURE_STOCKED"));
+    assert_ne!(empty, stocked);
+    let pos: [i32; 3] = std::env::var("LOOTR_JAVA_FIXTURE_POS")
+        .unwrap()
+        .split(',')
+        .map(|part| part.parse().unwrap())
+        .collect::<Vec<_>>()
+        .try_into()
+        .unwrap();
+    let dx = if pos[0] & 15 == 15 { -1 } else { 1 };
+    let neighbor = [pos[0] + dx, pos[1], pos[2]];
+    let dimension = "minecraft:overworld";
+    let mut before = BTreeMap::new();
+    fixture_files(&source, &source, &mut before);
+    if std::env::var("LOOTR_FIXTURE_ENTITY_REFUSAL").as_deref() == Ok("yes") {
+        let output = Scratch::new();
+        let stage = output.0.join("claims.lootr-stage");
+        let overlay = output.0.join("overlay");
+        let destination = output.0.join("stopped-destination");
+        fs::create_dir(&destination).unwrap();
+        let mut report = Vec::new();
+        assert!(!stage_claims(&source, &stage, &mut report).unwrap());
+        let report = String::from_utf8(report).unwrap();
+        assert!(report.contains("matched=1 blocked=1"), "{report}");
+        assert!(
+            report.contains("1 unsupported Lootr entity record(s)"),
+            "{report}"
+        );
+        assert!(!build_region_overlay(&source, &destination, &overlay, io::sink()).unwrap());
+        assert!(!stage.exists() && !overlay.exists());
+        let mut after = BTreeMap::new();
+        fixture_files(&source, &source, &mut after);
+        assert_eq!(after, before, "source save changed during a refused export");
+
+        // Re-use real, stopped Java Anvil bytes. The minecart's chunk is
+        // only present below a nested custom dimension in this scratch copy,
+        // and the real block chunk still exists at its original address too.
+        let relocated = Scratch::new();
+        let (real_block_region, _) = region::address(dimension, pos).unwrap();
+        let region_name = real_block_region.file_name().unwrap();
+        let real_entity_region = Path::new("entities").join(region_name);
+        assert!(before.contains_key(&real_entity_region));
+        let custom = Path::new("dimensions/lootr_qa/deep/review");
+        for (name, bytes) in &before {
+            let relative = if *name == real_entity_region {
+                custom.join("entities").join(region_name)
+            } else {
+                name.clone()
+            };
+            let path = relocated.0.join(relative);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, bytes).unwrap();
+        }
+        let block_copy = relocated.0.join(custom).join(&real_block_region);
+        fs::create_dir_all(block_copy.parent().unwrap()).unwrap();
+        fs::write(&block_copy, &before[&real_block_region]).unwrap();
+        let mut relocated_before = BTreeMap::new();
+        fixture_files(&relocated.0, &relocated.0, &mut relocated_before);
+        let mut report = Vec::new();
+        assert!(!stage_claims(&relocated.0, &stage, &mut report).unwrap());
+        let report = String::from_utf8(report).unwrap();
+        assert!(
+            report.contains("Lootr block entity in a custom dimension"),
+            "{report}"
+        );
+        assert!(
+            report.contains("1 unsupported Lootr entity record(s)"),
+            "{report}"
+        );
+        assert!(
+            report.contains("review") && report.contains("matched=1 blocked=2"),
+            "{report}"
+        );
+        assert!(!build_region_overlay(&relocated.0, &destination, &overlay, io::sink()).unwrap());
+        assert!(!stage.exists() && !overlay.exists());
+        let mut relocated_after = BTreeMap::new();
+        fixture_files(&relocated.0, &relocated.0, &mut relocated_after);
+        assert_eq!(relocated_before, relocated_after);
+        println!("The real unclaimed Java Lootr minecart blocked both kinds of export.");
+        println!("The same real bytes at nested custom-dimension addresses blocked both exports.");
+        return;
+    }
+    let upgraded = Scratch::new();
+    for (name, bytes) in &before {
+        let dest = upgraded.0.join(name);
+        fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        fs::write(dest, bytes).unwrap();
+    }
+    let result = std::process::Command::new(std::env::var_os("LOOTR_FIXTURE_DATAFIXER").unwrap())
+        .arg(&upgraded.0)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    println!("{}", String::from_utf8_lossy(&result.stdout));
+
+    let mut fixed = BTreeMap::new();
+    fixture_files(&upgraded.0, &upgraded.0, &mut fixed);
+    let scratch = Scratch::new();
+    let output = scratch.0.join("overlay");
+    let mut report = Vec::new();
+    let completed = build_region_overlay(&source, &upgraded.0, &output, &mut report);
+    assert_eq!(completed, Ok(true), "{}", String::from_utf8_lossy(&report));
+    assert_eq!(overlay_manifest::verify(&upgraded.0, &output), Ok(1));
+
+    // Leave the real source and checked destination alone. In a scratch
+    // copy, use Java-written packed terrain from the genuine holder's chunk
+    // but omit the block-entity list in an extra nested dimension region.
+    let orphan = Scratch::new();
+    for (name, bytes) in &before {
+        let dest = orphan.0.join(name);
+        fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        fs::write(dest, bytes).unwrap();
+    }
+    let (source_region, source_index) = region::address(dimension, pos).unwrap();
+    let mut orphan_chunk = region::Region::open(&source, &source.join(&source_region))
+        .unwrap()
+        .chunk_version(source_index, VERSION)
+        .unwrap();
+    let Tag::Compound(fields) = &mut orphan_chunk else {
+        unreachable!()
+    };
+    assert!(fields.remove(&"block_entities".into()).is_some());
+    let orphan_path = orphan
+        .0
+        .join("dimensions/lootr_qa/missing/holder/region")
+        .join(source_region.file_name().unwrap());
+    write_region_at(
+        &orphan_path,
+        orphan_chunk,
+        [pos[0].div_euclid(16), pos[2].div_euclid(16)],
+    );
+    let mut orphan_before = BTreeMap::new();
+    fixture_files(&orphan.0, &orphan.0, &mut orphan_before);
+    let orphan_stage = scratch.0.join("orphan.lootr-stage");
+    let orphan_overlay = scratch.0.join("orphan-overlay");
+    let mut report = Vec::new();
+    let allowed = stage_claims(&orphan.0, &orphan_stage, &mut report);
+    let report = String::from_utf8(report).unwrap();
+    assert_eq!(allowed, Ok(false), "{report}");
+    assert!(
+        report.contains(&format!(
+            "Lootr block state at {pos:?} has no Lootr block entity"
+        )),
+        "{report}"
+    );
+    assert!(report.contains("matched=1 blocked=1"), "{report}");
+    assert!(!build_region_overlay(&orphan.0, &upgraded.0, &orphan_overlay, io::sink()).unwrap());
+    assert!(!orphan_stage.exists() && !orphan_overlay.exists());
+    let mut orphan_after = BTreeMap::new();
+    fixture_files(&orphan.0, &orphan.0, &mut orphan_after);
+    assert_eq!(orphan_before, orphan_after);
+    println!(
+        "Java-written packed terrain with a missing Lootr block-entity list blocked both exports."
+    );
+
+    let (region, index) = region::upgraded_address(dimension, pos).unwrap();
+    assert_eq!(
+        region::upgraded_address(dimension, neighbor).unwrap(),
+        (region.clone(), index)
+    );
+    let read = |root: &Path| {
+        region::Region::open(&root.canonicalize().unwrap(), &root.join(&region))
+            .unwrap()
+            .chunk_version(index, horizon_core::version::DATA_VERSION)
+            .unwrap()
+    };
+    let original = read(&upgraded.0);
+    // Use the authentic generated fixture, but change a saved claim only in
+    // its temporary DataFixer copy. Its region and clock are intentionally
+    // untouched so this cannot pass merely because those fingerprints match.
+    let java_id = uuid(block_entity(&original, pos).unwrap().get("LootrId")).unwrap();
+    let claim_path = upgraded
+        .0
+        .join(format!("data/lootr/{}.dat", uuid_key(java_id)));
+    let checked_claim = fs::read(&claim_path).unwrap();
+    fs::write(&claim_path, [&checked_claim[..], &[0]].concat()).unwrap();
+    let refused = scratch.0.join("refused-sidecars");
+    assert!(
+        build_region_overlay(&source, &upgraded.0, &refused, io::sink())
+            .unwrap_err()
+            .contains("different Lootr sidecars")
+    );
+    assert!(
+        fixture_copy::create(&upgraded.0, &output, &refused)
+            .unwrap_err()
+            .contains("sidecars differ")
+    );
+    assert!(!refused.exists());
+    fs::write(&claim_path, checked_claim).unwrap();
+    assert_eq!(overlay_manifest::verify(&upgraded.0, &output), Ok(1));
+
+    let patched = read(&output);
+    let state_before = block_state::at(&original, pos).unwrap();
+    let state_after = block_state::at(&patched, pos).unwrap();
+    assert_eq!(string(state_after, "id").unwrap(), kind);
+    let properties = state_after.get("properties").unwrap();
+    assert_eq!(string(properties, "facing").unwrap(), facing);
+    if kind == "lootr:lootr_barrel" {
+        let before = state_before.get("properties").unwrap();
+        assert!(
+            before.get("open").is_some(),
+            "Java barrel should have saved its open property"
+        );
+        assert!(
+            properties.get("open").is_none(),
+            "Horizon barrel must omit the Java open property"
+        );
+    } else {
+        assert_eq!(
+            state_after, state_before,
+            "overlay changed the durable block state"
+        );
+    }
+    if let Some(waterlogged) = chest_waterlogged {
+        assert_eq!(string(properties, "type").unwrap(), "single");
+        assert_eq!(string(properties, "waterlogged").unwrap(), waterlogged);
+    }
+    let entity = block_entity(&patched, pos).unwrap();
+    assert_eq!(string(entity, "id").unwrap(), "lootr:personal_loot");
+    assert_eq!(string(entity, "lootr_table").unwrap(), table);
+    assert_eq!(entity.get("lootr_table_seed"), Some(&Tag::Long(SEED)));
+    assert!(entity.get("Items").is_none());
+    if with_timers {
+        let original_holder = block_entity(&original, pos).unwrap();
+        let id = uuid(original_holder.get("LootrId")).unwrap();
+        let source_clock = fixture_game_time(&source);
+        let destination_clock = fixture_game_time(&upgraded.0);
+        let refresh = upstream_fixture_deadline(&source, "refresh", id) - source_clock;
+        let decay = upstream_fixture_deadline(&source, "decay", id) - source_clock;
+        assert!(
+            (1..=1200).contains(&refresh),
+            "expected future refresh, got {refresh}"
+        );
+        assert!(decay <= 0, "expected a due decay, got {decay}");
+        assert_eq!(
+            entity.get("lootr_refresh_at"),
+            Some(&Tag::Long(destination_clock + refresh))
+        );
+        assert_eq!(
+            entity.get("lootr_decay_at"),
+            Some(&Tag::Long(destination_clock))
+        );
+    } else {
+        assert!(entity.get("lootr_refresh_at").is_none());
+        assert!(entity.get("lootr_decay_at").is_none());
+    }
+    let Tag::Compound(fields) = entity else {
+        panic!("expected migrated block entity");
+    };
+    assert_eq!(
+        fields
+            .keys()
+            .filter(|key| key.to_string_lossy().starts_with("lootr_player_"))
+            .count(),
+        2
+    );
+    assert_eq!(
+        entity.get("lootr_title"),
+        (!extra_stacks.is_empty())
+            .then(|| text("Supply cache — Δ"))
+            .as_ref()
+    );
+    assert_eq!(entity.get(&empty), Some(&Tag::Compound(Compound::new())));
+    let past = format!("{:032x}", owner_id("LOOTR_FIXTURE_HISTORIC"));
+    let visual = format!("{:032x}", owner_id("LOOTR_FIXTURE_VISUAL"));
+    assert_eq!(
+        entity.get(&format!("lootr_opened_{past}")),
+        Some(&Tag::Byte(1))
+    );
+    assert!(entity.get(&format!("lootr_player_{past}")).is_none());
+    assert!(entity.get(&format!("lootr_opened_{visual}")).is_none());
+    let Some(Tag::Compound(items)) = entity.get(&stocked) else {
+        panic!("missing second claim");
+    };
+    assert_eq!(items.len(), 3 + extra_stacks.len());
+    for (offset, &(id, count)) in extra_stacks.iter().enumerate() {
+        let slot = (10 + offset).to_string();
+        let stack = items.get(&slot.as_str().into()).unwrap();
+        if id == "minecraft:iron_pickaxe" {
+            let mut without_name = stack.clone();
+            let Some(Tag::Compound(components)) = without_name.get_mut("components") else {
+                panic!("missing iron pickaxe components");
+            };
+            let name = components.remove(&"minecraft:custom_name".into()).unwrap();
+            let literal = text("Rail survey — Δ");
+            assert!(
+                name == literal || name == Tag::compound([("text", literal)]),
+                "saved iron pickaxe name: {name:?}",
+            );
+            assert_eq!(
+                without_name,
+                Tag::compound([
+                    ("id", text(id)),
+                    ("count", Tag::Int(count)),
+                    (
+                        "components",
+                        Tag::compound([
+                            ("minecraft:damage", Tag::Int(249)),
+                            (
+                                "minecraft:enchantments",
+                                Tag::compound([("minecraft:efficiency", Tag::Int(2))])
+                            ),
+                            (
+                                "minecraft:tooltip_display",
+                                Tag::compound([
+                                    ("hide_tooltip", Tag::Byte(0)),
+                                    (
+                                        "hidden_components",
+                                        Tag::List(vec![text("minecraft:enchantments")])
+                                    )
+                                ])
+                            ),
+                        ]),
+                    ),
+                ]),
+                "saved iron pickaxe at mineshaft slot {slot}"
+            );
+        } else {
+            assert_eq!(
+                stack,
+                &Tag::compound([("id", text(id)), ("count", Tag::Int(count))]),
+                "saved plain mineshaft slot {slot}",
+            );
+        }
+    }
+    let stack = items.get(&"7".into()).unwrap();
+    assert_eq!(string(stack, "id").unwrap(), "minecraft:diamond_pickaxe");
+    assert_eq!(int(stack, "count"), Ok(1));
+    let pickaxe_components = stack.get("components").unwrap();
+    assert_eq!(int(pickaxe_components, "minecraft:damage"), Ok(37));
+    assert_eq!(
+        pickaxe_components.get("minecraft:enchantments"),
+        Some(&Tag::compound([("minecraft:efficiency", Tag::Int(4))]))
+    );
+    assert_eq!(
+        pickaxe_components.get("minecraft:tooltip_display"),
+        Some(&Tag::compound([
+            ("hide_tooltip", Tag::Byte(0)),
+            (
+                "hidden_components",
+                Tag::List(vec![text("minecraft:enchantments")])
+            ),
+        ]))
+    );
+    let buckets = items.get(&"8".into()).unwrap();
+    assert_eq!(string(buckets, "id").unwrap(), "minecraft:bucket");
+    assert_eq!(int(buckets, "count"), Ok(16));
+    let book = items.get(&"9".into()).unwrap();
+    assert_eq!(string(book, "id").unwrap(), "minecraft:enchanted_book");
+    assert_eq!(int(book, "count"), Ok(1));
+    let components = book.get("components").unwrap();
+    assert_eq!(
+        components.get("minecraft:stored_enchantments"),
+        Some(&Tag::compound([("minecraft:efficiency", Tag::Int(3)),]))
+    );
+    assert_eq!(
+        components.get("minecraft:tooltip_display"),
+        Some(&Tag::compound([
+            ("hide_tooltip", Tag::Byte(0)),
+            (
+                "hidden_components",
+                Tag::List(vec![text("minecraft:stored_enchantments")])
+            ),
+        ]))
+    );
+    assert_eq!(
+        block_state::at(&patched, neighbor).unwrap(),
+        block_state::at(&original, neighbor).unwrap()
+    );
+    let ordinary = block_entity(&patched, neighbor).unwrap();
+    assert_eq!(ordinary, block_entity(&original, neighbor).unwrap());
+    let items = list(ordinary, "Items").unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(string(&items[0], "id").unwrap(), "minecraft:iron_ingot");
+    assert_eq!(int(&items[0], "count"), Ok(2));
+
+    let mut after = BTreeMap::new();
+    fixture_files(&source, &source, &mut after);
+    assert!(before == after, "overlay changed the Java input files");
+    after.clear();
+    fixture_files(&upgraded.0, &upgraded.0, &mut after);
+    assert!(fixed == after, "overlay changed the fixed input files");
+
+    // Materialize a third, never-opened copy for the live test. Publish no
+    // stale Java level.dat fallback, transient session lock, or second copy of
+    // the private claims in Java's saved-data files with the fixture.
+    let checked = PathBuf::from(std::env::var_os("LOOTR_FIXTURE_CHECKED_WORLD").unwrap());
+    assert_eq!(fixture_copy::create(&upgraded.0, &output, &checked), Ok(1));
+    fixed.remove(Path::new("level.dat_old"));
+    fixed.remove(Path::new("session.lock"));
+    let count = fixed.len();
+    fixed.retain(|name, _| !name.starts_with("data/lootr"));
+    assert!(
+        fixed.len() < count,
+        "expected a Java claim file in the upgraded input"
+    );
+    let replacement = fs::read(output.join(&region)).unwrap();
+    assert!(fixed.insert(region.clone(), replacement).is_some());
+    assert!(
+        overlay_manifest::verify(&checked, &output)
+            .unwrap_err()
+            .contains("sidecars differ"),
+        "an already-converted export cannot be the base for another overlay"
+    );
+    after.clear();
+    fixture_files(&checked, &checked, &mut after);
+    assert!(
+        fixed == after,
+        "live fixture did not match the checked overlay"
+    );
+    if with_timers {
+        let world_tag = read(&checked);
+        let holder =
+            block_entity(&world_tag, pos).expect("materialized fixture has migrated holder");
+        let (clock, refresh, decay) =
+            checked_fixture_timer_checkpoint(fixture_game_time(&checked), holder)
+                .expect("materialized fixture has its checked absolute deadlines");
+        println!("LOOTR_FIXTURE_TIMERS={clock},{refresh},{decay}");
+    }
+}
+
+#[test]
+fn stages_separate_owner_payloads_and_does_not_bake_in_the_source_clock() {
+    let world = staging_world(
+        vec![inventory(11, None), inventory(22, Some(vec![item(7)]))],
+        block("lootr:lootr_chest", ID, SEED),
+    );
+    let refresh = world.0.join("data/lootr/ticking/refresh/f0.dat");
+    let decay = world.0.join("data/lootr/ticking/decay/f0.dat");
+    gzip(
+        &refresh,
+        timer_file(
+            Some("f0"),
+            vec![timer_row(ID, Tag::Long(SOURCE_TIME + 250))],
+        ),
+    );
+    gzip(
+        &decay,
+        timer_file(Some("f0"), vec![timer_row(ID, Tag::Long(SOURCE_TIME - 3))]),
+    );
+    let files = [
+        world.0.join("level.dat"),
+        world.0.join(format!("data/lootr/{}.dat", uuid_key(ID))),
+        world.0.join("region/r.-1.-1.mca"),
+        refresh,
+        decay,
+    ];
+    let before = files.clone().map(|p| fs::read(p).unwrap());
+    let dest = Scratch::new();
+    let output = dest.0.join("fixture.lootr-stage");
+    let mut report = Vec::new();
+    assert!(stage_claims(&world.0, &output, &mut report).unwrap());
+    let log = String::from_utf8(report).unwrap();
+    assert!(!log.contains("diamond_pickaxe"), "{log}");
+    assert!(!log.contains("lootr_player_"), "{log}");
+    let contents = fs::read(&output).unwrap();
+    let stage = read_nbt(contents.as_slice()).unwrap();
+    assert_eq!(int(&stage, "format"), Ok(1));
+    assert_eq!(
+        string(&stage, "owner_keys").unwrap(),
+        "java_player_uuids_unverified"
+    );
+    let [record] = list(&stage, "containers").unwrap() else {
+        panic!("expected exactly the verified container");
+    };
+    assert_eq!(record.get("source_lootr_id"), Some(&tag_uuid(ID)));
+    assert_eq!(record.get("refresh_in"), Some(&Tag::Long(250)));
+    assert_eq!(record.get("decay_in"), Some(&Tag::Long(0)));
+    assert_eq!(string(record, "dimension").unwrap(), "minecraft:overworld");
+    assert!(
+        string(record, "state")
+            .unwrap()
+            .ends_with("waterlogged=true]")
+    );
+    let block = record.get("block_entity").unwrap();
+    assert_eq!(string(block, "id").unwrap(), "lootr:personal_loot");
+    assert_eq!(int(block, "x"), Ok(POS[0]));
+    assert_eq!(int(block, "y"), Ok(POS[1]));
+    assert_eq!(int(block, "z"), Ok(POS[2]));
+    assert_eq!(block.get("lootr_table"), Some(&text(TABLE)));
+    assert_eq!(block.get("lootr_table_seed"), Some(&Tag::Long(SEED)));
+    assert!(block.get("Items").is_none());
+    assert!(block.get("lootr_refresh_at").is_none());
+    for (id, expected_slots) in [(11, 0), (22, 1)] {
+        let key = format!("lootr_player_{id:032x}");
+        let Some(Tag::Compound(slots)) = block.get(&key) else {
+            panic!("owner is missing");
+        };
+        assert_eq!(slots.len(), expected_slots);
+    }
+    let stack = block
+        .get(&format!("lootr_player_{:032x}", 22))
+        .unwrap()
+        .get("7")
+        .unwrap();
+    assert_eq!(string(stack, "id").unwrap(), "minecraft:diamond_pickaxe");
+    assert_eq!(int(stack, "count"), Ok(1));
+    assert_eq!(
+        int(stack.get("components").unwrap(), "minecraft:damage"),
+        Ok(37)
+    );
+    assert!(stack.get("Slot").is_none());
+    assert!(stage_claims(&world.0, &output, io::sink()).is_err());
+    assert_eq!(fs::read(output).unwrap(), contents);
+    assert_eq!(files.map(|p| fs::read(p).unwrap()), before);
+}
+
+#[test]
+fn staging_refuses_unsafe_outputs_and_nonportable_item_metadata() {
+    let base = block("lootr:lootr_chest", ID, SEED);
+    let world = staging_world(vec![inventory(11, None)], base.clone());
+    let inside = world.0.join("fixture.lootr-stage");
+    assert!(stage_claims(&world.0, &inside, io::sink()).is_err());
+    assert!(!inside.exists());
+    let dest = Scratch::new();
+    let wrong_type = dest.0.join("fixture.dat");
+    assert!(stage_claims(&world.0, &wrong_type, io::sink()).is_err());
+    assert!(!wrong_type.exists());
+
+    let mut unsupported = item(7);
+    *unsupported.get_mut("components").unwrap() = Tag::compound([(
+        "minecraft:custom_name",
+        text(r#"{"text":"private name","color":"red"}"#),
+    )]);
+    let world = staging_world(vec![inventory(11, Some(vec![unsupported]))], base);
+    assert!(audit(&world.0, io::sink()).unwrap());
+    let output = dest.0.join("fixture.lootr-stage");
+    let mut log = Vec::new();
+    assert!(!stage_claims(&world.0, &output, &mut log).unwrap());
+    assert!(!output.exists());
+    let log = String::from_utf8(log).unwrap();
+    assert!(
+        log.contains("item name is not a supported Java literal"),
+        "{log}"
+    );
+    assert!(!log.contains("private name"), "{log}");
+}
+
+#[test]
+fn java_opener_history_is_not_a_claim_and_malformed_history_never_exports() {
+    let world = staging_world(
+        vec![inventory(11, None), inventory(22, Some(vec![item(7)]))],
+        block("lootr:lootr_chest", ID, SEED),
+    );
+    let source = world.0.join(format!("data/lootr/{}.dat", uuid_key(ID)));
+    let output = Scratch::new();
+    let mut original = saved(&world.0.canonicalize().unwrap(), &source).unwrap();
+    let patch = |root: &mut Tag, actual: Tag| {
+        let Some(Tag::Compound(data)) = root.get_mut("data") else {
+            unreachable!()
+        };
+        data.insert("actualOpeners".into(), actual);
+        data.insert("openers".into(), Tag::List(vec![tag_uuid(44)]));
+    };
+    patch(&mut original, Tag::List(vec![tag_uuid(11), tag_uuid(33)]));
+    gzip(&source, original.clone());
+    let staged = output.0.join("history.lootr-stage");
+    assert!(stage_claims(&world.0, &staged, io::sink()).unwrap());
+    let staged = read_nbt(File::open(staged).unwrap()).unwrap();
+    let records = list(&staged, "containers").unwrap();
+    let holder = records[0].get("block_entity").unwrap();
+    for id in [11, 33] {
+        assert_eq!(
+            holder.get(&format!("lootr_opened_{id:032x}")),
+            Some(&Tag::Byte(1))
+        );
+    }
+    for id in [22, 44] {
+        assert!(holder.get(&format!("lootr_opened_{id:032x}")).is_none());
+    }
+    assert!(holder.get(&format!("lootr_player_{:032x}", 33)).is_none());
+    assert_eq!(
+        holder.get(&format!("lootr_player_{:032x}", 11)),
+        Some(&Tag::Compound(Compound::new()))
+    );
+    for (index, invalid) in [
+        Tag::Int(1),
+        Tag::List(vec![Tag::IntArray(vec![1, 2, 3])]),
+        Tag::List(vec![tag_uuid(11), tag_uuid(11)]),
+        Tag::List((1..=4097).map(tag_uuid).collect()),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut input = original.clone();
+        patch(&mut input, invalid);
+        gzip(&source, input);
+        let path = output.0.join(format!("refused-{index}.lootr-stage"));
+        let mut report = Vec::new();
+        assert!(!stage_claims(&world.0, &path, &mut report).unwrap());
+        assert!(!path.exists());
+        assert!(
+            !String::from_utf8(report)
+                .unwrap()
+                .contains(&format!("{:032x}", 11))
+        );
+    }
+}
+
+#[test]
+fn staging_withholds_even_a_valid_record_if_reverse_validation_later_fails() {
+    let base = block("lootr:lootr_chest", ID, SEED);
+    let world = staging_world(vec![inventory(11, None)], base.clone());
+    write_region(
+        &world.0.join("DIM1/region/r.-1.-1.mca"),
+        chunk_tag(vec![base]),
+    );
+    let dest = Scratch::new();
+    let output = dest.0.join("fixture.lootr-stage");
+    let mut log = Vec::new();
+    assert!(!stage_claims(&world.0, &output, &mut log).unwrap());
+    assert!(!output.exists());
+    assert!(
+        String::from_utf8(log).unwrap().contains("MATCH"),
+        "the verified record alone was not enough"
+    );
+}
+
+#[test]
+fn detects_a_copied_container_without_counting_ordinary_storage() {
+    let world = Scratch::new();
+    let level = world.0.join("level.dat");
+    let claims = world.0.join(format!("data/lootr/{}.dat", uuid_key(ID)));
+    let overworld = world.0.join("region/r.-1.-1.mca");
+    let nether = world.0.join("DIM-1/region/r.-1.-1.mca");
+    gzip(&level, Tag::compound([("Data", level_data())]));
+    gzip(
+        &claims,
+        claim_file(vec![
+            inventory(11, None),
+            inventory(22, Some(vec![item(7)])),
+        ]),
+    );
+    let ordinary = Tag::compound([
+        ("id", text("minecraft:chest")),
+        ("x", Tag::Int(POS[0] - 1)),
+        ("y", Tag::Int(POS[1])),
+        ("z", Tag::Int(POS[2])),
+        ("Items", Tag::List(vec![item(2)])),
+    ]);
+    let lootr = block("lootr:lootr_chest", ID, SEED);
+    write_region(&overworld, chunk_tag(vec![lootr.clone()]));
+    write_region(&nether, chunk_tag(vec![ordinary.clone()]));
+    assert!(audit(&world.0, io::sink()).unwrap());
+    write_region(&nether, chunk_tag(vec![lootr, ordinary]));
+    let paths = [&level, &claims, &overworld, &nether];
+    let before = paths.map(|p| fs::read(p).unwrap());
+    let mut output = Vec::new();
+    assert!(!audit(&world.0, &mut output).unwrap());
+    assert_eq!(paths.map(|p| fs::read(p).unwrap()), before);
+    let output = String::from_utf8(output).unwrap();
+    assert!(output.contains("BLOCKED minecraft:the_nether [-17, 61, -1]: Lootr block entity has no verified Java claim"), "{output}");
+    assert!(output.contains("matched=1 blocked=1"), "{output}");
+    assert!(output.contains("2 chunk(s) read; 1 unmatched"), "{output}");
+    assert!(!output.contains("diamond_pickaxe"), "{output}");
+}
+
+#[test]
+fn discovers_unclaimed_and_already_ported_blocks_even_without_a_claim_directory() {
+    let world = Scratch::new();
+    gzip(
+        &world.0.join("level.dat"),
+        Tag::compound([("Data", level_data())]),
+    );
+    let old = block("lootr:lootr_chest", ID, SEED);
+    let mut ported = block("lootr:personal_loot", ID + 1, SEED);
+    // Keep both coordinates inside the same negative chunk.
+    *ported.get_mut("x").unwrap() = Tag::Int(POS[0] - 1);
+    let region = world.0.join("region/r.-1.-1.mca");
+    write_region(&region, chunk_tag(vec![old, ported]));
+    let before = fs::read(&region).unwrap();
+    let mut output = Vec::new();
+    assert!(!audit(&world.0, &mut output).unwrap());
+    assert!(!world.0.join("data").exists());
+    assert_eq!(fs::read(&region).unwrap(), before);
+    let output = String::from_utf8(output).unwrap();
+    assert!(
+        output.contains("[-17, 61, -1]: Lootr block entity has no verified Java claim"),
+        "{output}"
+    );
+    assert!(
+        output.contains("[-18, 61, -1]: already contains a Horizon Lootr payload"),
+        "{output}"
+    );
+    assert!(output.contains("matched=0 blocked=2"), "{output}");
+}
+
+#[test]
+fn refuses_overlapping_or_unreadable_chunks_outside_the_claim_lookup() {
+    let world = Scratch::new();
+    gzip(
+        &world.0.join("level.dat"),
+        Tag::compound([("Data", level_data())]),
+    );
+    let region = world.0.join("DIM1/region/r.-1.-1.mca");
+    write_region(&region, chunk_tag(vec![]));
+    let mut bytes = fs::read(&region).unwrap();
+    // Slot zero references the same sectors as the valid negative chunk.
+    bytes[..4].copy_from_slice(&[0, 0, 2, 1]);
+    fs::write(&region, &bytes).unwrap();
+    let mut output = Vec::new();
+    assert!(!audit(&world.0, &mut output).unwrap());
+    assert!(
+        String::from_utf8(output)
+            .unwrap()
+            .contains("overlapping region sectors")
+    );
+
+    bytes[..4].fill(0);
+    bytes[8196] = 130; // External-chunk compression flag, not scanned.
+    fs::write(&region, &bytes).unwrap();
+    let mut output = Vec::new();
+    assert!(!audit(&world.0, &mut output).unwrap());
+    assert!(
+        String::from_utf8(output)
+            .unwrap()
+            .contains("unsupported Anvil compression or external chunk")
+    );
+}
+
+#[test]
+fn rejects_ambiguous_timers_without_admitting_partial_bucket_data() {
+    use timers::{Kind, Timers};
+    let cases = [
+        (timer_file(Some("aa"), vec![]), "cachedName"),
+        (
+            timer_file(Some("f0"), vec![timer_row(1, Tag::Long(100))]),
+            "wrong bucket",
+        ),
+        (
+            timer_file(Some("f0"), vec![timer_row(ID, Tag::Long(-2))]),
+            "invalid timer deadline",
+        ),
+        (
+            timer_file(Some("f0"), vec![timer_row(ID, Tag::Int(100))]),
+            "invalid timer deadline",
+        ),
+        (
+            timer_file(Some("f0"), vec![timer_row(ID, Tag::Long(i64::MAX))]),
+            "exceed the Java range",
+        ),
+        (
+            timer_file(
+                Some("f0"),
+                vec![timer_row(ID, Tag::Long(100)), timer_row(ID, Tag::Long(-1))],
+            ),
+            "duplicate timer UUID",
+        ),
+    ];
+    let mut timers = Timers::default();
+    for (file, error) in cases {
+        assert!(
+            timers
+                .add(&file, Kind::Refresh, Some("f0"), &level_data())
+                .unwrap_err()
+                .contains(error)
+        );
+        assert_eq!(timers.unmatched_active(), 0);
+    }
+    let empty = Tag::compound([] as [(&str, Tag); 0]);
+    assert!(
+        timers
+            .add(
+                &timer_file(Some("f0"), vec![]),
+                Kind::Decay,
+                Some("f0"),
+                &empty
+            )
+            .unwrap_err()
+            .contains("Overworld Time")
+    );
+}
+
+#[test]
+fn empty_legacy_files_are_safe_but_live_legacy_records_are_not_mixed_in() {
+    use timers::{Kind, Timers};
+    let mut timers = Timers::default();
+    timers
+        .add(&timer_file(None, vec![]), Kind::Decay, None, &level_data())
+        .unwrap();
+    assert!(
+        timers
+            .add(
+                &timer_file(None, vec![timer_row(ID, Tag::Int(12))]),
+                Kind::Decay,
+                None,
+                &level_data()
+            )
+            .unwrap_err()
+            .contains("legacy timer records")
+    );
+    assert!(matches!(
+        Kind::identify(Path::new("Lootr-DecayData.dat")),
+        Some(Ok((Kind::Decay, None)))
+    ));
+    assert!(matches!(
+        Kind::identify(Path::new("ticking/refresh/f0.dat")),
+        Some(Ok((Kind::Refresh, Some("f0"))))
+    ));
+    assert!(matches!(
+        Kind::identify(Path::new("ticking/not_refresh/f0.dat")),
+        Some(Err(_))
+    ));
+}
+
+#[test]
+fn refuses_duplicate_owners_slots_wrong_version_and_wrong_key() {
+    let path = format!("{}.dat", uuid_key(ID));
+    for (rows, error) in [
+        (
+            vec![inventory(11, None), inventory(11, None)],
+            "duplicate private claim UUID",
+        ),
+        (
+            vec![inventory(11, Some(vec![item(4), item(4)]))],
+            "duplicate private slot",
+        ),
+        (
+            vec![inventory(11, Some(vec![item(27)]))],
+            "unsupported private slot",
+        ),
+    ] {
+        assert_eq!(
+            parse_claim(&claim_file(rows), Path::new(&path)).unwrap_err(),
+            error
+        );
+    }
+    let source = claim_file(vec![]);
+    assert!(
+        parse_claim(&source, Path::new("wrong.dat"))
+            .unwrap_err()
+            .contains("UUID")
+    );
+    let mut future = source;
+    *future.get_mut("DataVersion").unwrap() = Tag::Int(VERSION + 1);
+    assert!(
+        parse_claim(&future, Path::new(&path))
+            .unwrap_err()
+            .contains("not Java 1.21.1")
+    );
+}
+
+#[test]
+fn rejects_already_ported_or_stale_or_ambiguous_block_entities() {
+    let path = format!("{}.dat", uuid_key(ID));
+    let claim = parse_claim(&claim_file(vec![]), Path::new(&path)).unwrap();
+    let check = |rows, error: &str| {
+        assert!(
+            verify_block(&chunk_tag(rows), &claim)
+                .unwrap_err()
+                .contains(error)
+        )
+    };
+    check(vec![block("lootr:personal_loot", ID, SEED)], "already");
+    check(
+        vec![block("lootr:lootr_chest", ID + 1, SEED)],
+        "UUID mismatch",
+    );
+    check(
+        vec![block("lootr:lootr_chest", ID, SEED + 1)],
+        "seed mismatch",
+    );
+    check(
+        vec![block("lootr:lootr_chest", ID, SEED); 2],
+        "duplicate block entities",
+    );
+    check(vec![], "no block entity");
+    let mut shared = block("lootr:lootr_chest", ID, SEED);
+    let Tag::Compound(ref mut data) = shared else {
+        unreachable!()
+    };
+    data.insert("Items".into(), Tag::List(vec![item(0)]));
+    check(vec![shared], "shared items");
+}
+
+#[test]
+fn palette_uses_the_exact_cell_and_rejects_truncated_or_ambiguous_storage() {
+    let mut chunk = chunk_tag(vec![block("lootr:lootr_chest", ID, SEED)]);
+    let path = format!("{}.dat", uuid_key(ID));
+    let claim = parse_claim(&claim_file(vec![]), Path::new(&path)).unwrap();
+    let vanilla = state("minecraft:chest", &[("facing", "north")]);
+    let lootr = chest_state("lootr:lootr_chest", "single");
+    // Java 1.21.1 uses five bits for this palette and pads each 64-bit
+    // word. Use a negative chunk coordinate and a cell beyond word zero.
+    let mut palette = vec![vanilla.clone()];
+    palette.extend((1..16).map(|i| state(&format!("synthetic:block_{i}"), &[])));
+    palette.push(lootr);
+    // Local (x=15, y=13, z=15) is index 3583. With 12 entries per
+    // long, that is word 298 at bit 35. Assemble it independently of
+    // the production decoder to exercise Java's per-word padding.
+    let mut words = vec![0_i64; 342];
+    words[298] = 16 << 35;
+    let install =
+        |chunk: &mut Tag, sections| *chunk.get_mut("sections").unwrap() = Tag::List(sections);
+    let correct = section(palette.clone(), Some(words.clone()));
+    install(&mut chunk, vec![correct.clone()]);
+    assert!(
+        verify_block(&chunk, &claim)
+            .unwrap()
+            .ends_with("waterlogged=true]")
+    );
+
+    install(&mut chunk, vec![correct.clone(), correct]);
+    assert!(
+        verify_block(&chunk, &claim)
+            .unwrap_err()
+            .contains("duplicate block-state sections")
+    );
+    install(
+        &mut chunk,
+        vec![section(palette.clone(), Some(words[..1].to_vec()))],
+    );
+    assert!(
+        verify_block(&chunk, &claim)
+            .unwrap_err()
+            .contains("invalid block-state storage")
+    );
+    words[298] = 31 << 35;
+    install(&mut chunk, vec![section(palette, Some(words))]);
+    assert!(
+        verify_block(&chunk, &claim)
+            .unwrap_err()
+            .contains("outside palette")
+    );
+
+    // A stale block entity must not authorize conversion of ordinary storage.
+    install(&mut chunk, vec![section(vec![vanilla], None)]);
+    assert!(
+        verify_block(&chunk, &claim)
+            .unwrap_err()
+            .contains("block-state name")
+    );
+    install(
+        &mut chunk,
+        vec![section(
+            vec![chest_state("lootr:lootr_chest", "left")],
+            None,
+        )],
+    );
+    assert!(
+        verify_block(&chunk, &claim)
+            .unwrap_err()
+            .contains("paired Lootr chest")
+    );
+}
+
+#[test]
+fn maps_barrel_and_shulker_facing_without_carrying_a_transient_open_flag() {
+    let barrel = state(
+        "lootr:lootr_barrel",
+        &[("facing", "down"), ("open", "true")],
+    );
+    assert_eq!(
+        block_state::destination(&barrel, "lootr:lootr_barrel").unwrap(),
+        "lootr:lootr_barrel[facing=down]"
+    );
+    let shulker = state("lootr:lootr_shulker", &[("facing", "up")]);
+    assert_eq!(
+        block_state::destination(&shulker, "lootr:lootr_shulker").unwrap(),
+        "lootr:lootr_shulker[facing=up]"
+    );
+}

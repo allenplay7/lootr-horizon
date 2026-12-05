@@ -1,0 +1,175 @@
+package test.lootrfixture;
+
+import java.util.UUID;
+import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraft.class_1694;
+import net.minecraft.class_1275;
+import net.minecraft.class_1799;
+import net.minecraft.class_1802;
+import net.minecraft.class_1890;
+import net.minecraft.class_1893;
+import net.minecraft.class_2246;
+import net.minecraft.class_2350;
+import net.minecraft.class_2338;
+import net.minecraft.class_2561;
+import net.minecraft.class_2595;
+import net.minecraft.class_2741;
+import net.minecraft.class_2960;
+import net.minecraft.class_4516;
+import net.minecraft.class_5321;
+import net.minecraft.class_6302;
+import net.minecraft.class_7924;
+import net.minecraft.class_7923;
+import net.minecraft.class_8934;
+import net.minecraft.class_9304;
+import net.minecraft.class_9334;
+import noobanidus.mods.lootr.common.api.LootrAPI;
+import noobanidus.mods.lootr.common.api.data.NewTickingData;
+import noobanidus.mods.lootr.common.api.data.blockentity.ILootrBlockEntity;
+import noobanidus.mods.lootr.common.api.registry.LootrRegistry;
+import noobanidus.mods.lootr.common.entity.LootrChestMinecartEntity;
+
+/**
+ * Compiled against Fabric's 1.21.1 intermediary names, so no Gradle workspace
+ * or developer mapping build is required. Writes a disposable GameTest world.
+ */
+public final class JavaLootrFixture implements FabricGameTest {
+    @class_6302(method_35936 = FabricGameTest.EMPTY_STRUCTURE)
+    public void claims(class_4516 test) {
+        var pos = new class_2338(1, 2, 1);
+        var state = switch (System.getProperty("lootr.fixture.container", "chest")) {
+            case "chest" -> LootrRegistry.getChestBlock().method_9564();
+            case "trapped-chest" -> LootrRegistry.getTrappedChestBlock().method_9564()
+                .method_11657(class_2741.field_12481, class_2350.field_11034)
+                .method_11657(class_2741.field_12508, true);
+            case "barrel" -> LootrRegistry.getBarrelBlock().method_9564()
+                .method_11657(class_2741.field_12525, class_2350.field_11036)
+                .method_11657(class_2741.field_12537, true);
+            case "shulker" -> LootrRegistry.getShulkerBlock().method_9564()
+                .method_11657(class_2741.field_12525, class_2350.field_11034);
+            default -> throw new IllegalArgumentException("unknown fixture container kind");
+        };
+        test.method_35986(pos, state);
+        var blockEntity = test.method_36014(pos);
+        var holder = (ILootrBlockEntity)blockEntity;
+        var table = System.getProperty("lootr.fixture.table", "simple_dungeon");
+        var mineshaft = switch (table) {
+            case "simple_dungeon" -> false;
+            case "abandoned_mineshaft" -> true;
+            default -> throw new IllegalArgumentException("unknown fixture loot table");
+        };
+        ((class_8934)blockEntity).method_54867(class_5321.method_29179(class_7924.field_50079,
+            class_2960.method_60654("minecraft:chests/" + table)), -4000000000L);
+        if (mineshaft) {
+            var registry = test.method_35943().method_30349();
+            var named = blockEntity.method_38244(registry);
+            named.method_10582("CustomName", "{\"text\":\"Supply cache — Δ\"}");
+            blockEntity.method_58690(named, registry);
+            blockEntity.method_5431();
+            if (!"Supply cache — Δ".equals(((class_1275)blockEntity).method_5477().getString())) {
+                throw new IllegalStateException("Java Lootr container title was not set");
+            }
+        }
+        var data = LootrAPI.getData(holder);
+        var emptyOwner = UUID.fromString(System.getProperty("lootr.fixture.empty"));
+        var stockedOwner = UUID.fromString(System.getProperty("lootr.fixture.stocked"));
+        if (emptyOwner.equals(stockedOwner)) throw new IllegalArgumentException("fixture owners must differ");
+        var previousOpener = UUID.fromString(System.getProperty("lootr.fixture.historic"));
+        var visualOnly = UUID.fromString(System.getProperty("lootr.fixture.visual"));
+        if (emptyOwner.equals(previousOpener) || stockedOwner.equals(previousOpener)
+            || emptyOwner.equals(visualOnly) || stockedOwner.equals(visualOnly)) {
+            throw new IllegalArgumentException("fixture owners collide with history controls");
+        }
+        // Use Java Lootr to refresh a historical claim before seeding the
+        // two current ones. Only actual openers count for statistics.
+        data.createInventory(holder, previousOpener, (container, player, inventory) ->
+            inventory.method_5447(0, new class_1799(class_1802.field_8620)));
+        data.getActualOpeners().add(previousOpener);
+        data.refresh();
+        data.getVisualOpeners().add(visualOnly);
+        data.markChanged();
+        var emptied = data.createInventory(holder, emptyOwner, (container, player, inventory) ->
+            inventory.method_5447(0, new class_1799(class_1802.field_8620)));
+        emptied.method_5434(0, 1); // Remove the only item through the Lootr inventory API.
+        data.createInventory(holder, stockedOwner, (container, player, inventory) -> {
+            var efficiency = test.method_35943().method_30349().method_46762(class_7924.field_41265)
+                .method_46747(class_1893.field_9131);
+            var stack = new class_1799(class_1802.field_8377);
+            stack.method_7974(37);
+            var pickaxeEnchantments = new class_9304.class_9305(class_9304.field_49385);
+            pickaxeEnchantments.method_57547(efficiency, 4);
+            class_1890.method_57530(stack, pickaxeEnchantments.method_57549().method_58449(false));
+            inventory.method_5447(7, stack);
+            inventory.method_5447(8, new class_1799(class_1802.field_8550, 16));
+            var book = new class_1799(class_1802.field_8598);
+            var enchantments = new class_9304.class_9305(class_9304.field_49385);
+            enchantments.method_57547(efficiency, 3);
+            class_1890.method_57530(book, enchantments.method_57549().method_58449(false));
+            inventory.method_5447(9, book);
+            if (mineshaft) {
+                var extras = new String[]{"activator_rail", "detector_rail", "glow_berries",
+                    "iron_pickaxe", "lapis_lazuli", "powered_rail", "rail", "torch"};
+                for (int i = 0; i < extras.length; i++) {
+                    var id = class_2960.method_60654("minecraft:" + extras[i]);
+                    var item = class_7923.field_41178.method_10223(id);
+                    var count = extras[i].equals("iron_pickaxe") ? 1 : 64;
+                    var plain = new class_1799(item, count);
+                    if (plain.method_7960() || plain.method_7914() != count) {
+                        throw new IllegalStateException("unexpected source item or stack cap: " + id);
+                    }
+                    if (extras[i].equals("iron_pickaxe")) {
+                        if (plain.method_7936() != 250) {
+                            throw new IllegalStateException("unexpected source iron pickaxe durability");
+                        }
+                        plain.method_7974(249);
+                        plain.method_57379(class_9334.field_49631, class_2561.method_43470("Rail survey — Δ"));
+                        var wornEnchantments = new class_9304.class_9305(class_9304.field_49385);
+                        wornEnchantments.method_57547(efficiency, 2);
+                        class_1890.method_57530(plain, wornEnchantments.method_57549().method_58449(false));
+                    }
+                    inventory.method_5447(10 + i, plain);
+                }
+            }
+        });
+        var saved = test.method_36052(pos);
+        var withUnclaimedEntity = Boolean.getBoolean("lootr.fixture.unclaimed_entity");
+        if (withUnclaimedEntity) {
+            var world = test.method_35943();
+            // Keep both carts in the loaded chunk but above the GameTest structure,
+            // whose entities are removed when Java shuts down the test.
+            var cart = new LootrChestMinecartEntity(world,
+                saved.method_10263() + 0.5, saved.method_10264() + 16.0, saved.method_10260() + 0.5);
+            var ordinary = new class_1694(world,
+                saved.method_10263() + 0.5, saved.method_10264() + 18.0, saved.method_10260() + 0.5);
+            cart.method_5875(true);
+            ordinary.method_5875(true);
+            cart.method_7562(class_5321.method_29179(class_7924.field_50079,
+                class_2960.method_60654("minecraft:chests/" + table)), -4000000000L);
+            if (!world.method_8649(cart) || !world.method_8649(ordinary)) {
+                throw new IllegalStateException("could not add both disposable minecarts");
+            }
+            // Deliberately do not create a claim or call the personal inventory API on this entity.
+        }
+        // The next cell must be in the same chunk even at an arbitrary test origin.
+        var neighbor = new class_2338((saved.method_10263() & 15) == 15 ? 0 : 2, 2, 1);
+        test.method_35984(neighbor, class_2246.field_10034);
+        var ordinary = (class_2595)test.method_36014(neighbor);
+        ordinary.method_5447(3, new class_1799(class_1802.field_8620, 2));
+        var server = test.method_35943().method_8503();
+        if (Boolean.getBoolean("lootr.fixture.timers")) {
+            // Write the real upstream bucket format against the Overworld clock.
+            // A zero delay is a due record, not the -1 cleared-timer marker.
+            NewTickingData.getRefreshData().setCompletesIn(server, holder.getInfoUUID(), 1200);
+            NewTickingData.getDecayData().setCompletesIn(server, holder.getInfoUUID(), 0);
+        }
+        Runnable complete = () -> {
+            server.method_39218(true, true, true);
+            System.out.printf("LOOTR_FIXTURE_POS=%d,%d,%d%n",
+                saved.method_10263(), saved.method_10264(), saved.method_10260());
+            test.method_36036();
+        };
+        // Let the entity chunk finish its asynchronous load before asking Java to save it.
+        if (withUnclaimedEntity) test.method_36003(20, complete);
+        else complete.run();
+    }
+}

@@ -1,10 +1,12 @@
 use crate::api::{BlockEntityRef, Compound, Host, Identifier, ItemStack, ServerHost, Tag};
+use std::collections::BTreeSet;
 
 pub const TABLE: &str = "lootr_table";
 const TABLE_SEED: &str = "lootr_table_seed";
 pub const TITLE: &str = "lootr_title";
 pub const SLOTS: usize = 27;
 const PLAYER_PREFIX: &str = "lootr_player_";
+const CLAIM_PAGE_SIZE: usize = 8;
 
 pub fn table(data: &Compound, field: &str) -> Option<String> {
     let Tag::String(value) = data.get(&field.into())? else {
@@ -70,6 +72,50 @@ pub fn claimed_players(data: &Compound) -> usize {
 
 pub fn has_inventory(data: &Compound, player: u128) -> bool {
     data.contains_key(&player_key(player).as_str().into())
+}
+
+pub struct ClaimPage {
+    pub total: usize,
+    pub owners: Vec<u128>,
+    pub has_more: bool,
+}
+
+/// Enumerate saved claim keys without decoding a single inventory. Keep only
+/// the smallest page and one lookahead UUID, even for large or unordered saves.
+pub fn claim_page(data: &Compound, after: Option<u128>) -> ClaimPage {
+    let mut total = 0;
+    let mut owners = BTreeSet::new();
+    for (name, value) in data {
+        if !matches!(value, Tag::Compound(_)) {
+            continue;
+        }
+        let name = name.to_string_lossy();
+        let Some(id) = name.strip_prefix(PLAYER_PREFIX) else {
+            continue;
+        };
+        if id.len() != 32
+            || !id
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        {
+            continue;
+        }
+        let Ok(uuid) = u128::from_str_radix(id, 16) else {
+            continue;
+        };
+        total += 1;
+        if after.is_none_or(|cursor| uuid > cursor) {
+            owners.insert(uuid);
+            if owners.len() > CLAIM_PAGE_SIZE + 1 {
+                owners.pop_last();
+            }
+        }
+    }
+    ClaimPage {
+        total,
+        has_more: owners.len() > CLAIM_PAGE_SIZE,
+        owners: owners.into_iter().take(CLAIM_PAGE_SIZE).collect(),
+    }
 }
 
 fn decode(host: &dyn Host, inventory: &Compound) -> Result<Vec<Option<ItemStack>>, ()> {
@@ -147,6 +193,44 @@ pub fn replace(
 mod tests {
     use super::*;
     use crate::api::{prelude::ItemsHost, testing::FakeHost};
+
+    #[test]
+    fn claim_pages_are_bounded_sorted_read_only_and_skip_malformed_keys() {
+        let mut data = Compound::new();
+        for owner in (0..19).rev().chain([u128::MAX]) {
+            let mut slots = Compound::new();
+            if owner % 2 != 0 {
+                // Listing must not attempt to resolve or expose this payload.
+                slots.insert("0".into(), Tag::String("opaque fixture".into()));
+            }
+            data.insert(player_key(owner).as_str().into(), Tag::Compound(slots));
+        }
+        data.insert(player_key(20).as_str().into(), Tag::Int(1));
+        data.insert("lootr_player_bad".into(), Tag::Compound(Compound::new()));
+        data.insert(
+            "lootr_player_0000000000000000000000000000000A".into(),
+            Tag::Compound(Compound::new()),
+        );
+        data.insert(
+            "lootr_opened_00000000000000000000000000000015".into(),
+            Tag::Byte(1),
+        );
+        let saved = data.clone();
+
+        let first = claim_page(&data, None);
+        assert_eq!(first.total, 20);
+        assert_eq!(first.owners, (0..8).collect::<Vec<_>>());
+        assert!(first.has_more);
+        let next = claim_page(&data, first.owners.last().copied());
+        assert_eq!(next.total, 20);
+        assert_eq!(next.owners, (8..16).collect::<Vec<_>>());
+        assert!(next.has_more);
+        let last = claim_page(&data, next.owners.last().copied());
+        assert_eq!(last.owners, [16, 17, 18, u128::MAX]);
+        assert!(!last.has_more);
+        assert!(claim_page(&data, Some(u128::MAX)).owners.is_empty());
+        assert_eq!(data, saved);
+    }
 
     #[test]
     fn detaching_pending_loot_keeps_unrelated_fields_and_backup_for_restore() {

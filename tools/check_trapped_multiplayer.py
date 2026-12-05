@@ -85,11 +85,12 @@ def windows_host_process(endpoint, *, expected_process="horizon-client"):
         raise FixtureError("Cannot identify the Horizon process owning the Windows loopback listener") from exc
 
 
-def record_run(host, guest, world, previous, read_process=None):
+def record_run(host, guest, world, previous, read_process=None, *, case=None):
+    case = run_case if case is None else case
     if read_process is None:
         if previous is not None and "windows_host_process" in previous:
             raise FixtureError("Run both phases of Windows restart verification on Windows")
-        return run_case(host, guest, world, previous)
+        return case(host, guest, world, previous)
     process = process_record(read_process())
     if previous is not None:
         prior = process_record(previous.get("windows_host_process"))
@@ -98,7 +99,7 @@ def record_run(host, guest, world, previous, read_process=None):
             raise FixtureError("The initial report has no valid Windows host observation time")
         if process == prior or process["created"] <= observed:
             raise FixtureError("The Horizon host must be started after the initial report")
-    report = run_case(host, guest, world, previous)
+    report = case(host, guest, world, previous)
     if process_record(read_process()) != process:
         raise FixtureError("The Windows host process changed during the fixture")
     observed = FILETIME_UNIX_EPOCH + time.time_ns() // 100

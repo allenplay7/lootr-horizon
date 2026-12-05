@@ -917,7 +917,7 @@ fn staged_title_must_remain_the_same_literal_after_upgrade() {
     let output = scratch.0.join("valid");
     assert!(build_region_overlay(&source.0, &dest.0, &output, io::sink()).unwrap());
     let (region_path, index) = region::upgraded_address("minecraft:overworld", POS).unwrap();
-    let patched = region::Region::open(&output, &output.join(region_path))
+    let patched = region::Region::open(&output.canonicalize().unwrap(), &output.join(region_path))
         .unwrap()
         .chunk_version(index, horizon_core::version::DATA_VERSION)
         .unwrap();

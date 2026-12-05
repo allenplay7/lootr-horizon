@@ -64,6 +64,15 @@ power_comparators = true
 
 An enabled timer starts when the container is opened and saves its deadline with the container. Loaded Lootr block entities check their deadlines each server tick; an unloaded one catches up when its chunk loads. Refresh clears the container's old personal inventories so everyone can roll again and closes any open loot menus. Its next deadline starts on the next open. Decay removes the container without dropping its private loot and takes precedence if both timers expire. Changing a duration applies to subsequently scheduled deadlines. A value of zero disables its timer.
 
+To restrict new automatic timers, set `refresh_all = false` or `decay_all = false`.
+With the global setting off, any match in that timer's `*_dimensions`,
+`*_loot_tables`, or `*_modids` list starts the timer on open. For example,
+`refresh_dimensions = minecraft:the_nether` only selects Nether holders
+when the other refresh lists are empty. Use comma-separated IDs for
+dimensions and tables, and bare table namespaces for `*_modids`. Changing
+selectors does not cancel existing deadlines or restrict operator schedules.
+Existing configs without these options keep the global behavior.
+
 An opening player sees a private action-bar notice when a timer is within `timer_notify_ticks` (600 ticks by default, about 30 seconds at full tick rate). If both qualify, the nearer deadline is shown, with decay breaking ties. An expiry processed by the open action also gives private feedback. Tick-driven expiry stays silent. Set `timer_notify_ticks = 0` to silence notices without changing the timers.
 
 Players do not need operator permissions to use `/lootr notices` to check their preference, `/lootr notices false` to mute their own timer notices, or `/lootr notices true` to restore them. The preference belongs to that player in this world's save. It does not change anyone else's notices, the server's notice limits, loot, or timer deadlines.

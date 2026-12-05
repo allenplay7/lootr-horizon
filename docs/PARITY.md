@@ -32,6 +32,8 @@ Player claims are saved in the Lootr block entity under player-specific keys. Th
 
 An ordinary vanilla container is unaffected until it converts on a player's first eligible open. A container that has already unpacked its loot table remains vanilla and retains its normal automation behavior. Breaking a converted block discards its private contents. The published v0.4.3 drop tables use an older condition format and can yield no container on 26.3. The [break fixture](QA-TRAPPED-MULTIPLAYER.md#restart-and-check-for-duplication) checks the corrected tables for exactly one empty vanilla container and no private loot.
 
+During first conversion the menu is deferred briefly so the client can learn the new block state. A subsequent main-hand click on another block supersedes that deferred menu. It does not undo the conversion, and it must not open the old target or claim its items. See the [two-click disposable check](QA-PRIVATE-ADVANCEMENTS.md#verify-that-a-newer-vanilla-click-keeps-its-menu).
+
 ## Integration checks
 
 - Native Horizon redstone check: opening a converted trapped chest lights an adjacent lamp; closing the menu or resetting it turns the lamp off. A comparator beside the chest powers with the default setting and remains off with `power_comparators = false`.

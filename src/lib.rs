@@ -313,6 +313,16 @@ struct Lootr {
 }
 
 impl Lootr {
+    fn supersede_pending_open(&self, uuid: u128, level: LevelRef, pos: [i32; 3]) {
+        let mut pending = self.pending.lock().unwrap();
+        if pending
+            .get(&uuid)
+            .is_some_and(|(queued, _)| queued.level != level || queued.pos != pos)
+        {
+            pending.remove(&uuid);
+        }
+    }
+
     fn close_container_menus(
         &self,
         host: &mut dyn ServerHost,
@@ -757,21 +767,28 @@ impl Hooks for Lootr {
             return Flow::Continue;
         };
         let click = event.click;
-        if click.hand != Hand::Main || *event.use_block == api::TriState::False {
+        if click.hand != Hand::Main {
             return Flow::Continue;
         }
         let Some(player) = host.player(click.player) else {
             return Flow::Continue;
         };
+        let Some(level) = player.level(host) else {
+            return Flow::Continue;
+        };
+        let pos = click.pos;
+        // The short conversion delay is for the original click only. A
+        // newer target supersedes it even when Lootr leaves that use to
+        // vanilla or to another mod. Never roll the old claim afterward.
+        self.supersede_pending_open(click.player, level, pos);
+        if *event.use_block == api::TriState::False {
+            return Flow::Continue;
+        }
         if player.is_spectator(host) != Some(false)
             || player.is_secondary_use_active(host) != Some(false)
         {
             return Flow::Continue;
         }
-        let Some(level) = player.level(host) else {
-            return Flow::Continue;
-        };
-        let pos = click.pos;
         let Some(block) = level.block(host, pos) else {
             return Flow::Continue;
         };
@@ -2137,6 +2154,37 @@ mod trapped_redstone_tests {
                 container,
             },
         );
+    }
+
+    #[test]
+    fn a_new_block_target_supersedes_only_that_players_deferred_open() {
+        let mut host = FakeHost::new();
+        let mut nether = FakeHost::new();
+        nether.level = FakeLevel::new("minecraft:the_nether");
+        let chest = container(&mut host, POS);
+        let nether_chest = container(&mut nether, POS);
+        let lootr = Lootr::default();
+        lootr
+            .pending
+            .lock()
+            .unwrap()
+            .extend([(1, (chest, 42)), (2, (chest, 43))]);
+
+        // Retrying the same target leaves its original deadline unchanged.
+        lootr.supersede_pending_open(1, chest.level, POS);
+        assert_eq!(lootr.pending.lock().unwrap().get(&1), Some(&(chest, 42)));
+
+        // A different block does not need to belong to Lootr. A second
+        // player at the same target keeps their own queued interaction.
+        lootr.supersede_pending_open(1, chest.level, [11, 64, -2]);
+        assert_eq!(
+            *lootr.pending.lock().unwrap(),
+            HashMap::from([(2, (chest, 43))])
+        );
+
+        // Equal coordinates in a different dimension are not the same target.
+        lootr.supersede_pending_open(2, nether_chest.level, POS);
+        assert!(lootr.pending.lock().unwrap().is_empty());
     }
 
     #[test]

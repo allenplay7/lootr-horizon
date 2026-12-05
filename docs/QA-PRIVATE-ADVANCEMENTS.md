@@ -286,3 +286,35 @@ Use the [conversion fix in PR #35](https://github.com/allenplay7/lootr-horizon/p
 3. Have B open a distinct ordinary barrel with a manually inserted diamond. It must stay vanilla and cannot add a Lootr statistic point. Let A open six more distinct pending chests. At nine, neither player has the 10-open advancement. At ten, only A has it. The host and guest's inventories must not gain a reward.
 4. Save, stop the host process, and reconnect the same identities. Confirm the saved-chunk arming marker before expecting no further shared rolls. Check scores of 10 and 4, the earlier awards, the signed metadata, and both players' original claims. Let the guest reopen a spent claim, then disconnect with the menu open. They must gain no item and the host must get just one last-close sound. The ordinary stock and original hopper item must be unchanged.
 5. Repeat from a **copy** of a separate v0.4.3 disposable save with one retained claim and one spent claim. The first successful reopen can earn the matching type advancement, but neither old claim may add a distinct-open point or reroll. A genuinely new claim in the upgraded save should add one. Verify no changes to the ordinary inventory or counts beyond the items explicitly taken.
+## Verify that a newer vanilla click keeps its menu
+
+Use a new disposable LAN world with the pinned Horizon 26.3 build. Give two
+nearby, separate vanilla chests different deterministic data-pack tables. Set
+the first table to one emerald and leave it convertible. Set the second to one
+diamond and add its table ID to `loot_table_blacklist`. Use Survival and empty
+inventories. On the remote guest, stand within normal range of both chests
+without anything between the player and either target.
+
+Launch the remote client with `HORIZON_TICK_SCRIPT` set to a new path such
+as `input.json`. In a setup with the emerald chest at `9 150 9`, the diamond
+chest at `12 150 9` and the guest at `11.5 150 11.5`, send the two actions
+on consecutive client ticks. The `stop` line clears only the automation's
+pending wait for the first reply so the second action can run. Write the JSON,
+create its sibling `input.go`, and wait for the matching name in `input.done`.
+
+```json
+{"name":"two-block-clicks","ticks":12,"steps":{"1":["interact 9 150 9"],"2":["stop","interact 12 150 9"]}}
+```
+
+The second block must remain vanilla with exactly one diamond and no pending
+table. That table consumption proves the later click reached the host. After
+the conversion delay, the guest must still see the diamond menu. The first
+block should have its original signed table seed but no guest claim or
+first-open credit. Neither player should receive an item from these clicks.
+
+Close the vanilla menu and explicitly open the first chest. The guest takes
+one emerald. The other player must still have their own untouched emerald
+in that chest. Save and fully restart the host, then reconnect both players.
+The guest still has one emerald, their claim stays empty, the host's claim
+remains stocked and the ordinary chest still shows one diamond. There must be
+no loose items.

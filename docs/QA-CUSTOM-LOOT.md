@@ -47,3 +47,19 @@ The drop hook uses the removed block entity when the host provides its
 snapshot. Explosion drops on this Horizon pin do not supply a block-entity
 snapshot, so they do not gain a recovered title. Lootr never spawns a
 replacement drop to compensate for missing data or another mod's drop rules.
+
+### Check shulker lid clearance
+
+In a disposable LAN world, put a solid block immediately east of an east-facing
+pending vanilla shulker and another above an up-facing one. Click from an
+unobstructed side. Neither box should open or convert, and both pending tables
+and signed seeds should remain. Remove the blockers and verify that either box
+converts with its original facing. A slab whose occupied half lies outside the
+lid sweep must not obstruct an up-facing box.
+
+After a private shulker has one claim, put the blocker back and let the other
+player try to open it. No menu or guest claim should appear. Save and restart
+with the blocker in place, then repeat the blocked attempt. Remove the blocker
+and let the guest take their one item. The host's stock remains unchanged and
+the guest's spent claim stays empty. An ordinary stocked box or chest must
+remain shared, and no private item should spill.

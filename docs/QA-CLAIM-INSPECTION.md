@@ -74,17 +74,24 @@ level 0 before opening menus, even if a refusal check fails. It then verifies th
 still gets no item and the guest gets exactly one independent emerald.
 Both players open the ordinary chest together. When the host takes its one
 diamond, the guest's view must become empty too.
+Start with no dropped items near the fixture. The driver also checks for
+loose items at the end of each phase, since one extra drop would not
+necessarily change either player's inventory.
 
 Disconnect the guest to the title screen and fully restart the host
 process. Reopen the same world, use the same profiles, and open LAN with
 no guest connected. Run the same command with a different `--report` and
 `--after-restart C:\Fixtures\op-first.json`. Use a fresh first-phase report
-that includes the two permission levels. Both personal claims must still
+that includes the two permission levels and, on Windows, the host process
+receipt. Both personal claims must still
 be depleted, each player must still own one emerald, and the ordinary
 chest must be empty with its one diamond held by the host.
 
-Record the actual process restart and installed package checksum separately.
-The driver does not automate those steps, the operator's
+On Windows, the driver checks that the process owning the Horizon
+loopback endpoint started after the initial report. A same-process world
+reload is not a pass. The driver does not stop or start Horizon. On other
+platforms record the restart separately. Record the installed package
+checksum separately on all platforms. The driver does not automate the operator's
 intentional reset at the end of the manual case, or the prepare/area fixtures
 below. Its CI tests use modeled replies, not game clients.
 

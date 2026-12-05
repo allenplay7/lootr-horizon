@@ -90,6 +90,15 @@ public final class JavaLootrFixture implements FabricGameTest {
                     if (plain.method_7960() || plain.method_7914() != count) {
                         throw new IllegalStateException("unexpected source item or stack cap: " + id);
                     }
+                    if (extras[i].equals("iron_pickaxe")) {
+                        if (plain.method_7936() != 250) {
+                            throw new IllegalStateException("unexpected source iron pickaxe durability");
+                        }
+                        plain.method_7974(249);
+                        var wornEnchantments = new class_9304.class_9305(class_9304.field_49385);
+                        wornEnchantments.method_57547(efficiency, 2);
+                        class_1890.method_57530(plain, wornEnchantments.method_57549().method_58449(false));
+                    }
                     inventory.method_5447(10 + i, plain);
                 }
             }

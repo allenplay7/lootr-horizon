@@ -1240,15 +1240,6 @@ fn mineshaft_items_do_not_admit_custom_components_or_26_3_only_loot() {
         ]);
         assert!(stage::portable_stack(&item).is_err(), "{id}");
     }
-    let worn_iron_tool = Tag::compound([
-        ("id", text("minecraft:iron_pickaxe")),
-        ("count", Tag::Int(1)),
-        (
-            "components",
-            Tag::compound([("minecraft:damage", Tag::Int(1))]),
-        ),
-    ]);
-    assert!(stage::portable_stack(&worn_iron_tool).is_err());
     let new_disc = Tag::compound([
         ("id", text("minecraft:music_disc_bounce")),
         ("count", Tag::Int(1)),
@@ -1340,6 +1331,38 @@ fn java_pickaxe(levels: Tag, tooltip: Tag, damage: Tag) -> Tag {
     ])
 }
 
+fn java_iron_pickaxe(levels: Tag, tooltip: Tag, damage: Tag) -> Tag {
+    let mut item = java_pickaxe(levels, tooltip, damage);
+    *item.get_mut("id").unwrap() = text("minecraft:iron_pickaxe");
+    item
+}
+
+#[test]
+fn iron_pickaxe_keeps_hidden_vanilla_enchantments_and_uses_its_own_durability() {
+    let levels = Tag::compound([("minecraft:efficiency", Tag::Int(2))]);
+    let sample = |damage| java_iron_pickaxe(levels.clone(), Tag::Byte(0), damage);
+    let stack = stage::portable_stack(&sample(Tag::Int(249))).unwrap();
+    let patch = stack.get("components").unwrap();
+    assert_eq!(patch.get("minecraft:damage"), Some(&Tag::Int(249)));
+    assert_eq!(patch.get("minecraft:enchantments"), Some(&levels));
+    assert_eq!(
+        patch.get("minecraft:tooltip_display"),
+        Some(&Tag::compound([
+            ("hide_tooltip", Tag::Byte(0)),
+            (
+                "hidden_components",
+                Tag::List(vec![text("minecraft:enchantments")])
+            ),
+        ]))
+    );
+    for bad in [Tag::Int(-1), Tag::Int(250), Tag::Int(1560), Tag::Short(249)] {
+        assert!(stage::portable_stack(&sample(bad)).is_err());
+    }
+    let mut stacked = sample(Tag::Int(1));
+    *stacked.get_mut("count").unwrap() = Tag::Int(2);
+    assert!(stage::portable_stack(&stacked).is_err());
+}
+
 #[test]
 fn pickaxe_conversion_keeps_damage_and_valid_enchantments_only() {
     let levels = Tag::compound([
@@ -1422,6 +1445,17 @@ fn pinned_offline_datafix_checks_portable_item_shapes() {
             Tag::Int(1560),
         ),
     );
+    for tooltip in [0, 1] {
+        let iron = java_iron_pickaxe(
+            Tag::compound([("minecraft:efficiency", Tag::Int(2))]),
+            Tag::Byte(tooltip),
+            Tag::Int(249),
+        );
+        samples.insert(
+            format!("iron_pickaxe_tooltip_{tooltip}").as_str().into(),
+            iron,
+        );
+    }
     let wrong_item_enchant = java_pickaxe(
         Tag::compound([("minecraft:sharpness", Tag::Int(1))]),
         Tag::Byte(1),
@@ -1876,11 +1910,42 @@ fn upstream_java_gametest_then_lootr_overlay() {
     for (offset, &(id, count)) in extra_stacks.iter().enumerate() {
         let slot = (10 + offset).to_string();
         let stack = items.get(&slot.as_str().into()).unwrap();
-        assert_eq!(
-            stack,
-            &Tag::compound([("id", text(id)), ("count", Tag::Int(count))]),
-            "saved plain mineshaft slot {slot}",
-        );
+        if id == "minecraft:iron_pickaxe" {
+            assert_eq!(
+                stack,
+                &Tag::compound([
+                    ("id", text(id)),
+                    ("count", Tag::Int(count)),
+                    (
+                        "components",
+                        Tag::compound([
+                            ("minecraft:damage", Tag::Int(249)),
+                            (
+                                "minecraft:enchantments",
+                                Tag::compound([("minecraft:efficiency", Tag::Int(2))])
+                            ),
+                            (
+                                "minecraft:tooltip_display",
+                                Tag::compound([
+                                    ("hide_tooltip", Tag::Byte(0)),
+                                    (
+                                        "hidden_components",
+                                        Tag::List(vec![text("minecraft:enchantments")])
+                                    )
+                                ])
+                            ),
+                        ]),
+                    ),
+                ]),
+                "saved iron pickaxe at mineshaft slot {slot}"
+            );
+        } else {
+            assert_eq!(
+                stack,
+                &Tag::compound([("id", text(id)), ("count", Tag::Int(count))]),
+                "saved plain mineshaft slot {slot}",
+            );
+        }
     }
     let stack = items.get(&"7".into()).unwrap();
     assert_eq!(string(stack, "id").unwrap(), "minecraft:diamond_pickaxe");

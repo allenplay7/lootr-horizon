@@ -55,6 +55,7 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
 const ENCHANTED_BOOK: &str = "minecraft:enchanted_book";
 const STORED_ENCHANTMENTS: &str = "minecraft:stored_enchantments";
 const DIAMOND_PICKAXE: &str = "minecraft:diamond_pickaxe";
+const IRON_PICKAXE: &str = "minecraft:iron_pickaxe";
 const APPLIED_ENCHANTMENTS: &str = "minecraft:enchantments";
 const PICKAXE_ENCHANTMENT_LIMITS: &[(&str, i32)] = &[
     ("efficiency", 5),
@@ -301,10 +302,17 @@ pub(super) fn portable_stack(item: &Tag) -> Result<Tag> {
             return Err("invalid item component patch".into());
         };
         if !patch.is_empty() {
-            if id != DIAMOND_PICKAXE {
-                return Err("item components need host data-fixing".into());
-            }
-            stack.insert("components".into(), migrate_pickaxe_components(patch)?);
+            // These vanilla item defaults agree in Java 1.21.1 and Horizon 26.3.
+            // A damage value at or beyond the durability would describe a broken tool.
+            let durability = match id.as_str() {
+                DIAMOND_PICKAXE => 1561,
+                IRON_PICKAXE => 250,
+                _ => return Err("item components need host data-fixing".into()),
+            };
+            stack.insert(
+                "components".into(),
+                migrate_pickaxe_components(patch, durability)?,
+            );
         }
     }
     Ok(Tag::Compound(stack))
@@ -323,11 +331,12 @@ fn migrate_book_components(patch: Option<&Tag>) -> Result<Tag> {
     migrate_enchantments(stored, STORED_ENCHANTMENTS, BOOK_ENCHANTMENT_LIMITS).map(Tag::Compound)
 }
 
-fn migrate_pickaxe_components(patch: &Compound) -> Result<Tag> {
+fn migrate_pickaxe_components(patch: &Compound, durability: i32) -> Result<Tag> {
     let mut converted = Compound::new();
     for (key, value) in patch {
         match key.to_string_lossy().as_str() {
-            "minecraft:damage" if matches!(value, Tag::Int(0..=1560)) => {
+            "minecraft:damage" if matches!(value, Tag::Int(damage) if (0..durability).contains(damage)) =>
+            {
                 converted.insert(key.clone(), value.clone());
             }
             APPLIED_ENCHANTMENTS => {

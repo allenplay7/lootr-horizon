@@ -64,25 +64,24 @@ values remain offsets until a writer can rebase them on destination time.
 
 Staging accepts the plain items from the 1.21.1 `simple_dungeon` and
 `abandoned_mineshaft` loot tables, standard enchanted books, plain emeralds
-and diamonds, and diamond pickaxes
-with optional damage and vanilla enchantments. Item-specific
-stack limits must agree with the Java 1.21.1 and 26.3 defaults. Out-of-range
+and diamonds, and iron and diamond pickaxes with optional damage and vanilla
+enchantments. Item-specific stack limits must agree with the Java 1.21.1 and
+26.3 defaults. Out-of-range
 counts, named or custom block payloads, other items, and unsupported component
 patches are refused even if the read-only audit can count them. Any refusal
 blocks the entire output. For a standard enchanted book, the tool verifies
 built-in enchantment IDs and level limits, converts Java's nested `levels`
 map to the 26.3 format, and preserves a hidden enchantment tooltip through
 the 26.3 tooltip component. It refuses custom names, other book components,
-custom enchantments, or out-of-range levels. For a diamond pickaxe it keeps
-the damage, checks the enchantment IDs and levels against the two vanilla
-registries, and preserves hidden applied enchantments separately from a
-book's stored enchantments. It refuses fortune with silk touch, other tool
+custom enchantments, or out-of-range levels. For iron and diamond pickaxes
+it keeps damage below each tool’s durability (250 and 1561), checks
+enchantment IDs and levels against the two vanilla registries, and preserves
+hidden applied enchantments separately from a book's stored enchantments. It refuses fortune with silk touch, other tool
 types, and additional pickaxe components such as names and repair cost.
 The offline item test checks the allowed plain items and visible and hidden
-books and diamond pickaxes against the pinned DataFixer. Only component-free
-iron pickaxes are accepted. A sharpness diamond pickaxe is a negative
-control. The DataFixer translates its fields, but the migration still refuses
-it. The 26.3-only Bounce disc is not part of the Java 1.21.1 allowlist.
+books and both pickaxe types against the pinned DataFixer. A diamond pickaxe
+with Sharpness is a negative control. The DataFixer translates its fields,
+but the migration still refuses it. The 26.3-only Bounce disc is not part of the Java 1.21.1 allowlist.
 
 ## Build replacement regions for a controlled fixture
 
@@ -296,7 +295,7 @@ mineshaft loot or minecart conversion.
 | 10 | Activator rail | 64 |
 | 11 | Detector rail | 64 |
 | 12 | Glow berries | 64 |
-| 13 | Unmodified iron pickaxe | 1 |
+| 13 | Iron pickaxe at damage 249 with Efficiency II and its enchantment tooltip hidden | 1 |
 | 14 | Lapis lazuli | 64 |
 | 15 | Powered rail | 64 |
 | 16 | Rail | 64 |
@@ -333,23 +332,25 @@ on the pinned host revision. Start with refresh and decay disabled. Read
 needed. The steps below use the default chest. For a different kind, repeat
 the same menu and restart checks on a fresh export of that container. If
 `loot_table` is `minecraft:chests/abandoned_mineshaft`, apply each stocked
-inventory check to the eight extra slots above as well.
+inventory check to the eight extra slots above as well. Check the iron
+pickaxe’s exact damage, Efficiency II and hidden enchantment tooltip both in
+the private menu and in its owner’s inventory after withdrawal and restart.
 
 1. Open the migrated chest as each owner. The depleted owner sees an empty
    menu. The other owner sees one diamond pickaxe with damage 37 and
    Efficiency IV in slot 7, 16 empty buckets in slot 8, and one Efficiency
-   III book in slot 9. Both enchantment tooltips are hidden. Leave all three
-   stacks in place for the first restart. The ordinary chest is shared and contains
-   two iron ingots in slot 3.
+   III book in slot 9. Both enchantment tooltips are hidden. Leave all the
+   private stacks in place for the first restart. The ordinary chest is
+   shared and contains two iron ingots in slot 3.
 2. Save and restart. Reopen both menus with the same identities and check
-   that the empty menu and the stocked menu remain separate. Move all three stacks
-   into their owner's inventory and check that the other player's menu stays
+   that the empty menu and the stocked menu remain separate. Move all private
+   stacks into their owner's inventory and check that the other player's menu stays
    empty. Move one iron ingot as one player and verify that the other sees
    the remaining shared ingot.
 3. Save and restart again. Both Lootr menus stay empty even after reopening.
-   The stocked player's inventory contains exactly one pickaxe, 16 buckets,
-   and one enchanted book,
-   and the ordinary chest still contains its one remaining iron ingot.
+   The stocked player's inventory has one diamond pickaxe, 16 buckets, and one
+   enchanted book, plus the eight exact stacks in the mineshaft variant. The
+   ordinary chest still contains its one remaining iron ingot.
 
 The export and these expected results do not substitute for running those
 checks on two installed Horizon clients.

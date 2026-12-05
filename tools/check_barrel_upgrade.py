@@ -75,9 +75,11 @@ def observe(host, guest, world, guest_name, phase):
     host_id = player_uuid(host, "@s")
     guest_id = None
     if guest:
-        state = guest("status")
-        expect(state.get("screen") == SCREENS[phase][1], "Wrong guest screen for this checkpoint")
-        remote = state.get("server")
+        # The old status summary can still report "playing" during a LAN
+        # client's container screen. The lightweight state is authoritative
+        # for the menu. The status summary supplies only the connection identity.
+        expect(guest("state").get("screen") == SCREENS[phase][1], "Wrong guest screen for this checkpoint")
+        remote = guest("status").get("server")
         port = lan.get("port")
         expect(isinstance(remote, dict) and type(port) is int and 1 <= port <= 65535
                and remote.get("address") in {f"127.0.0.1:{port}", f"[::1]:{port}"}

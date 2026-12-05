@@ -52,8 +52,10 @@ class CheckBarrelUpgradeTests(unittest.TestCase):
         return {"chat": [label + value]}
 
     def guest(self, action, *args):
+        if action == "state":
+            return {"screen": self.guest_screen}
         if action == "status":
-            return {"screen": self.guest_screen, "server": {"address": self.guest_address,
+            return {"screen": "playing", "server": {"address": self.guest_address,
                     "name": self.guest_name, "loaded": True}}
         if action == "inventory":
             return {"counts": self.guest_inventory}

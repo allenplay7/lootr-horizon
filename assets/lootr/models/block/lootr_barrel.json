@@ -3,7 +3,8 @@
   "textures": {
     "particle": "minecraft:block/barrel_side",
     "wood": "minecraft:block/barrel_side",
-    "latch": "minecraft:block/gold_block"
+    "latch": "minecraft:block/gold_block",
+    "front": "#wood"
   },
   "elements": [
     {
@@ -27,7 +28,7 @@
           "cullface": "up"
         },
         "north": {
-          "texture": "#wood",
+          "texture": "#front",
           "cullface": "north"
         },
         "south": {

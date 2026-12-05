@@ -1,9 +1,10 @@
 use mod_api as api;
 
 use api::{
-    BlockEntityRef, BlockUpdateFlags, Flow, Hand, Hooks, HostSide, HostTransaction,
-    InteractionResult, ItemStack, LevelRef, MenuClickedEvent, MenuClosedEvent, MenuReplace,
-    PlayerRef, Registrar, RegistrationContext, RightClickBlockEvent, ServerHost, Tag, Text,
+    BlockEntityRef, BlockUpdateFlags, Flow, Hand, Hooks, HostBlockStates, HostSide,
+    HostTransaction, InteractionResult, ItemStack, LevelRef, MenuClickedEvent, MenuClosedEvent,
+    MenuReplace, PlayerRef, Registrar, RegistrationContext, RightClickBlockEvent, ServerHost, Tag,
+    Text,
 };
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -220,6 +221,43 @@ struct Session {
 
 type MenuSessions = Arc<Mutex<HashMap<u128, Session>>>;
 type ChangedViewers = (Container, Option<Edge>);
+type BarrelVisuals = Arc<Mutex<Vec<Container>>>;
+
+fn barrel_visual_change(block: &str, open: &str, occupied: bool) -> Option<&'static str> {
+    match (block, open, occupied) {
+        (BARREL, "false", true) => Some("true"),
+        (BARREL, "true", false) => Some("false"),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn barrel_appearance_tracks_occupancy_without_touching_vanilla_or_unknown_states() {
+    assert_eq!(barrel_visual_change(BARREL, "false", true), Some("true"));
+    assert_eq!(barrel_visual_change(BARREL, "true", false), Some("false"));
+    assert_eq!(barrel_visual_change(BARREL, "false", false), None);
+    assert_eq!(barrel_visual_change(BARREL, "true", true), None);
+    assert_eq!(barrel_visual_change(BARREL, "missing", true), None);
+    assert_eq!(
+        barrel_visual_change("minecraft:barrel", "false", true),
+        None
+    );
+    assert_eq!(barrel_visual_change(CHEST, "true", false), None);
+}
+
+fn barrel_visual_target(
+    host: &dyn ServerHost,
+    menus: &MenuSessions,
+    barrel: Container,
+) -> Option<&'static str> {
+    let block = barrel.level.block(host, barrel.pos)?.id(host);
+    if block != BARREL {
+        return None;
+    }
+    let open = barrel.level.block_property(host, barrel.pos, "open")?;
+    barrel_visual_change(&block, &open, occupied(&menus.lock().unwrap(), barrel))
+}
 
 fn occupied(menus: &HashMap<u128, Session>, container: Container) -> bool {
     menus.values().any(|session| session.container == container)
@@ -402,6 +440,7 @@ fn close_menus_at(
 }
 
 struct TimerPart {
+    barrel_visuals: BarrelVisuals,
     settings: Arc<Mutex<Settings>>,
     menus: MenuSessions,
     sounds: container_sounds::Queue,
@@ -432,6 +471,20 @@ impl api::BlockEntityPart for TimerPart {
         let settings = self.settings.lock().unwrap().clone();
         let power_changed = settings.sync_comparator_power(&mut event.entity.nbt);
         let visit = settings.visit(&mut event.entity.nbt, now, false);
+        // Reconcile saved public barrel state, including after a crash or a chunk unload.
+        // Do not set the state while the host has temporarily taken the entity out to tick it.
+        if !matches!(visit, Visit::Decayed)
+            && let Some(entity) = host.block_entity_identity(level, event.pos)
+        {
+            let barrel = Container {
+                entity,
+                level,
+                pos: event.pos,
+            };
+            if barrel_visual_target(host, &self.menus, barrel).is_some() {
+                self.barrel_visuals.lock().unwrap().push(barrel);
+            }
+        }
         // Wake comparators through Horizon's output-signal update. Merely
         // changing an analog hook's answer does not queue an evaluation.
         if power_changed
@@ -459,6 +512,7 @@ impl api::BlockEntityPart for TimerPart {
 
 #[derive(Default)]
 struct Lootr {
+    barrel_visuals: BarrelVisuals,
     menus: MenuSessions,
     sounds: container_sounds::Queue,
     pending: Mutex<HashMap<u128, (Container, i64)>>,
@@ -467,6 +521,29 @@ struct Lootr {
 }
 
 impl Lootr {
+    fn flush_barrel_visuals(&self, host: &mut dyn ServerHost, level: LevelRef) {
+        let ready: Vec<_> = self
+            .barrel_visuals
+            .lock()
+            .unwrap()
+            .extract_if(.., |barrel| barrel.level == level)
+            .collect();
+        for barrel in ready {
+            // A queued position can be broken, replaced or closed before this hook.
+            if host.block_entity_identity(level, barrel.pos) != Some(barrel.entity) {
+                continue;
+            }
+            let Some(open) = barrel_visual_target(host, &self.menus, barrel) else {
+                continue;
+            };
+            if let Some(state) = level.block_state(host, barrel.pos)
+                && let Ok(state) = state.with(&host.block_states(), "open", open)
+            {
+                let _ = level.set_block(host, barrel.pos, state, BlockUpdateFlags::CLIENTS);
+            }
+        }
+    }
+
     fn close_unreachable_menus(&self, host: &mut dyn ServerHost, level: LevelRef) {
         let viewers: Vec<_> = self
             .menus
@@ -612,6 +689,7 @@ impl Hooks for Lootr {
             .block_entity_part(
                 &kind,
                 TimerPart {
+                    barrel_visuals: Arc::clone(&self.barrel_visuals),
                     settings: Arc::clone(&self.settings),
                     menus: Arc::clone(&self.menus),
                     sounds: Arc::clone(&self.sounds),
@@ -1048,6 +1126,7 @@ impl Hooks for Lootr {
                 self.open_for(host, player, container);
             }
         }
+        self.flush_barrel_visuals(host, level);
         container_sounds::flush(host, &self.sounds, level);
     }
 
@@ -1165,6 +1244,10 @@ impl Hooks for Lootr {
     }
 
     fn level_unload(&self, _: &mut dyn ServerHost, event: &mut api::LevelUnloadEvent<'_>) {
+        self.barrel_visuals
+            .lock()
+            .unwrap()
+            .retain(|barrel| barrel.level.dimension_id() != event.dimension);
         self.sounds
             .lock()
             .unwrap()

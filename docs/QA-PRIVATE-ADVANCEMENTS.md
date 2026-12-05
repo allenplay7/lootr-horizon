@@ -318,3 +318,28 @@ in that chest. Save and fully restart the host, then reconnect both players.
 The guest still has one emerald, their claim stays empty, the host's claim
 remains stocked and the ordinary chest still shows one diamond. There must be
 no loose items.
+
+### Check the occupied barrel appearance
+
+Use two distinct players in a disposable LAN world. Set an east-facing vanilla
+barrel with the fixture's pending emerald table and a signed seed. Put another
+ordinary barrel with one diamond nearby.
+
+1. Open the pending barrel with the host. It should convert without changing
+   facing or seed. Both clients should receive `open=true` on the Lootr
+   barrel and show its open front.
+2. Open it with the guest. Give only the guest their one emerald, then close
+   the host's menu. Both clients should still see `open=true`. Disconnect
+   the guest while still viewing. The host should now see `open=false`.
+3. Save, stop the host process, and restart the same fixture. Reconnect the
+   guest and check that the barrel starts closed, opens with the empty
+   guest claim, and closes again. The host's original emerald must still
+   be saved in their own claim. Neither opening nor closing spills items.
+4. Open and close the stocked vanilla barrel. It should use its ordinary
+   barrel state and retain its one shared diamond. Repeat the Lootr checks
+   on a disposable copy of a v0.4.3 world. A barrel saved before the `open`
+   property existed must start closed and retain its prior seed and claims.
+
+The barrel's appearance represents current viewer presence only. It neither
+displays nor persists an owner's claim history. It changes the barrel's front
+model, not the lid collision shape or inventory.

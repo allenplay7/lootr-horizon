@@ -127,6 +127,8 @@ version = "0.1.0"
 dependencies = [
  "flate2",
  "horizon-core",
+ "serde",
+ "serde_json",
  "sha2",
 ]
 

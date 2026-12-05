@@ -113,12 +113,54 @@ pub(super) const BOOK_ENCHANTMENT_LIMITS: &[(&str, i32)] = &[
     ("wind_burst", 3),
 ];
 
-pub(super) fn validate_block(block: &Tag) -> Result<()> {
+const TITLE: &str = "lootr_title";
+const MAX_TITLE_JSON_UNITS: usize = 4096;
+const MAX_TITLE_UNITS: usize = 256;
+
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum LiteralTitle {
+    String(String),
+    Object(LiteralText),
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LiteralText {
+    text: String,
+}
+
+/// An unchecked display component must not collapse into plain text. The
+/// pinned offline DataFixer preserves the Java JSON on the Lootr block ID.
+fn literal_title(value: &Tag) -> Result<String> {
+    let refuse = || "container title is not a supported Java literal".to_owned();
+    let Tag::String(json) = value else {
+        return Err(refuse());
+    };
+    if json.0.len() > MAX_TITLE_JSON_UNITS {
+        return Err(refuse());
+    }
+    let json = json.to_string().map_err(|_| refuse())?;
+    let title = match serde_json::from_str(&json).map_err(|_| refuse())? {
+        LiteralTitle::String(title) | LiteralTitle::Object(LiteralText { text: title }) => title,
+    };
+    if title.encode_utf16().count() > MAX_TITLE_UNITS || title.chars().any(char::is_control) {
+        return Err(refuse());
+    }
+    Ok(title)
+}
+
+pub(super) fn validate_block(block: &Tag) -> Result<Option<String>> {
     let Tag::Compound(fields) = block else {
         return Err("invalid source block entity".into());
     };
+    let mut title = None;
     for (key, value) in fields {
         let accepted = match key.to_string_lossy().as_str() {
+            "CustomName" => {
+                title = Some(literal_title(value)?);
+                true
+            }
             "id" | "x" | "y" | "z" | "LootrId" | "LootTable" | "LootTableSeed" | "Items" => true,
             "keepPacked"
             | "LootrHasBeenOpened"
@@ -132,7 +174,19 @@ pub(super) fn validate_block(block: &Tag) -> Result<()> {
             return Err("block metadata needs a destination mapping before staging".into());
         }
     }
-    Ok(())
+    Ok(title)
+}
+
+pub(super) fn verify_title(payload: &Tag, title: Option<&str>) -> Result<()> {
+    match (payload.get(TITLE), title) {
+        (None, None) => Ok(()),
+        (Some(Tag::String(staged)), Some(upgraded))
+            if staged.0.iter().copied().eq(upgraded.encode_utf16()) =>
+        {
+            Ok(())
+        }
+        _ => Err("destination container title differs from the verified source".into()),
+    }
 }
 
 #[derive(Default)]
@@ -152,6 +206,7 @@ impl Stage {
         root: &Tag,
         claim: &Claim,
         state: &str,
+        title: Option<&str>,
         deadlines: &[(Kind, i64)],
     ) -> Result<()> {
         let [owners, _, stacks] = claim.counts;
@@ -174,6 +229,9 @@ impl Stage {
             ),
             ("lootr_table_seed".into(), Tag::Long(claim.seed)),
         ]);
+        if let Some(title) = title {
+            payload.insert(TITLE.into(), Tag::String(title.into()));
+        }
         for row in list(data, "inventories")? {
             let id = uuid(row.get("uuid"))?;
             let chest = row.get("chest").ok_or("missing Java inventory")?;

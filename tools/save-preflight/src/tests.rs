@@ -880,6 +880,92 @@ fn overlay_verifies_exact_base_and_refuses_stale_replayed_or_damaged_inputs() {
 }
 
 #[test]
+fn staged_title_must_remain_the_same_literal_after_upgrade() {
+    let named = |title: Tag| {
+        let Tag::Compound(mut holder) = block("lootr:lootr_chest", ID, SEED) else {
+            unreachable!()
+        };
+        holder.insert("CustomName".into(), title);
+        Tag::Compound(holder)
+    };
+    let source_title = "Supply cache — Δ";
+    let source_holder = named(text(r#"{"text":"Supply cache — Δ"}"#));
+    let source = staging_world(
+        vec![inventory(11, None), inventory(22, Some(vec![item(7)]))],
+        source_holder,
+    );
+    let scratch = Scratch::new();
+
+    for (label, holder) in [
+        ("missing", block("lootr:lootr_chest", ID, SEED)),
+        ("changed", named(text(r#"{"text":"Other cache"}"#))),
+        (
+            "styled",
+            named(text(r#"{"text":"Supply cache — Δ","color":"gold"}"#)),
+        ),
+    ] {
+        let dest = upgraded_world(vec![holder], 1230);
+        copy_java_sidecars(&source.0, &dest.0);
+        let output = scratch.0.join(label);
+        let error = build_region_overlay(&source.0, &dest.0, &output, io::sink()).unwrap_err();
+        assert!(error.contains("container title"), "{label}: {error}");
+        assert!(!output.exists(), "{label}");
+    }
+
+    let dest = upgraded_world(vec![named(text(r#""Supply cache — \u0394""#))], 1230);
+    copy_java_sidecars(&source.0, &dest.0);
+    let output = scratch.0.join("valid");
+    assert!(build_region_overlay(&source.0, &dest.0, &output, io::sink()).unwrap());
+    let (region_path, index) = region::upgraded_address("minecraft:overworld", POS).unwrap();
+    let patched = region::Region::open(&output, &output.join(region_path))
+        .unwrap()
+        .chunk_version(index, horizon_core::version::DATA_VERSION)
+        .unwrap();
+    let entity = block_entity(&patched, POS).unwrap();
+    assert_eq!(entity.get("lootr_title"), Some(&text(source_title)));
+    assert!(entity.get("CustomName").is_none());
+}
+
+#[test]
+fn structured_or_ambiguous_java_names_are_not_flattened() {
+    use horizon_core::nbt::JavaString;
+    for json in [
+        r#"{"text":"original","text":"override"}"#,
+        r#"{"text":"plain","extra":[]}"#,
+        r#"{"text":"plain","bold":true}"#,
+        r#"{"translate":"container.chest"}"#,
+        r#"{"selector":"@s"}"#,
+        r#"{"text":7}"#,
+        r#"["two","parts"]"#,
+        r#""line\nbreak""#,
+        r#"not json"#,
+    ] {
+        let Tag::Compound(mut holder) = block("lootr:lootr_chest", ID, SEED) else {
+            unreachable!()
+        };
+        holder.insert("CustomName".into(), text(json));
+        assert!(
+            stage::validate_block(&Tag::Compound(holder)).is_err(),
+            "{json}"
+        );
+    }
+    let Tag::Compound(mut holder) = block("lootr:lootr_chest", ID, SEED) else {
+        unreachable!()
+    };
+    holder.insert("CustomName".into(), Tag::String(JavaString(vec![0xd800])));
+    assert!(stage::validate_block(&Tag::Compound(holder.clone())).is_err());
+    let too_long = format!("\"{}\"", "Δ".repeat(257));
+    holder.insert("CustomName".into(), text(&too_long));
+    let world = staging_world(vec![inventory(11, None)], Tag::Compound(holder));
+    let scratch = Scratch::new();
+    let output = scratch.0.join("named.lootr-stage");
+    let mut report = Vec::new();
+    assert!(!stage_claims(&world.0, &output, &mut report).unwrap());
+    assert!(!output.exists());
+    assert!(!String::from_utf8_lossy(&report).contains('Δ'));
+}
+
+#[test]
 fn overlay_rejects_changed_claims_and_timer_paths_before_writing_a_new_world() {
     let holder = block("lootr:lootr_chest", ID, SEED);
     let source = staging_world(
@@ -1901,6 +1987,12 @@ fn upstream_java_gametest_then_lootr_overlay() {
             .filter(|key| key.to_string_lossy().starts_with("lootr_player_"))
             .count(),
         2
+    );
+    assert_eq!(
+        entity.get("lootr_title"),
+        (!extra_stacks.is_empty())
+            .then(|| text("Supply cache — Δ"))
+            .as_ref()
     );
     assert_eq!(entity.get(&empty), Some(&Tag::Compound(Compound::new())));
     let Some(Tag::Compound(items)) = entity.get(&stocked) else {

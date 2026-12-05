@@ -3,6 +3,7 @@ package test.lootrfixture;
 import java.util.UUID;
 import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
 import net.minecraft.class_1694;
+import net.minecraft.class_1275;
 import net.minecraft.class_1799;
 import net.minecraft.class_1802;
 import net.minecraft.class_1890;
@@ -57,6 +58,16 @@ public final class JavaLootrFixture implements FabricGameTest {
         };
         ((class_8934)blockEntity).method_54867(class_5321.method_29179(class_7924.field_50079,
             class_2960.method_60654("minecraft:chests/" + table)), -4000000000L);
+        if (mineshaft) {
+            var registry = test.method_35943().method_30349();
+            var named = blockEntity.method_38244(registry);
+            named.method_10582("CustomName", "{\"text\":\"Supply cache — Δ\"}");
+            blockEntity.method_58690(named, registry);
+            blockEntity.method_5431();
+            if (!"Supply cache — Δ".equals(((class_1275)blockEntity).method_5477().getString())) {
+                throw new IllegalStateException("Java Lootr container title was not set");
+            }
+        }
         var data = LootrAPI.getData(holder);
         var emptyOwner = UUID.fromString(System.getProperty("lootr.fixture.empty"));
         var stockedOwner = UUID.fromString(System.getProperty("lootr.fixture.stocked"));

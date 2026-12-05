@@ -335,13 +335,15 @@ fn audit_with(
             let claim = parse_claim(&root, relative)?;
             let chunk = region::locate(&world, &claim)?;
             let state = verify_block(&chunk, &claim)?;
-            if stage.is_some() {
-                stage::validate_block(block_entity(&chunk, claim.pos)?)?;
-            }
-            Ok((claim, state, root))
+            let title = if stage.is_some() {
+                stage::validate_block(block_entity(&chunk, claim.pos)?)?
+            } else {
+                None
+            };
+            Ok((claim, state, root, title))
         });
         match report {
-            Ok((c, state, root)) => {
+            Ok((c, state, root, title)) => {
                 matched += 1;
                 matches.insert((c.dimension.clone(), c.pos, c.id));
                 let deadlines: Vec<_> = timers.take_for(c.id).collect();
@@ -358,7 +360,8 @@ fn audit_with(
                 }
                 writeln!(out).map_err(io_err)?;
                 if let Some(destination) = stage.as_deref_mut()
-                    && let Err(reason) = destination.add(&root, &c, &state, &deadlines)
+                    && let Err(reason) =
+                        destination.add(&root, &c, &state, title.as_deref(), &deadlines)
                 {
                     blocked += 1;
                     writeln!(out, "BLOCKED {}: {reason}", relative.display()).map_err(io_err)?;

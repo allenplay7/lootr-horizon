@@ -67,7 +67,7 @@ Staging accepts the plain items from the 1.21.1 `simple_dungeon` and
 and diamonds, and iron and diamond pickaxes with optional damage and vanilla
 enchantments. Item-specific stack limits must agree with the Java 1.21.1 and
 26.3 defaults. Out-of-range
-counts, named or custom block payloads, other items, and unsupported component
+counts, unsupported custom block payloads, other items, and unsupported component
 patches are refused even if the read-only audit can count them. Any refusal
 blocks the entire output. For a standard enchanted book, the tool verifies
 built-in enchantment IDs and level limits, converts Java's nested `levels`
@@ -82,6 +82,15 @@ The offline item test checks the allowed plain items and visible and hidden
 books and both pickaxe types against the pinned DataFixer. A diamond pickaxe
 with Sharpness is a negative control. The DataFixer translates its fields,
 but the migration still refuses it. The 26.3-only Bounce disc is not part of the Java 1.21.1 allowlist.
+
+A Java container's plain literal `CustomName` can be kept as the Horizon
+private-menu title. The Java field must be a valid JSON string or an object
+with only one string `text` field. Translation keys, styling, extra
+components, duplicate fields, nontext values, control characters and
+names over 256 UTF-16 units are refused. The upgraded copy must still
+carry the same literal title. An absent, changed or unsupported title
+does not silently fall back, and the diagnostic report never prints the
+title value. This applies to block names, not custom item names.
 
 ## Build replacement regions for a controlled fixture
 
@@ -288,7 +297,9 @@ eight more plain stacks through Java Lootr's inventory API. That case checks
 the source registry's default stack limits, and the overlay must preserve the
 following exact stacks in addition to the default three. The destination
 registry agrees on these limits. This tests saved items, not randomly rolled
-mineshaft loot or minecart conversion.
+mineshaft loot or minecart conversion. This fixture also writes the plain
+Java title `Supply cache — Δ` through the real Lootr block entity. The
+overlay must preserve it exactly, including both non-ASCII characters.
 
 | Slot | Item | Count |
 | --- | --- | --- |
@@ -335,6 +346,8 @@ the same menu and restart checks on a fresh export of that container. If
 inventory check to the eight extra slots above as well. Check the iron
 pickaxe’s exact damage, Efficiency II and hidden enchantment tooltip both in
 the private menu and in its owner’s inventory after withdrawal and restart.
+Check the exact `Supply cache — Δ` menu title for both owners before and
+after restarting, including when their private menus are empty.
 
 1. Open the migrated chest as each owner. The depleted owner sees an empty
    menu. The other owner sees one diamond pickaxe with damage 37 and

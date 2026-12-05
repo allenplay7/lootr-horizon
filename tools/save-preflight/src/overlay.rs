@@ -198,7 +198,8 @@ fn apply(chunk: &mut Tag, record: &Tag, now: i64) -> Result<()> {
     if block_state::upgraded_destination(block_state::at(chunk, pos)?, kind)? != state {
         return Err("destination block state differs from the verified source".into());
     }
-    stage::validate_block(entity)?;
+    let title = stage::validate_block(entity)?;
+    stage::verify_title(payload, title.as_deref())?;
     let Tag::Compound(mut payload) = payload.clone() else {
         return Err("invalid staged block payload".into());
     };

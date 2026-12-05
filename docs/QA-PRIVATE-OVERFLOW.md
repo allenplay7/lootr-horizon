@@ -10,3 +10,57 @@ Run this check on the pinned Horizon 26.3 host with each candidate package forma
 6. A still has four emeralds in their private menu and none in their player inventory. The ordinary barrel still has one diamond, the converted chest has no shared items, and there are no loose emeralds. If any item count, claim, or drop differs, the check fails.
 
 On v0.4.3, the full-inventory shift-click in step 3 removes the stack from the claim and can spawn an owner-targeted item entity. The candidate leaves it private. No save format change is needed for claims that have not been withdrawn.
+
+## Refuse an unrecognized slot without changing the save
+
+Use a separate disposable two-player world with refresh and decay disabled.
+Create one private claim per player in the four-emerald fixture, close both
+menus, and confirm the ordinary barrel contains one diamond. Use survival
+players with room for the four emeralds and no emeralds in their inventory.
+
+1. Read A's UUID with the operator's `data get entity` command and use its
+   32 lowercase hexadecimal digits in `lootr_player_<uuid>`. Use the command
+   below to insert an unrecognized slot into A's claim. Record the entire
+   synthetic claim with `data get block`. Slot 27 is outside 0–26.
+
+   ```mcfunction
+   data modify block <pos> lootr_player_<uuid>."27" set value {id:"minecraft:diamond",count:1}
+   ```
+
+2. A should get the private refusal message and no menu, items or new roll.
+   B should still see exactly four emeralds in B's own menu and withdraw
+   them once. Compare A's saved claim against the snapshot from step 1.
+3. Save and fully restart. A should still be refused and the saved claim
+   should be unchanged. B's claim is empty, B still has four emeralds, and
+   the ordinary barrel still contains its one diamond. Check that no loose
+   emeralds or diamonds were created.
+4. Remove only the synthetic slot with the command below. A should now see
+   the original four emeralds. Withdraw those four, then close, reopen, and
+   restart. Both private menus should stay empty, with four emeralds
+   withdrawn per player.
+
+   ```mcfunction
+   data remove block <pos> lootr_player_<uuid>."27"
+   ```
+
+A level-2 operator may explicitly reset a broken claim, and a configured
+refresh can still replace old claims. Opening or withdrawing does not repair
+or discard an unrecognized private slot.
+
+### Refuse a malformed saved stack in an otherwise valid slot
+
+Repeat the two-player check on separate disposable copies, using an existing
+stocked slot in A's claim instead of adding slot 27. Confirm its original
+saved item and explicit count before each variant.
+
+- Remove just the slot's `count` via `data remove block`. A must not see an
+  implied one-item stack. B can still withdraw B's own four emeralds once.
+- On a different disposable copy, add a synthetic top-level `extension:1`
+  inside that same slot via `data modify block`, beside `id` and `count`,
+  not inside `components`. A must not get a menu that silently ignores it.
+
+Compare the entire affected claim after the attempted open and again after
+a full host restart. Restore the original count or remove only the synthetic
+field, then verify that A can withdraw the original four emeralds once.
+Both depleted claims, the ordinary barrel, exact item totals and absence
+of loose items are the same controls as in the unrecognized-slot test.

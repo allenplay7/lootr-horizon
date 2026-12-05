@@ -166,16 +166,73 @@ pub fn claim_page(data: &Compound, after: Option<u128>) -> ClaimPage {
     }
 }
 
-fn decode(host: &dyn Host, inventory: &Compound) -> Result<Vec<Option<ItemStack>>, ()> {
-    (0..SLOTS)
-        .map(
-            |slot| match inventory.get(&slot.to_string().as_str().into()) {
-                Some(Tag::Compound(stack)) => ItemStack::from_nbt(host, stack).map(Some).ok_or(()),
-                None => Ok(None),
-                _ => Err(()),
-            },
+fn slot_index(key: &str) -> Option<usize> {
+    match key.as_bytes() {
+        [digit @ b'0'..=b'9'] => Some(usize::from(digit - b'0')),
+        [tens @ b'1'..=b'9', units @ b'0'..=b'9'] => {
+            let index = usize::from(tens - b'0') * 10 + usize::from(units - b'0');
+            (index < SLOTS).then_some(index)
+        }
+        _ => None,
+    }
+}
+
+// The SDK's generic reader defaults a missing count to one and ignores
+// unknown top-level fields. Neither is safe for a stored private claim that
+// will be replaced after withdrawal. A supported component patch stays opaque.
+fn portable_saved_stack(stack: &Compound) -> bool {
+    if !stack.keys().all(|key| {
+        matches!(
+            key.to_string().as_deref(),
+            Ok("id" | "count" | "components")
         )
-        .collect()
+    }) || !matches!(stack.get(&"id".into()), Some(Tag::String(id))
+        if id.to_string().is_ok_and(|id| Identifier::parse(&id).is_ok()))
+        || stack
+            .get(&"components".into())
+            .is_some_and(|patch| !matches!(patch, Tag::Compound(_)))
+    {
+        return false;
+    }
+    // Accept the same positive integral counts as the SDK, but not its
+    // implicit default. Horizon's writer uses Int or Long.
+    let count = match stack.get(&"count".into()) {
+        Some(Tag::Byte(value)) => i64::from(*value),
+        Some(Tag::Short(value)) => i64::from(*value),
+        Some(Tag::Int(value)) => i64::from(*value),
+        Some(Tag::Long(value)) => *value,
+        _ => return false,
+    };
+    (1..=i64::from(u32::MAX)).contains(&count)
+}
+
+// A menu withdrawal replaces the stored inventory with its known slots.
+// Refuse an ambiguous layout instead of treating unrecognized keys as empty.
+fn saved_slots(data: &Compound, player: u128) -> Result<[Option<&Compound>; SLOTS], ()> {
+    let Some(Tag::Compound(inventory)) = data.get(&player_key(player).as_str().into()) else {
+        return Err(());
+    };
+    if inventory.len() > SLOTS {
+        return Err(());
+    }
+    let mut slots = [None; SLOTS];
+    for (key, value) in inventory {
+        let Some(index) = slot_index(&key.to_string().map_err(|_| ())?) else {
+            return Err(());
+        };
+        let Tag::Compound(stack) = value else {
+            return Err(());
+        };
+        if !portable_saved_stack(stack) {
+            return Err(());
+        }
+        slots[index] = Some(stack);
+    }
+    Ok(slots)
+}
+
+pub fn validate_inventory_layout(data: &Compound, player: u128) -> Result<(), ()> {
+    saved_slots(data, player).map(|_| ())
 }
 
 pub fn clear_inventories(data: &mut Compound) {
@@ -194,13 +251,19 @@ pub fn read_inventory(
     data: &Compound,
     player: u128,
 ) -> Result<Vec<Option<ItemStack>>, ()> {
-    let Some(Tag::Compound(inventory)) = data.get(&player_key(player).as_str().into()) else {
-        return Err(());
-    };
-    decode(host, inventory)
+    saved_slots(data, player)?
+        .into_iter()
+        .map(|stack| match stack {
+            Some(stack) => ItemStack::from_nbt(host, stack).map(Some).ok_or(()),
+            None => Ok(None),
+        })
+        .collect()
 }
 
 fn encode(host: &dyn Host, slots: &[Option<ItemStack>]) -> Result<Compound, ()> {
+    if slots.len() > SLOTS {
+        return Err(());
+    }
     let mut inventory = Compound::new();
     for (slot, stack) in slots.iter().enumerate() {
         if let Some(stack) = stack {
@@ -443,19 +506,114 @@ mod tests {
             Tag::Compound(Compound::new()),
         );
 
-        let load = |player| {
-            let Some(Tag::Compound(inventory)) = data.get(&player_key(player).as_str().into())
-            else {
-                panic!("missing personal inventory");
-            };
-            decode(&host, inventory).unwrap()
-        };
+        let load = |player| read_inventory(&host, &data, player).unwrap();
         let first = load(1);
         assert_eq!(first[7].as_ref().unwrap().damage(), 24);
         assert_eq!(first.iter().flatten().count(), 1);
         assert!(load(2).iter().all(Option::is_none));
         assert!(has_inventory(&data, 2));
         assert!(!has_inventory(&data, 3));
+    }
+
+    #[test]
+    fn saved_claims_accept_only_canonical_slot_keys_and_compound_stacks() {
+        let mut host = FakeHost::new();
+        let diamond = Identifier::parse("minecraft:diamond").unwrap();
+        host.registries.resolve_items([diamond.clone()]).unwrap();
+        let stack = ItemStack::of(host.item_key(&diamond).unwrap());
+        let full = vec![Some(stack.clone()); SLOTS];
+        let mut data = Compound::new();
+        set_inventory(&host, &mut data, 1, &full).unwrap();
+        set_inventory(&host, &mut data, 2, &[Some(stack)]).unwrap();
+        assert_eq!(read_inventory(&host, &data, 1).unwrap(), full);
+        let original = data.clone();
+        assert!(set_inventory(&host, &mut data, 1, &vec![None; SLOTS + 1]).is_err());
+        assert_eq!(data, original);
+
+        for (bad_key, bad_value) in [
+            ("27", Tag::Compound(Compound::new())),
+            ("00", Tag::Compound(Compound::new())),
+            ("+0", Tag::Compound(Compound::new())),
+            ("-1", Tag::Compound(Compound::new())),
+            ("９", Tag::Compound(Compound::new())),
+            ("extra", Tag::Compound(Compound::new())),
+            ("0", Tag::Int(42)),
+        ] {
+            let mut saved = original.clone();
+            let Some(Tag::Compound(owner)) = saved.get_mut(&player_key(1).as_str().into()) else {
+                unreachable!();
+            };
+            // Keep the entry count in range so this tests the key or value.
+            owner.remove(&"26".into());
+            owner.insert(bad_key.into(), bad_value);
+            let before = saved.clone();
+            assert!(has_inventory(&saved, 1));
+            assert!(validate_inventory_layout(&saved, 1).is_err(), "{bad_key}");
+            assert!(read_inventory(&host, &saved, 1).is_err(), "{bad_key}");
+            assert!(validate_inventory_layout(&saved, 2).is_ok(), "{bad_key}");
+            assert_eq!(read_inventory(&host, &saved, 2).unwrap()[0], full[0]);
+            assert_eq!(saved, before);
+        }
+    }
+
+    #[test]
+    fn saved_stacks_never_default_a_missing_count_or_drop_an_unknown_field() {
+        let mut host = FakeHost::new();
+        let diamond = Identifier::parse("minecraft:diamond").unwrap();
+        host.registries.resolve_items([diamond.clone()]).unwrap();
+        let stack = ItemStack::of(host.item_key(&diamond).unwrap());
+        let good = stack.to_nbt(&host).unwrap();
+        let mut data = Compound::new();
+        set_inventory(&host, &mut data, 2, &[Some(stack.clone())]).unwrap();
+        for (field, value) in [
+            ("count", None),
+            ("count", Some(Tag::Int(0))),
+            ("count", Some(Tag::Long(i64::from(u32::MAX) + 1))),
+            ("count", Some(Tag::String("1".into()))),
+            ("components", Some(Tag::Int(1))),
+            ("extension", Some(Tag::Int(1))),
+        ] {
+            let mut bad = good.clone();
+            if let Some(value) = value {
+                bad.insert(field.into(), value);
+            } else {
+                bad.remove(&field.into());
+            }
+            if (field == "count" && !bad.contains_key(&"count".into())) || field == "extension" {
+                // The pinned SDK accepts both, but a persisting withdrawal
+                // would invent a count or erase the extra stack field.
+                assert_eq!(ItemStack::from_nbt(&host, &bad), Some(stack.clone()));
+            }
+            data.insert(
+                player_key(1).as_str().into(),
+                Tag::Compound(Compound::from([("0".into(), Tag::Compound(bad))])),
+            );
+            let before = data.clone();
+            assert!(has_inventory(&data, 1));
+            assert!(validate_inventory_layout(&data, 1).is_err(), "{field}");
+            assert!(read_inventory(&host, &data, 1).is_err(), "{field}");
+            assert_eq!(
+                read_inventory(&host, &data, 2).unwrap()[0],
+                Some(stack.clone())
+            );
+            assert_eq!(data, before);
+        }
+        // Existing positive integral encodings and opaque component patches
+        // still work. This guard validates the envelope, not item semantics.
+        let mut named = good;
+        named.insert(
+            "components".into(),
+            Tag::Compound(Compound::from([(
+                "minecraft:custom_name".into(),
+                Tag::String("Test cache".into()),
+            )])),
+        );
+        for count in [Tag::Byte(2), Tag::Short(2), Tag::Int(2), Tag::Long(2)] {
+            let mut saved = named.clone();
+            saved.insert("count".into(), count);
+            assert!(portable_saved_stack(&saved));
+            assert_eq!(ItemStack::from_nbt(&host, &saved).unwrap().count(), 2);
+        }
     }
 
     #[test]

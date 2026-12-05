@@ -1700,7 +1700,9 @@ fn open(
     };
     let table = storage::table(&data, storage::TABLE).ok_or(())?;
     let claimed = storage::has_inventory(&data, player);
-    if !claimed {
+    if claimed {
+        storage::validate_inventory_layout(&data, player)?;
+    } else {
         let stacks = container
             .level
             .roll_loot(host, &table, center(container.pos), None, None)
@@ -1798,6 +1800,43 @@ mod open_publication_tests {
 
     const OWNER: u128 = 11;
     const OTHER: u128 = 22;
+
+    #[test]
+    fn a_changed_slot_layout_cannot_publish_or_charge_first_open_credit() {
+        let mut host = FakeHost::new();
+        let item = api::Identifier::parse("minecraft:emerald").unwrap();
+        host.registries.resolve_items([item.clone()]).unwrap();
+        let stack = ItemStack::of(host.item_key(&item).unwrap());
+        let mut data = api::Compound::new();
+        for player in [OWNER, OTHER] {
+            storage::set_inventory(&host, &mut data, player, &[Some(stack.clone())]).unwrap();
+            assert!(storage::prepare_open_history(&mut data, player, false));
+        }
+        let generation = lifecycle::generation(&data);
+        // A different hook changed this save between open and publication.
+        let key = format!("lootr_player_{OWNER:032x}");
+        let Some(Tag::Compound(slots)) = data.get_mut(&key.as_str().into()) else {
+            unreachable!();
+        };
+        slots.insert("27".into(), Tag::Compound(stack.to_nbt(&host).unwrap()));
+        let original = data.get(&key.as_str().into()).cloned();
+        assert_eq!(
+            finish_open(&mut host, data.clone(), OWNER, generation, |_, _| {
+                panic!("ambiguous inventory must not reach its player's window")
+            }),
+            Err(())
+        );
+        let saved = finish_open(&mut host, data, OTHER, generation, |_, slots| {
+            assert_eq!(slots[0], Some(stack));
+            assert_eq!(slots.iter().flatten().count(), 1);
+            Ok(())
+        })
+        .unwrap()
+        .unwrap();
+        assert_eq!(saved.get(&key.as_str().into()), original.as_ref());
+        assert!(storage::pending_first_open(&saved, OWNER));
+        assert!(!storage::pending_first_open(&saved, OTHER));
+    }
 
     #[test]
     fn replacement_menu_cannot_publish_a_reset_legacy_claim_or_an_old_generation() {

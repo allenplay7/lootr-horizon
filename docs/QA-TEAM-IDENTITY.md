@@ -27,6 +27,15 @@ Repeat after the restart and team-name reuse. B and C must still have empty clai
 
 ## What would unblock team loot
 
+The published v0.4.3 control and this probe were run with three live players
+on the exact pinned Linux host. With friendly fire enabled, the teammate
+pair was indistinguishable from either unrelated pair. After a host restart,
+recreating the deleted team under its previous internal name gave the same
+refused result for its new teammate pair. Both spent personal claims stayed
+empty, the remaining personal claim stayed stocked, and the shared diamond
+was unchanged. The Windows CI probe check compiles the diagnostic and runs
+its Rust tests, but does not replace the installed three-player Windows run.
+
 Java Lootr's default resolver hashes the scoreboard's internal name, not its display label. The pinned Horizon host has a matching internal name and member list but no durable ID for a team lifetime. The SDK exposes the damage policy without a structured player-to-team lookup or team lifecycle callbacks. Imposing a special friendly-fire setting or parsing command feedback would not establish stable identity. [Upstream resolver](https://github.com/LootrMinecraft/Lootr/blob/fef3d548482ce08ba43fa9acaeaac71bc842e9ed/common/src/main/java/noobanidus/mods/lootr/common/impl/team/MinecraftDefaultTeamResolver.java#L48-L67) · [Pinned team model](https://github.com/Cha0sCollective/Horizon/blob/0b14f8acfd97fa2c750e42795249dcc981178ca4/crates/horizon-client-core/src/scoreboard.rs#L499-L529) · [Pinned SDK predicate](https://github.com/Cha0sCollective/Horizon/blob/0b14f8acfd97fa2c750e42795249dcc981178ca4/crates/horizon-mod-vocab/src/host/entities.rs#L207-L220)
 
 The safe contract is structured membership lookup with a persisted team ID that survives display-name changes and restart but is never reassigned after deletion. An authoritative lifecycle feed could instead let Lootr maintain such IDs. The implementation still has to recheck membership when transferring items from an already open menu and define a separate explicit team reset. The existing personal UUID keys should stay personal. [Issue #14](https://github.com/allenplay7/lootr-horizon/issues/14)

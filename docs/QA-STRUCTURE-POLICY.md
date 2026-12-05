@@ -29,3 +29,18 @@ Horizon enters `remove_entity` after changing the block state and calls `unpack_
 Upstream asks for tagged structure starts associated with the target chunk and checks their bounding boxes, including margins and optional per-piece bounds. The SDK's nearest-start search uses horizontal distance and provides no bounding boxes. It cannot distinguish membership at two heights in the same column. The diagnostic doesn't call the search because a preliminary integrated fixture command did not answer within the host's 10-second control deadline. That timeout is not required to establish the bounds gap. The chunk event supplies a legitimate pre-access observation of the pending chest, but not the structure that owns an exact block position. The registered block-entity transform also lacks world and structure identity and cannot choose the replacement block. The fill event supplies the already rolled stacks and no block write path. [Upstream policy](https://github.com/LootrMinecraft/Lootr/blob/fef3d548482ce08ba43fa9acaeaac71bc842e9ed/common/src/main/java/noobanidus/mods/lootr/common/impl/DefaultLootrAPIImpl.java#L349-L372) · [Pinned SDK lookup](https://github.com/Cha0sCollective/Horizon/blob/0b14f8acfd97fa2c750e42795249dcc981178ca4/crates/horizon-mod-vocab/src/host/levels.rs#L47-L63)
 
 Structure-specific conversion needs an authoritative query for structures and pieces at an exact position plus a guaranteed opportunity before any shared fill, or a structure-aware callback that can replace both the block state and pending block-entity data at placement. Do not substitute nearest-start distance or a whole-chunk rule. The existing dimension and table filters are unchanged. [Issue #15](https://github.com/allenplay7/lootr-horizon/issues/15)
+
+## Verified scope
+
+On the pinned Linux authority (26.3 at `0b14f8a`), the generated buried
+treasure chest was observed before first access. Its saved piece bounds
+included that chest and excluded the higher control in the same column,
+which had the same pending table. A hopper below the natural chest
+triggered a vanilla fill before either player opened it. The original
+v0.4.3 conversion control also triggered an extra vanilla roll while
+removing pending storage. These are separate observations. This read-only
+probe records them and is not part of the installed Lootr gameplay package.
+
+The Windows and Linux CI jobs check the standalone Rust probe. They do
+not run an installed world or resolve the structure-membership and
+pre-fill replacement gaps.

@@ -14,7 +14,7 @@ This matrix describes v0.4.3 on Horizon revision `0b14f8acfd97fa2c750e42795249dc
 | Chest and hopper minecarts, chest boats | Pending | [Issue #2](https://github.com/allenplay7/lootr-horizon/issues/2). |
 | Suspicious sand or gravel, decorated pots | Pending | [Issue #3](https://github.com/allenplay7/lootr-horizon/issues/3). |
 | Personal item frames | Pending | [Issue #13](https://github.com/allenplay7/lootr-horizon/issues/13). |
-| Team-shared claims | Pending | [Issue #14](https://github.com/allenplay7/lootr-horizon/issues/14). |
+| Team-shared claims | Pending | The [scoreboard fixture](QA-TEAM-IDENTITY.md) distinguishes damage policy from membership and durable identity. [Issue #14](https://github.com/allenplay7/lootr-horizon/issues/14). |
 | Dimension and loot-table conversion filters | Supported on first manual open | Rust policy tests and native Horizon checks on built-in and custom tables, including restart. The [structure-policy fixture](QA-STRUCTURE-POLICY.md) compares saved piece bounds and automatic fill. Structure generation policy is [still tracked](https://github.com/allenplay7/lootr-horizon/issues/15). |
 | Existing Java Lootr saves | No migration | [Issue #4](https://github.com/allenplay7/lootr-horizon/issues/4); back up worlds before enabling this port. |
 | Advancements, map commands, textures, particles, and notifications | Pending | [Issue #16](https://github.com/allenplay7/lootr-horizon/issues/16). |

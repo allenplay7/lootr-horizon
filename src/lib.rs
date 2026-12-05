@@ -65,7 +65,7 @@ impl Container {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Session {
     window: i32,
     generation: i64,
@@ -101,11 +101,18 @@ fn remove_session(
     player: u128,
     window: Option<i32>,
 ) -> Option<ChangedViewers> {
+    remove_matching_session(sessions, player, |session| {
+        window.is_none_or(|id| session.window == id)
+    })
+}
+
+fn remove_matching_session(
+    sessions: &MenuSessions,
+    player: u128,
+    matches: impl FnOnce(&Session) -> bool,
+) -> Option<ChangedViewers> {
     let mut menus = sessions.lock().unwrap();
-    if !menus
-        .get(&player)
-        .is_some_and(|entry| window.is_none_or(|id| entry.window == id))
-    {
+    if !menus.get(&player).is_some_and(matches) {
         return None;
     }
     let container = menus.remove(&player)?.container;
@@ -313,6 +320,40 @@ struct Lootr {
 }
 
 impl Lootr {
+    fn close_unreachable_menus(&self, host: &mut dyn ServerHost, level: LevelRef) {
+        let viewers: Vec<_> = self
+            .menus
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, session)| session.container.level == level)
+            .map(|(&uuid, &session)| (uuid, session))
+            .collect();
+        for (uuid, session) in viewers {
+            let open = host.menu(uuid, session.window).is_some();
+            if open
+                && host
+                    .player(uuid)
+                    .is_some_and(|player| session.container.still_reachable(host, player))
+            {
+                continue;
+            }
+            // SDK native menus have no backing block for the host to check.
+            // Retire only the observed session, not a replacement installed
+            // during a close callback. Remove it before asking the host to
+            // close so the corresponding callback cannot count it twice.
+            if let Some((container, edge)) =
+                remove_matching_session(&self.menus, uuid, |current| *current == session)
+            {
+                if open {
+                    host.close_menu(uuid);
+                }
+                let edge = edge.filter(|_| !occupied(&self.menus.lock().unwrap(), container));
+                notify_menu_change(host, &self.sounds, container, edge);
+            }
+        }
+    }
+
     fn supersede_pending_open(&self, uuid: u128, level: LevelRef, pos: [i32; 3]) {
         let mut pending = self.pending.lock().unwrap();
         if pending
@@ -831,6 +872,7 @@ impl Hooks for Lootr {
             return;
         };
         let level = event.level;
+        self.close_unreachable_menus(host, level);
         let Some(tick) = level.game_time(host) else {
             return;
         };
@@ -2153,6 +2195,39 @@ mod trapped_redstone_tests {
                 generation: 0,
                 container,
             },
+        );
+    }
+
+    #[test]
+    fn retired_snapshot_does_not_close_a_reopened_view_or_the_other_owner() {
+        let mut host = FakeHost::new();
+        let chest = container(&mut host, POS);
+        let lootr = Lootr::default();
+        open_session(&lootr, 1, 3, chest);
+        open_session(&lootr, 2, 3, chest);
+        let original = lootr.menus.lock().unwrap()[&1];
+
+        open_session(&lootr, 1, 4, chest);
+        assert_eq!(
+            remove_matching_session(&lootr.menus, 1, |current| *current == original),
+            None
+        );
+        assert_eq!(
+            opener_count(&lootr.menus, chest.level.dimension_id(), POS),
+            2
+        );
+        let replacement = lootr.menus.lock().unwrap()[&1];
+        assert_eq!(
+            remove_matching_session(&lootr.menus, 1, |current| *current == replacement),
+            Some((chest, None))
+        );
+        assert_eq!(
+            opener_count(&lootr.menus, chest.level.dimension_id(), POS),
+            1
+        );
+        assert_eq!(
+            remove_session(&lootr.menus, 2, Some(3)),
+            Some((chest, Some(Edge::LastViewer)))
         );
     }
 

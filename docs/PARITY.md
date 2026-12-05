@@ -34,6 +34,8 @@ An ordinary vanilla container is unaffected until it converts on a player's firs
 
 During first conversion the menu is deferred briefly so the client can learn the new block state. A subsequent main-hand click on another block supersedes that deferred menu. It does not undo the conversion, and it must not open the old target or claim its items. See the [two-click disposable check](QA-PRIVATE-ADVANCEMENTS.md#verify-that-a-newer-vanilla-click-keeps-its-menu).
 
+The candidate also checks that each open private menu still has its original block and a reachable viewer. Leaving reach closes only that viewer, and a trapped chest stops counting them immediately. See the [two-player reach check](QA-TRAPPED-MULTIPLAYER.md#verify-that-out-of-range-viewers-stop-powering-the-chest).
+
 ## Integration checks
 
 - Native Horizon redstone check: opening a converted trapped chest lights an adjacent lamp; closing the menu or resetting it turns the lamp off. A comparator beside the chest powers with the default setting and remains off with `power_comparators = false`.

@@ -110,15 +110,17 @@ def check(horizon, java_inputs, fixture_export=None, fixture_owners=None, fixtur
             ROOT, env=env,
         )
         if java_inputs is not None:
-            from java_save_fixture import OFFLINE_NAMES, default_owners, generate
+            from java_save_fixture import OFFLINE_NAMES, OPENER_NAMES, default_owners, generate, offline_uuid
 
             owners = fixture_owners or default_owners()
+            historic, visual = map(offline_uuid, OPENER_NAMES)
             world, pos = generate(java_inputs, root / "java-game-test", owners, fixture_timers,
                                   fixture_container, fixture_table,
                                   with_unclaimed_entity=fixture_entity_refusal)
             checked = root / "checked-world"
             env.update(LOOTR_JAVA_FIXTURE=str(world), LOOTR_JAVA_FIXTURE_POS=pos,
                        LOOTR_FIXTURE_EMPTY=owners[0].hex, LOOTR_FIXTURE_STOCKED=owners[1].hex,
+                       LOOTR_FIXTURE_HISTORIC=historic.hex, LOOTR_FIXTURE_VISUAL=visual.hex,
                        LOOTR_FIXTURE_CHECKED_WORLD=str(checked),
                        LOOTR_FIXTURE_TIMERS="yes" if fixture_timers else "no",
                        LOOTR_FIXTURE_ENTITY_REFUSAL="yes" if fixture_entity_refusal else "no",
@@ -147,6 +149,7 @@ def check(horizon, java_inputs, fixture_export=None, fixture_owners=None, fixtur
                     "vanilla_chest": [x + (-1 if x & 15 == 15 else 1), y, z],
                     "owners": {"depleted": str(owners[0]), "pickaxe": str(owners[1])},
                     "offline_names": list(OFFLINE_NAMES) if fixture_owners is None else None,
+                    "opener_controls": {OPENER_NAMES[0]: str(historic), OPENER_NAMES[1]: str(visual)},
                     "timers": timers,
                 }
                 if fixture_container == "chest":

@@ -74,6 +74,20 @@ public final class JavaLootrFixture implements FabricGameTest {
         var emptyOwner = UUID.fromString(System.getProperty("lootr.fixture.empty"));
         var stockedOwner = UUID.fromString(System.getProperty("lootr.fixture.stocked"));
         if (emptyOwner.equals(stockedOwner)) throw new IllegalArgumentException("fixture owners must differ");
+        var previousOpener = UUID.fromString(System.getProperty("lootr.fixture.historic"));
+        var visualOnly = UUID.fromString(System.getProperty("lootr.fixture.visual"));
+        if (emptyOwner.equals(previousOpener) || stockedOwner.equals(previousOpener)
+            || emptyOwner.equals(visualOnly) || stockedOwner.equals(visualOnly)) {
+            throw new IllegalArgumentException("fixture owners collide with history controls");
+        }
+        // Use Java Lootr to refresh a historical claim before seeding the
+        // two current ones. Only actual openers count for statistics.
+        data.createInventory(holder, previousOpener, (container, player, inventory) ->
+            inventory.method_5447(0, new class_1799(class_1802.field_8620)));
+        data.getActualOpeners().add(previousOpener);
+        data.refresh();
+        data.getVisualOpeners().add(visualOnly);
+        data.markChanged();
         var emptied = data.createInventory(holder, emptyOwner, (container, player, inventory) ->
             inventory.method_5447(0, new class_1799(class_1802.field_8620)));
         emptied.method_5434(0, 1); // Remove the only item through the Lootr inventory API.

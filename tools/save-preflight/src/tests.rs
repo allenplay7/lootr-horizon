@@ -1813,14 +1813,14 @@ fn upstream_java_gametest_then_lootr_overlay() {
             Ok("shulker") => ("lootr:lootr_shulker", "east", None),
             _ => panic!("fixture generator must set a supported container kind"),
         };
-    let owner_key = |variable| {
+    let owner_id = |variable| {
         let raw = std::env::var(variable).unwrap();
         let id = u128::from_str_radix(&raw, 16).unwrap();
         assert_ne!(id, 0);
-        format!("lootr_player_{id:032x}")
+        id
     };
-    let empty = owner_key("LOOTR_FIXTURE_EMPTY");
-    let stocked = owner_key("LOOTR_FIXTURE_STOCKED");
+    let empty = format!("lootr_player_{:032x}", owner_id("LOOTR_FIXTURE_EMPTY"));
+    let stocked = format!("lootr_player_{:032x}", owner_id("LOOTR_FIXTURE_STOCKED"));
     assert_ne!(empty, stocked);
     let pos: [i32; 3] = std::env::var("LOOTR_JAVA_FIXTURE_POS")
         .unwrap()
@@ -2087,6 +2087,14 @@ fn upstream_java_gametest_then_lootr_overlay() {
             .as_ref()
     );
     assert_eq!(entity.get(&empty), Some(&Tag::Compound(Compound::new())));
+    let past = format!("{:032x}", owner_id("LOOTR_FIXTURE_HISTORIC"));
+    let visual = format!("{:032x}", owner_id("LOOTR_FIXTURE_VISUAL"));
+    assert_eq!(
+        entity.get(&format!("lootr_opened_{past}")),
+        Some(&Tag::Byte(1))
+    );
+    assert!(entity.get(&format!("lootr_player_{past}")).is_none());
+    assert!(entity.get(&format!("lootr_opened_{visual}")).is_none());
     let Some(Tag::Compound(items)) = entity.get(&stocked) else {
         panic!("missing second claim");
     };
@@ -2352,6 +2360,67 @@ fn staging_refuses_unsafe_outputs_and_nonportable_item_metadata() {
         "{log}"
     );
     assert!(!log.contains("private name"), "{log}");
+}
+
+#[test]
+fn java_opener_history_is_not_a_claim_and_malformed_history_never_exports() {
+    let world = staging_world(
+        vec![inventory(11, None), inventory(22, Some(vec![item(7)]))],
+        block("lootr:lootr_chest", ID, SEED),
+    );
+    let source = world.0.join(format!("data/lootr/{}.dat", uuid_key(ID)));
+    let output = Scratch::new();
+    let mut original = saved(&world.0, &source).unwrap();
+    let patch = |root: &mut Tag, actual: Tag| {
+        let Some(Tag::Compound(data)) = root.get_mut("data") else {
+            unreachable!()
+        };
+        data.insert("actualOpeners".into(), actual);
+        data.insert("openers".into(), Tag::List(vec![tag_uuid(44)]));
+    };
+    patch(&mut original, Tag::List(vec![tag_uuid(11), tag_uuid(33)]));
+    gzip(&source, original.clone());
+    let staged = output.0.join("history.lootr-stage");
+    assert!(stage_claims(&world.0, &staged, io::sink()).unwrap());
+    let staged = read_nbt(File::open(staged).unwrap()).unwrap();
+    let records = list(&staged, "containers").unwrap();
+    let holder = records[0].get("block_entity").unwrap();
+    for id in [11, 33] {
+        assert_eq!(
+            holder.get(&format!("lootr_opened_{id:032x}")),
+            Some(&Tag::Byte(1))
+        );
+    }
+    for id in [22, 44] {
+        assert!(holder.get(&format!("lootr_opened_{id:032x}")).is_none());
+    }
+    assert!(holder.get(&format!("lootr_player_{:032x}", 33)).is_none());
+    assert_eq!(
+        holder.get(&format!("lootr_player_{:032x}", 11)),
+        Some(&Tag::Compound(Compound::new()))
+    );
+    for (index, invalid) in [
+        Tag::Int(1),
+        Tag::List(vec![Tag::IntArray(vec![1, 2, 3])]),
+        Tag::List(vec![tag_uuid(11), tag_uuid(11)]),
+        Tag::List((1..=4097).map(tag_uuid).collect()),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut input = original.clone();
+        patch(&mut input, invalid);
+        gzip(&source, input);
+        let path = output.0.join(format!("refused-{index}.lootr-stage"));
+        let mut report = Vec::new();
+        assert!(!stage_claims(&world.0, &path, &mut report).unwrap());
+        assert!(!path.exists());
+        assert!(
+            !String::from_utf8(report)
+                .unwrap()
+                .contains(&format!("{:032x}", 11))
+        );
+    }
 }
 
 #[test]

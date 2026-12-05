@@ -61,6 +61,13 @@ and proposed block state, along with a Horizon-shaped `lootr:personal_loot`
 block-entity payload. Depleted claims remain empty saved compounds rather
 than being dropped. Table IDs and signed seeds are preserved, and timer
 values remain offsets until a writer can rebase them on destination time.
+Java's saved actual opener UUIDs are retained as first-open history, even
+when a refresh removed their private inventories. The advancement-enabled
+Horizon candidate treats these players as already counted, without creating
+an empty claim or preventing a normal new roll. Java's separate visual
+openers are not proof of an actual open. Malformed or duplicate actual
+opener records block export. As with claim UUIDs, this does not resolve
+team identities into individual accounts.
 
 Staging accepts the plain items from the 1.21.1 `simple_dungeon` and
 `abandoned_mineshaft` loot tables, standard enchanted books, plain emeralds
@@ -372,6 +379,18 @@ after restarting, including when their private menus are empty.
 
 The export and these expected results do not substitute for running those
 checks on two installed Horizon clients.
+
+To check first-open history, use another disposable untimed export and a
+package with the first-open advancements from PR #26. The fixture's
+opener controls are listed in the manifest. Join with the offline profile
+named LootrFixtureHistory. Java Lootr recorded a prior open for that UUID
+and refreshed its inventory before saving. Opening the migrated holder
+should give this profile its normal private roll without awarding
+first-open credit. Join separately as LootrFixtureVisual, which was
+recorded only in the visual-openers list. Its first successful open should
+give first-open credit once. Neither player should get the other owner's
+stock. Repeat after a full restart and verify that paid-out slots stay
+empty and that neither profile gains additional first-open credit.
 
 ### Verify refusal of a real unclaimed Lootr entity
 

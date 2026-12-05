@@ -10,6 +10,7 @@ const FORMAT: i32 = 1;
 const MAX_CONTAINERS: usize = 2048;
 const MAX_OWNERS: usize = 4096;
 const MAX_STACKS: usize = 16384;
+const MAX_OPEN_HISTORY: usize = 4096;
 
 // Plain simple_dungeon and abandoned_mineshaft drops and the original fixture
 // items. Both official registries agree on these default caps. The pinned
@@ -206,6 +207,7 @@ pub(super) struct Stage {
     containers: Vec<Tag>,
     owners: usize,
     stacks: usize,
+    open_history: usize,
 }
 
 impl Stage {
@@ -243,6 +245,27 @@ impl Stage {
         ]);
         if let Some(title) = title {
             payload.insert(TITLE.into(), Tag::String(title.into()));
+        }
+        // Java refresh clears inventories but keeps this historical statistic
+        // set. Visual openers are separate and are not proof of a first open.
+        let history = match data.get("actualOpeners") {
+            None => &[][..],
+            Some(Tag::List(openers)) => openers.as_slice(),
+            Some(_) => return Err("invalid Java actual openers list".into()),
+        };
+        if history.len() > MAX_OPEN_HISTORY - self.open_history {
+            return Err(
+                "staging limits exceeded for Java opener history; no bundle was written".into(),
+            );
+        }
+        for opener in history {
+            let id = uuid(Some(opener))?;
+            let key = format!("lootr_opened_{id:032x}");
+            // The Horizon gameplay candidate interprets byte 1 as accounted.
+            // Do not create a lootr_player_ inventory for a history-only UUID.
+            if payload.insert(key.as_str().into(), Tag::Byte(1)).is_some() {
+                return Err("duplicate Java actual opener UUID".into());
+            }
         }
         for row in list(data, "inventories")? {
             let id = uuid(row.get("uuid"))?;
@@ -301,6 +324,7 @@ impl Stage {
         self.containers.push(Tag::Compound(record));
         self.owners += owners;
         self.stacks += stacks;
+        self.open_history += history.len();
         Ok(())
     }
 

@@ -16,6 +16,7 @@ GAME = "server.jar"
 LOOTR = "lootr-fabric-1.21.1-1.11.38.127.jar"
 GAMETEST = "fabric-gametest-api-v1-2.0.5+1bb677a619.jar"
 OFFLINE_NAMES = ("LootrFixtureA", "LootrFixtureB")
+OPENER_NAMES = ("LootrFixtureHistory", "LootrFixtureVisual")
 INPUTS = {
     LAUNCHER: "305d89e545878953a425e998fd02712531f4694a5cff3651bd37d6d76a4f84b7",
     GAME: "e3bc55693e93cda0188f2e60aea28113fc647c5e85a15fa3d1b347349231b4bb",
@@ -26,11 +27,14 @@ INPUTS = {
 }
 
 
-def default_owners():
+def offline_uuid(name):
     # Matches Horizon's UUID.nameUUIDFromBytes("OfflinePlayer:" + name).
-    return tuple(UUID(bytes=hashlib.md5(f"OfflinePlayer:{name}".encode(),
-                                        usedforsecurity=False).digest(), version=3)
-                 for name in OFFLINE_NAMES)
+    return UUID(bytes=hashlib.md5(f"OfflinePlayer:{name}".encode(),
+                                 usedforsecurity=False).digest(), version=3)
+
+
+def default_owners():
+    return tuple(map(offline_uuid, OFFLINE_NAMES))
 
 
 def provision(inputs, root):
@@ -73,9 +77,11 @@ def generate(inputs, root, owners, with_timers=False, container="chest", table="
         for clazz in classes.rglob("*.class"):
             bundle.write(clazz, clazz.relative_to(classes))
     world = root / "lootr-generated"
+    historic, visual = map(offline_uuid, OPENER_NAMES)
     result = subprocess.run(
         [*java, "-Dfabric-api.gametest=true", f"-Dlootr.fixture.empty={owners[0]}",
          f"-Dlootr.fixture.stocked={owners[1]}", f"-Dlootr.fixture.timers={str(with_timers).lower()}",
+         f"-Dlootr.fixture.historic={historic}", f"-Dlootr.fixture.visual={visual}",
          f"-Dlootr.fixture.container={container}",
          f"-Dlootr.fixture.table={table}",
          f"-Dlootr.fixture.unclaimed_entity={str(with_unclaimed_entity).lower()}",

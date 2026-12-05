@@ -52,7 +52,7 @@ def process_record(value):
     return value
 
 
-def windows_host_process(endpoint):
+def windows_host_process(endpoint, *, expected_process="horizon-client"):
     # Read only the loopback port. Never echo or retain the endpoint token.
     try:
         with endpoint.open("rb") as file:
@@ -70,13 +70,17 @@ def windows_host_process(endpoint):
         f"$listeners = @(Get-NetTCPConnection -LocalAddress '127.0.0.1' -LocalPort {port} -State Listen); "
         "if ($listeners.Count -ne 1) { throw 'Expected one loopback listener' }; "
         "$p = Get-Process -Id ($listeners[0].OwningProcess); "
-        "if ($p.ProcessName -ne 'horizon-client') { throw 'Expected Horizon client' }; "
-        "@{pid=$p.Id; created=$p.StartTime.ToUniversalTime().ToFileTimeUtc()} | ConvertTo-Json -Compress"
+        "@{name=$p.ProcessName; pid=$p.Id; created=$p.StartTime.ToUniversalTime().ToFileTimeUtc()} "
+        "| ConvertTo-Json -Compress"
     )
     try:
         result = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command],
                                 capture_output=True, encoding="utf-8", timeout=20, check=True)
-        return process_record(json.loads(result.stdout))
+        record = json.loads(result.stdout)
+        name = record.pop("name", None) if isinstance(record, dict) else None
+        if not isinstance(name, str) or name.lower() != expected_process.lower():
+            raise FixtureError("The Windows loopback listener does not belong to the expected process")
+        return process_record(record)
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         raise FixtureError("Cannot identify the Horizon process owning the Windows loopback listener") from exc
 

@@ -1,7 +1,10 @@
-import unittest
 import json
+import os
 from pathlib import Path
+import socket
+import sys
 from tempfile import TemporaryDirectory
+import unittest
 from unittest.mock import patch
 
 import check_trapped_multiplayer as qa
@@ -200,7 +203,7 @@ class WindowsRestartTests(unittest.TestCase):
             endpoint = Path(work) / "test.json"
             sentinel = "do-not-forward-endpoint-secret"
             endpoint.write_text(json.dumps({"transport": "tcp", "port": 42123, "token": sentinel}))
-            powershell.return_value.stdout = json.dumps(self.first)
+            powershell.return_value.stdout = json.dumps({**self.first, "name": "horizon-client"})
             self.assertEqual(qa.windows_host_process(endpoint), self.first)
             command = powershell.call_args.args[0][-1]
             self.assertIn("127.0.0.1", command)
@@ -211,6 +214,19 @@ class WindowsRestartTests(unittest.TestCase):
             with self.assertRaises(qa.FixtureError):
                 qa.windows_host_process(endpoint)
             powershell.assert_not_called()
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows listener ownership")
+    def test_windows_resolves_the_actual_owner_of_a_disposable_loopback_listener(self):
+        with TemporaryDirectory() as work, socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            endpoint = Path(work) / "test.json"
+            endpoint.write_text(json.dumps({"transport": "tcp", "port": listener.getsockname()[1]}))
+            with self.assertRaisesRegex(qa.FixtureError, "expected process"):
+                qa.windows_host_process(endpoint)
+            observed = qa.windows_host_process(endpoint, expected_process=Path(sys.executable).stem)
+            self.assertEqual(observed["pid"], os.getpid())
+            self.assertLessEqual(observed["created"], qa.FILETIME_UNIX_EPOCH + qa.time.time_ns() // 100)
 
 
 class TestLanDriver(unittest.TestCase):

@@ -83,8 +83,9 @@ reopening the world in the same process, changing the control endpoint
 without restarting the game, or using an unrelated already-running host
 does not count. Only the host process is checked, not a guest restart.
 On other platforms record the actual restart separately. Package installation
-and checksum evidence still need to be recorded separately. The CI
-tests exercise the driver with modeled replies, not running game clients.
+and checksum evidence still need to be recorded separately. Windows CI
+uses a disposable loopback listener to check process ownership. The
+gameplay CI tests use modeled replies, not running game clients.
 
 ## Measure power and isolation
 

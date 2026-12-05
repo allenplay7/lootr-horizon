@@ -320,6 +320,73 @@ struct Lootr {
 }
 
 impl Lootr {
+    fn reset_area(
+        &self,
+        host: &mut dyn ServerHost,
+        level: LevelRef,
+        area: &InspectArea,
+        uuid: u128,
+        preview: bool,
+    ) -> String {
+        let targets = match reset_plan(area, |pos| {
+            reset_target(host, level, pos, uuid).map(|record| record.map(|(target, _)| target))
+        }) {
+            Ok(targets) => targets,
+            Err(ResetPlanError::TooMany) => {
+                return format!(
+                    "Reset-area is limited to {AREA_PREPARE_LIMIT} matching claims. No claims changed."
+                );
+            }
+            Err(ResetPlanError::Unreadable([x, y, z])) => {
+                return format!("Reset-area cannot inspect {x} {y} {z}. No claims changed.");
+            }
+        };
+        let count = targets.len();
+        let dimension = level.dimension_id();
+        if preview || targets.is_empty() {
+            return format!(
+                "Lootr reset area in {dimension}: {count} matching claims. No claims changed."
+            );
+        }
+
+        // Only NBT writes are involved. Revalidate each identity inside the
+        // same host journal. Do not close any menus before the batch commits.
+        let result = host.transaction(|host, _| {
+            for target in &targets {
+                let (found, mut data) = reset_target(host, level, target.pos, uuid)
+                    .and_then(|record| record.ok_or(()))
+                    .map_err(|_| target.pos)?;
+                if found != *target || !storage::remove_inventory(&mut data, uuid) {
+                    return Err(target.pos);
+                }
+                storage::replace(host, target.entity, data).map_err(|_| target.pos)?;
+            }
+            Ok(())
+        });
+        if let Err([x, y, z]) = result {
+            return format!("Reset-area could not save {x} {y} {z}. No claims changed.");
+        }
+        let session = self.menus.lock().unwrap().get(&uuid).copied();
+        if let Some(session) = session
+            && targets.contains(&session.container)
+        {
+            self.retire_session(host, uuid, session);
+        }
+        format!("Reset {count} personal Lootr claims in {dimension}.")
+    }
+
+    fn retire_session(&self, host: &mut dyn ServerHost, uuid: u128, session: Session) {
+        if let Some((container, edge)) =
+            remove_matching_session(&self.menus, uuid, |current| *current == session)
+        {
+            if host.menu(uuid, session.window).is_some() {
+                host.close_menu(uuid);
+            }
+            let edge = edge.filter(|_| !occupied(&self.menus.lock().unwrap(), container));
+            notify_menu_change(host, &self.sounds, container, edge);
+        }
+    }
+
     fn close_unreachable_menus(&self, host: &mut dyn ServerHost, level: LevelRef) {
         let viewers: Vec<_> = self
             .menus
@@ -342,15 +409,7 @@ impl Lootr {
             // Retire only the observed session, not a replacement installed
             // during a close callback. Remove it before asking the host to
             // close so the corresponding callback cannot count it twice.
-            if let Some((container, edge)) =
-                remove_matching_session(&self.menus, uuid, |current| *current == session)
-            {
-                if open {
-                    host.close_menu(uuid);
-                }
-                let edge = edge.filter(|_| !occupied(&self.menus.lock().unwrap(), container));
-                notify_menu_change(host, &self.sounds, container, edge);
-            }
+            self.retire_session(host, uuid, session);
         }
     }
 
@@ -504,6 +563,14 @@ impl Hooks for Lootr {
             api::Command::op("lootr prepare <pos:block_pos>", 2),
             api::Command::op("lootr inspect-area <from:block_pos> <to:block_pos>", 2),
             api::Command::op("lootr prepare-area <from:block_pos> <to:block_pos>", 2),
+            api::Command::op(
+                "lootr preview-reset-area <from:block_pos> <to:block_pos> <uuid:word>",
+                2,
+            ),
+            api::Command::op(
+                "lootr reset-area-uuid <from:block_pos> <to:block_pos> <uuid:word>",
+                2,
+            ),
             api::Command::op("lootr reset-all <pos:block_pos>", 2),
             api::Command::op("lootr reset-player <pos:block_pos> <player:player>", 2),
             api::Command::op("lootr reset-uuid <pos:block_pos> <uuid:word>", 2),
@@ -561,7 +628,10 @@ impl Hooks for Lootr {
             respond(host, "The command dimension is unavailable.".into());
             return Flow::Cancel;
         }
-        if matches!(action.as_str(), "inspect-area" | "prepare-area") {
+        if matches!(
+            action.as_str(),
+            "inspect-area" | "prepare-area" | "preview-reset-area" | "reset-area-uuid"
+        ) {
             let argument = |name| match event.command.argument(name) {
                 Some(api::CommandArgumentValue::BlockPos(pos)) => Some(*pos),
                 _ => None,
@@ -571,10 +641,10 @@ impl Hooks for Lootr {
                 return Flow::Cancel;
             };
             let Some(area) = InspectArea::new(from, to) else {
-                let name = if action == "inspect-area" {
-                    "Inspect-area"
-                } else {
-                    "Prepare-area"
+                let name = match action.as_str() {
+                    "inspect-area" => "Inspect-area",
+                    "prepare-area" => "Prepare-area",
+                    _ => "Reset-area",
                 };
                 respond(
                     host,
@@ -582,6 +652,21 @@ impl Hooks for Lootr {
                 );
                 return Flow::Cancel;
             };
+            if matches!(action.as_str(), "preview-reset-area" | "reset-area-uuid") {
+                let Some(api::CommandArgumentValue::String(input)) = event.command.argument("uuid")
+                else {
+                    respond(host, "A player UUID is required.".into());
+                    return Flow::Cancel;
+                };
+                let Some(uuid) = parse_player_uuid(input) else {
+                    respond(host, "Enter a valid player UUID.".into());
+                    return Flow::Cancel;
+                };
+                let result =
+                    self.reset_area(host, level, &area, uuid, action == "preview-reset-area");
+                respond(host, result);
+                return Flow::Cancel;
+            }
             let settings = self.settings.lock().unwrap().clone();
             let report = area.inspect(|pos| inspect_prepare_at(host, level, pos, &settings));
             let result = if action == "inspect-area" {
@@ -1130,6 +1215,46 @@ struct InspectArea {
     max: [i32; 3],
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum ResetPlanError {
+    TooMany,
+    Unreadable([i32; 3]),
+}
+
+fn reset_plan<T>(
+    area: &InspectArea,
+    mut inspect: impl FnMut([i32; 3]) -> Result<Option<T>, ()>,
+) -> Result<Vec<T>, ResetPlanError> {
+    let mut targets = Vec::new();
+    for pos in area.positions() {
+        if let Some(target) = inspect(pos).map_err(|_| ResetPlanError::Unreadable(pos))? {
+            if targets.len() == AREA_PREPARE_LIMIT {
+                return Err(ResetPlanError::TooMany);
+            }
+            targets.push(target);
+        }
+    }
+    Ok(targets)
+}
+
+fn reset_target(
+    host: &dyn ServerHost,
+    level: LevelRef,
+    pos: [i32; 3],
+    uuid: u128,
+) -> Result<Option<(Container, api::Compound)>, ()> {
+    if !level.is_loaded(host, pos) {
+        return Err(());
+    }
+    let block = level.block(host, pos).ok_or(())?.id(host);
+    if !matches!(block.as_str(), CHEST | TRAPPED_CHEST | BARREL | SHULKER) {
+        return Ok(None);
+    }
+    let entity = host.block_entity(level, pos).ok_or(())?;
+    let data = entity.data(host).ok_or(())?;
+    Ok(storage::resettable_claim(&data, uuid)?.then_some((Container { entity, level, pos }, data)))
+}
+
 enum AreaCell {
     Ready,
     NotReady,
@@ -1173,26 +1298,28 @@ impl InspectArea {
 
     fn inspect(&self, mut inspect: impl FnMut([i32; 3]) -> AreaCell) -> InspectReport {
         let mut report = InspectReport::default();
-        for x in self.min[0]..=self.max[0] {
-            for y in self.min[1]..=self.max[1] {
-                for z in self.min[2]..=self.max[2] {
-                    let pos = [x, y, z];
-                    match inspect(pos) {
-                        AreaCell::Ready => {
-                            report.ready += 1;
-                            if report.candidates.len() < AREA_PREPARE_LIMIT {
-                                report.candidates.push(pos);
-                            }
-                        }
-                        AreaCell::NotReady => report.not_ready += 1,
-                        AreaCell::Converted => report.converted += 1,
-                        AreaCell::Other => report.other += 1,
-                        AreaCell::Unavailable => report.unavailable += 1,
+        for pos in self.positions() {
+            match inspect(pos) {
+                AreaCell::Ready => {
+                    report.ready += 1;
+                    if report.candidates.len() < AREA_PREPARE_LIMIT {
+                        report.candidates.push(pos);
                     }
                 }
+                AreaCell::NotReady => report.not_ready += 1,
+                AreaCell::Converted => report.converted += 1,
+                AreaCell::Other => report.other += 1,
+                AreaCell::Unavailable => report.unavailable += 1,
             }
         }
         report
+    }
+
+    fn positions(&self) -> impl Iterator<Item = [i32; 3]> + '_ {
+        (self.min[0]..=self.max[0]).flat_map(move |x| {
+            (self.min[1]..=self.max[1])
+                .flat_map(move |y| (self.min[2]..=self.max[2]).map(move |z| [x, y, z]))
+        })
     }
 }
 
@@ -1762,7 +1889,7 @@ mod command_tests {
                 commands: &mut commands,
             },
         );
-        assert_eq!(commands.len(), 15);
+        assert_eq!(commands.len(), 17);
         for command in &commands {
             let public = matches!(
                 command.usage.as_str(),
@@ -1788,6 +1915,12 @@ mod command_tests {
         for action in ["inspect-area", "prepare-area"] {
             assert!(commands.iter().any(|command| {
                 command.usage == format!("lootr {action} <from:block_pos> <to:block_pos>")
+            }));
+        }
+        for action in ["preview-reset-area", "reset-area-uuid"] {
+            assert!(commands.iter().any(|command| {
+                command.usage
+                    == format!("lootr {action} <from:block_pos> <to:block_pos> <uuid:word>")
             }));
         }
         for usage in [
@@ -1897,6 +2030,14 @@ mod command_tests {
                 ("prepare", vec![pos.clone()]),
                 ("inspect-area", vec![from.clone(), to.clone()]),
                 ("prepare-area", vec![from.clone(), to.clone()]),
+                (
+                    "preview-reset-area",
+                    vec![from.clone(), to.clone(), uuid.clone()],
+                ),
+                (
+                    "reset-area-uuid",
+                    vec![from.clone(), to.clone(), uuid.clone()],
+                ),
                 ("schedule-refresh", vec![pos.clone()]),
                 ("schedule-decay", vec![pos.clone()]),
                 ("decay", vec![pos.clone()]),
@@ -1924,6 +2065,25 @@ mod command_tests {
             }
         }
         assert!(host.messages.broadcast_lines().is_empty());
+    }
+
+    #[test]
+    fn reset_plan_refuses_bad_cells_and_excess_matching_targets() {
+        let area = InspectArea::new([32, 64, 0], [0, 64, 0]).unwrap();
+        let ordered = reset_plan(&area, |pos| Ok((pos[0] % 16 == 0).then_some(pos))).unwrap();
+        assert_eq!(ordered, [[0, 64, 0], [16, 64, 0], [32, 64, 0]]);
+        assert_eq!(
+            reset_plan(&area, |pos| Ok(Some(pos))),
+            Err(ResetPlanError::TooMany)
+        );
+        assert_eq!(
+            reset_plan(&area, |pos| if pos[0] == 17 {
+                Err(())
+            } else {
+                Ok(Some(pos))
+            }),
+            Err(ResetPlanError::Unreadable([17, 64, 0])),
+        );
     }
 
     #[test]

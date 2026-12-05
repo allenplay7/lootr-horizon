@@ -2370,7 +2370,7 @@ fn java_opener_history_is_not_a_claim_and_malformed_history_never_exports() {
     );
     let source = world.0.join(format!("data/lootr/{}.dat", uuid_key(ID)));
     let output = Scratch::new();
-    let mut original = saved(&world.0, &source).unwrap();
+    let mut original = saved(&world.0.canonicalize().unwrap(), &source).unwrap();
     let patch = |root: &mut Tag, actual: Tag| {
         let Some(Tag::Compound(data)) = root.get_mut("data") else {
             unreachable!()

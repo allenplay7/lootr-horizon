@@ -85,6 +85,42 @@ pub fn has_inventory(data: &Compound, player: u128) -> bool {
     data.contains_key(&player_key(player).as_str().into())
 }
 
+/// Only a recognizable claim can be removed by a bulk reset. Inspect its
+/// marker without decoding or exposing the inventory.
+pub fn resettable_claim(data: &Compound, player: u128) -> Result<bool, ()> {
+    if !has_inventory(data, player) {
+        return Ok(false);
+    }
+    // Unlike an explicit one-claim reset, a batch must not erase a private
+    // format the current build does not understand. No item decode is needed.
+    validate_inventory_layout(data, player).map(|()| true)
+}
+
+#[cfg(test)]
+#[test]
+fn bulk_reset_matches_depleted_claims_but_not_malformed_or_absent_ones() {
+    let mut data = Compound::new();
+    data.insert(
+        player_key(1).as_str().into(),
+        Tag::Compound(Compound::new()),
+    );
+    data.insert(player_key(2).as_str().into(), Tag::Int(5));
+    data.insert(
+        player_key(4).as_str().into(),
+        Tag::Compound(Compound::from([(
+            "27".into(),
+            Tag::Compound(Compound::new()),
+        )])),
+    );
+    assert_eq!(resettable_claim(&data, 1), Ok(true));
+    assert_eq!(resettable_claim(&data, 2), Err(()));
+    assert_eq!(resettable_claim(&data, 3), Ok(false));
+    assert_eq!(resettable_claim(&data, 4), Err(()));
+    assert!(remove_inventory(&mut data, 1));
+    assert_eq!(resettable_claim(&data, 1), Ok(false));
+    assert_eq!(resettable_claim(&data, 2), Err(()));
+}
+
 fn opened_key(player: u128) -> String {
     format!("{OPENED_PREFIX}{player:032x}")
 }

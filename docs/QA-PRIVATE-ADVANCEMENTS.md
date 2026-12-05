@@ -343,3 +343,48 @@ ordinary barrel with one diamond nearby.
 The barrel's appearance represents current viewer presence only. It neither
 displays nor persists an owner's claim history. It changes the barrel's front
 model, not the lid collision shape or inventory.
+
+#### Repeat the direct v0.4.3 barrel upgrade
+
+Use two disposable separate installations on the pinned Horizon 26.3 host.
+On the first, install the downloaded, checksum-verified v0.4.3 release. Create
+a world named `lootr-qa-barrel-<suffix>` with the fixture data pack, a high
+test floor at Y=149, and empty Survival inventories. In that new world use:
+
+```mcfunction
+/fill 4 149 4 17 149 16 minecraft:stone
+/setblock 9 150 9 minecraft:barrel[facing=east]{LootTable:"lootr_qa:chests/sample",LootTableSeed:-1234567890123L}
+/setblock 13 150 9 minecraft:barrel[facing=west]
+/item replace block 13 150 9 container.3 with minecraft:diamond
+```
+
+Open to LAN on loopback. Join with a different player name and use profiles
+that will retain the same UUIDs after the upgrade. Stand on opposite sides
+of the east-facing barrel. Let the host open it and leave their emerald in
+place. Let the guest take their own one emerald. Close both menus and record
+the `released` checkpoint while both players are still connected. Then
+disconnect the guest, save, and stop the host. Copy this closed fixture world into the candidate installation,
+leaving the source alone. Restart the candidate with the copied world,
+reopen LAN, and reconnect both fixture identities without bringing any
+other items.
+
+For each checkpoint, the read-only verifier reports the block state, seed,
+and identities only after checking the exact claimed and ordinary item
+counts and absence of ground drops. Run it with the same host and guest
+profile names each time. It accepts only named disposable fixture worlds.
+For `disconnected`, leave LAN open with no guest connected and omit
+`--guest-socket`. At all other checkpoints connect the guest with
+`127.0.0.1:<LAN port>` and wait for that client to load the world.
+
+```powershell
+python tools/check_barrel_upgrade.py --ctl C:\Horizon\horizon-ctl.exe --host-socket C:\Fixtures\barrel-host.json --guest-socket C:\Fixtures\barrel-guest.json --world lootr-qa-barrel-01 --guest LootrGuest --phase upgraded
+```
+
+Record each phase as it happens in order: `released`, `upgraded` (neither menu
+open), `host-open`, `both-open`, `guest-only` (host closes), `disconnected`
+(guest leaves while still viewing), and `restarted` (stop the host process,
+reopen the saved candidate world, and rejoin without opening the barrel).
+Repeat `restarted` after the guest opens and closes the still-empty claim.
+The world name, original identities, east facing, signed seed and exact
+item counts must agree with earlier checkpoints. Check the rendered barrel
+front on both clients in the open and closed phases.

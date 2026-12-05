@@ -25,6 +25,87 @@ const CHEST: &str = "lootr:lootr_chest";
 const TRAPPED_CHEST: &str = "lootr:lootr_trapped_chest";
 const BARREL: &str = "lootr:lootr_barrel";
 const SHULKER: &str = "lootr:lootr_shulker";
+const RECOVERY_ITEMS: [&str; 4] = [
+    "minecraft:chest",
+    "minecraft:trapped_chest",
+    "minecraft:barrel",
+    "minecraft:shulker_box",
+];
+
+fn recovery_index(block: &str) -> Option<usize> {
+    match block {
+        CHEST => Some(0),
+        TRAPPED_CHEST => Some(1),
+        BARREL => Some(2),
+        SHULKER => Some(3),
+        _ => None,
+    }
+}
+
+fn preserve_recovered_title(drops: &mut [api::ItemDrop], item: api::ItemKey, title: Option<&Tag>) {
+    let Some(title @ Tag::String(_)) = title else {
+        return;
+    };
+    let mut matching = drops.iter_mut().filter(|drop| drop.stack.item() == item);
+    let Some(drop) = matching.next().filter(|drop| drop.stack.count() == 1) else {
+        return;
+    };
+    if matching.next().is_some()
+        || drop.stack.components().is_some_and(|patch| {
+            let patch = patch.as_nbt();
+            patch.contains_key(&"minecraft:custom_name".into())
+                || patch.contains_key(&"!minecraft:custom_name".into())
+        })
+    {
+        return;
+    }
+    // Change only the already-existing empty vanilla container drop. Never
+    // add a drop or copy the saved claim, table, components or owner data.
+    let _ = drop.stack.apply_components(&api::Compound::from([(
+        "minecraft:custom_name".into(),
+        title.clone(),
+    )]));
+}
+
+#[cfg(test)]
+mod recovered_title_tests {
+    use super::*;
+    use api::{prelude::ItemsHost, testing::FakeHost};
+
+    #[test]
+    fn recovered_item_only_copies_literal_title_without_adding_or_merging_drops() {
+        let mut host = FakeHost::new();
+        let chest = api::Identifier::parse(RECOVERY_ITEMS[0]).unwrap();
+        let emerald = api::Identifier::parse("minecraft:emerald").unwrap();
+        host.registries
+            .resolve_items([chest.clone(), emerald.clone()])
+            .unwrap();
+        let chest = host.item_key(&chest).unwrap();
+        let emerald = host.item_key(&emerald).unwrap();
+        let drop = |item| api::ItemDrop::new(ItemStack::of(item), [1.0; 3], [0.0; 3], 10);
+        let title = Tag::String("Saved title".into());
+        let expected = api::Compound::from([("minecraft:custom_name".into(), title.clone())]);
+        let mut drops = vec![drop(chest), drop(emerald)];
+        preserve_recovered_title(&mut drops, chest, Some(&title));
+        assert_eq!(drops.len(), 2);
+        assert_eq!(drops[0].stack.count(), 1);
+        assert_eq!(drops[0].stack.components().unwrap().as_nbt(), &expected);
+        assert!(drops[1].stack.components().is_none());
+
+        let mut ambiguous = vec![drop(chest), drop(chest)];
+        preserve_recovered_title(&mut ambiguous, chest, Some(&title));
+        assert!(ambiguous.iter().all(|d| d.stack.components().is_none()));
+        let mut removed = vec![drop(chest)];
+        let existing = api::Compound::from([(
+            "!minecraft:custom_name".into(),
+            Tag::Compound(api::Compound::new()),
+        )]);
+        removed[0].stack.apply_components(&existing).unwrap();
+        let before = removed[0].stack.clone();
+        preserve_recovered_title(&mut removed, chest, Some(&title));
+        assert_eq!(removed[0].stack, before);
+    }
+}
 
 fn replacement(block: &str) -> Option<&'static str> {
     match block {
@@ -317,6 +398,7 @@ struct Lootr {
     sounds: container_sounds::Queue,
     pending: Mutex<HashMap<u128, (Container, i64)>>,
     settings: Arc<Mutex<Settings>>,
+    recovery_items: Mutex<Option<[api::ItemKey; 4]>>,
 }
 
 impl Lootr {
@@ -445,6 +527,8 @@ impl Lootr {
 #[api::horizon_mod]
 impl Hooks for Lootr {
     fn register(&self, registrar: &mut dyn Registrar, context: &RegistrationContext) {
+        *self.recovery_items.lock().unwrap() =
+            Some(RECOVERY_ITEMS.map(|id| registrar.item_key(id)));
         advancements::register(registrar);
         claim_feedback::register(registrar, context);
         let kind = registrar
@@ -965,6 +1049,27 @@ impl Hooks for Lootr {
         if menu.container_id(host) == Some(event.window) {
             let _ = host.menu_set_items(event.uuid, event.window, slots);
         }
+    }
+
+    fn block_drops(
+        &self,
+        level: &dyn api::LevelHost,
+        event: &mut api::BlockDropsEvent<'_>,
+    ) -> Flow {
+        if let Some(index) = level.state_block(event.state).and_then(recovery_index)
+            && let Some(entity) = event.block_entity
+            && let Some(saved) = level.block_entity_data(entity)
+        {
+            let item = self
+                .recovery_items
+                .lock()
+                .unwrap()
+                .map(|items| items[index]);
+            if let Some(item) = item {
+                preserve_recovered_title(event.drops, item, saved.get(&storage::TITLE.into()));
+            }
+        }
+        Flow::Continue
     }
 
     fn menu_closed(&self, host: &mut dyn ServerHost, event: &mut MenuClosedEvent) {

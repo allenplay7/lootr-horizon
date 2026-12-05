@@ -33,3 +33,17 @@ Save and restart. The rich title and depleted shared chest should remain
 unchanged. The guest's spent private claim should still be empty and the
 host's should still be stocked. The ordinary diamond stays shared, the
 guest owns exactly two emeralds, and there should be no loose items.
+
+### Check the recovered literal title
+
+In Survival, break the literal-named Lootr chest after confirming it still
+holds an unspent private claim. With the guest out of pickup range, collect
+exactly one vanilla chest with the existing `minecraft:custom_name` only.
+Do not expect any private items, pending table, or claim data on the drop.
+Place the recovered chest and verify that its literal name remains while
+both players see the same empty ordinary inventory. Repeat after restart.
+
+The drop hook uses the removed block entity when the host provides its
+snapshot. Explosion drops on this Horizon pin do not supply a block-entity
+snapshot, so they do not gain a recovered title. Lootr never spawns a
+replacement drop to compensate for missing data or another mod's drop rules.

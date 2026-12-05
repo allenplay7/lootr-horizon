@@ -17,7 +17,8 @@ This matrix describes v0.4.3 on Horizon revision `0b14f8acfd97fa2c750e42795249dc
 | Team-shared claims | Pending | [Issue #14](https://github.com/allenplay7/lootr-horizon/issues/14). |
 | Dimension and loot-table conversion filters | Supported on first manual open | Rust policy tests and native Horizon checks on built-in and custom tables, including restart. Structure generation policy is [still tracked](https://github.com/allenplay7/lootr-horizon/issues/15). |
 | Existing Java Lootr saves | No migration | [Issue #4](https://github.com/allenplay7/lootr-horizon/issues/4); back up worlds before enabling this port. |
-| Advancements, map commands, textures, particles, and notifications | Pending | [Issue #16](https://github.com/allenplay7/lootr-horizon/issues/16). |
+| Advancements and client feedback | Candidate adds owner-only advancements, timer notices and a first-claim spark | [Disposable feedback checks](QA-PRIVATE-ADVANCEMENTS.md). Persistent viewer-specific textures and ambient particles remain open under [#16](https://github.com/allenplay7/lootr-horizon/issues/16). |
+| Map-related operator commands | Pending | Java's `custom-map` is a dimension-wide conversion job, not a filled-map item. See [#17](https://github.com/allenplay7/lootr-horizon/issues/17). |
 | Other mods and custom adapters | No compatibility contract yet | Data-pack loot-table IDs work through Horizon's host roll. Upstream Java add-on APIs and Create/Jade/Sherds hooks are not available to Rust mods by default. Track any specific target with [issue #8](https://github.com/allenplay7/lootr-horizon/issues/8). |
 
 ## Pinned host gaps
@@ -27,9 +28,13 @@ This matrix describes v0.4.3 on Horizon revision `0b14f8acfd97fa2c750e42795249dc
 
 ## Automation policy
 
-Player claims are saved in the Lootr block entity under player-specific keys. They are never part of the block's shared inventory. The mod declares a zero-slot `ModContainer` for every converted block so hoppers and item capability consumers have no slots to read or write. A player can take their own loot through the server-managed menu. Automation must not see unclaimed items or another player's claim. The comparator's fixed signal is public state and does not reveal the contents or claim status of any player.
+Player claims are saved in the Lootr block entity under player-specific keys. They are never part of the block's shared inventory. The mod declares a zero-slot `ModContainer` for every converted block so hoppers and item capability consumers have no slots to read or write. A player can take their own loot through the server-managed menu. In the candidate, a click transfers only as much as fits into the player's main inventory. The rest stays in that player's saved slot, not on the ground. See the [full inventory fixture](QA-PRIVATE-OVERFLOW.md). Automation must not see unclaimed items or another player's claim. The comparator's fixed signal is public state and does not reveal the contents or claim status of any player.
 
 An ordinary vanilla container is unaffected until it converts on a player's first eligible open. A container that has already unpacked its loot table remains vanilla and retains its normal automation behavior. Breaking a converted block discards its private contents. The published v0.4.3 drop tables use an older condition format and can yield no container on 26.3. The [break fixture](QA-TRAPPED-MULTIPLAYER.md#restart-and-check-for-duplication) checks the corrected tables for exactly one empty vanilla container and no private loot.
+
+During first conversion the menu is deferred briefly so the client can learn the new block state. A subsequent main-hand click on another block supersedes that deferred menu. It does not undo the conversion, and it must not open the old target or claim its items. See the [two-click disposable check](QA-PRIVATE-ADVANCEMENTS.md#verify-that-a-newer-vanilla-click-keeps-its-menu).
+
+The candidate also checks that each open private menu still has its original block and a reachable viewer. Leaving reach closes only that viewer, and a trapped chest stops counting them immediately. See the [two-player reach check](QA-TRAPPED-MULTIPLAYER.md#verify-that-out-of-range-viewers-stop-powering-the-chest).
 
 ## Integration checks
 

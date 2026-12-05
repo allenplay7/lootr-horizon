@@ -1,0 +1,28 @@
+{
+  "parent": "lootr:10loot",
+  "display": {
+    "icon": {
+      "id": "minecraft:emerald_block",
+      "count": 1
+    },
+    "title": {
+      "translate": "lootr.advancements.25loot.title"
+    },
+    "description": {
+      "translate": "lootr.advancements.25loot.description"
+    },
+    "frame": "task",
+    "show_toast": true,
+    "announce_to_chat": false
+  },
+  "criteria": {
+    "score": {
+      "trigger": "lootr:score",
+      "conditions": {
+        "score": {
+          "min": 25
+        }
+      }
+    }
+  }
+}

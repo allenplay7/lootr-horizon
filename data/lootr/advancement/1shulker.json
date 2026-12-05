@@ -1,0 +1,22 @@
+{
+  "parent": "lootr:root",
+  "display": {
+    "icon": {
+      "id": "minecraft:shulker_box",
+      "count": 1
+    },
+    "title": {
+      "translate": "lootr.advancements.1shulker.title"
+    },
+    "description": {
+      "translate": "lootr.advancements.1shulker.description"
+    },
+    "show_toast": true,
+    "announce_to_chat": false
+  },
+  "criteria": {
+    "opened": {
+      "trigger": "lootr:shulker_opened"
+    }
+  }
+}

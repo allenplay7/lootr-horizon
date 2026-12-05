@@ -8,12 +8,18 @@ use api::{
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+mod advancements;
+mod claim_feedback;
+mod container_sounds;
 #[cfg(test)]
 mod drop_table_tests;
 mod lifecycle;
+mod private_transfer;
 mod storage;
+mod timer_feedback;
 
-use lifecycle::{Settings, Timer, Visit};
+use container_sounds::Edge;
+use lifecycle::{Settings, Timer, TimerNotice, Visit};
 
 const CHEST: &str = "lootr:lootr_chest";
 const TRAPPED_CHEST: &str = "lootr:lootr_trapped_chest";
@@ -36,7 +42,7 @@ fn replacement(block: &str) -> Option<&'static str> {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Container {
     entity: BlockEntityRef,
     level: LevelRef,
@@ -59,7 +65,7 @@ impl Container {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Session {
     window: i32,
     generation: i64,
@@ -67,6 +73,66 @@ struct Session {
 }
 
 type MenuSessions = Arc<Mutex<HashMap<u128, Session>>>;
+type ChangedViewers = (Container, Option<Edge>);
+
+fn occupied(menus: &HashMap<u128, Session>, container: Container) -> bool {
+    menus.values().any(|session| session.container == container)
+}
+
+fn insert_session(
+    sessions: &MenuSessions,
+    player: u128,
+    session: Session,
+) -> (Option<ChangedViewers>, Option<Edge>) {
+    let mut menus = sessions.lock().unwrap();
+    let was_occupied = occupied(&menus, session.container);
+    let previous = menus
+        .insert(player, session)
+        .filter(|previous| previous.container != session.container)
+        .map(|previous| {
+            let old = previous.container;
+            (old, (!occupied(&menus, old)).then_some(Edge::LastViewer))
+        });
+    (previous, (!was_occupied).then_some(Edge::FirstViewer))
+}
+
+fn remove_session(
+    sessions: &MenuSessions,
+    player: u128,
+    window: Option<i32>,
+) -> Option<ChangedViewers> {
+    remove_matching_session(sessions, player, |session| {
+        window.is_none_or(|id| session.window == id)
+    })
+}
+
+fn remove_matching_session(
+    sessions: &MenuSessions,
+    player: u128,
+    matches: impl FnOnce(&Session) -> bool,
+) -> Option<ChangedViewers> {
+    let mut menus = sessions.lock().unwrap();
+    if !menus.get(&player).is_some_and(matches) {
+        return None;
+    }
+    let container = menus.remove(&player)?.container;
+    Some((
+        container,
+        (!occupied(&menus, container)).then_some(Edge::LastViewer),
+    ))
+}
+
+fn notify_menu_change(
+    host: &mut dyn ServerHost,
+    sounds: &container_sounds::Queue,
+    container: Container,
+    edge: Option<Edge>,
+) {
+    notify_trapped_change(host, container.level, container.pos);
+    if let Some(edge) = edge {
+        container_sounds::enqueue(sounds, container, edge);
+    }
+}
 
 fn opener_count(sessions: &MenuSessions, dimension: &str, pos: [i32; 3]) -> i32 {
     sessions
@@ -139,36 +205,60 @@ impl api::BlockPart for ComparatorPart {
     }
 }
 
-fn close_menus_at(
-    host: &mut dyn ServerHost,
+fn take_closing_sessions(
     sessions: &MenuSessions,
     level: LevelRef,
     pos: [i32; 3],
     selected: Option<u128>,
-) {
+    current_entity: Option<BlockEntityRef>,
+) -> (Vec<u128>, Option<Container>) {
     let mut menus = sessions.lock().unwrap();
-    let players: Vec<_> = menus
-        .iter()
-        .filter(|(uuid, session)| {
-            selected.is_none_or(|player| player == **uuid)
-                && session.container.level == level
-                && session.container.pos == pos
-        })
-        .map(|(uuid, _)| *uuid)
-        .collect();
-    for player in &players {
-        menus.remove(player);
-    }
-    drop(menus);
+    let mut players = Vec::new();
+    let mut closing_current = None;
+    menus.retain(|uuid, session| {
+        let container = session.container;
+        let close = selected.is_none_or(|player| player == *uuid)
+            && container.level == level
+            && container.pos == pos;
+        if close {
+            players.push(*uuid);
+            if Some(container.entity) == current_entity {
+                closing_current = Some(container);
+            }
+        }
+        !close
+    });
+    let emptied = closing_current.filter(|&container| !occupied(&menus, container));
+    (players, emptied)
+}
+
+fn close_menus_at(
+    host: &mut dyn ServerHost,
+    sessions: &MenuSessions,
+    sounds: &container_sounds::Queue,
+    level: LevelRef,
+    pos: [i32; 3],
+    selected: Option<u128>,
+) {
+    // The regular lookup cannot see an entity taken out of the world for its
+    // own tick. The identity lookup keeps its generation without reading it.
+    let current_entity = host.block_entity_identity(level, pos);
+    let (players, emptied) = take_closing_sessions(sessions, level, pos, selected, current_entity);
     for player in players {
         host.close_menu(player);
     }
     notify_trapped_change(host, level, pos);
+    if let Some(container) =
+        emptied.filter(|&container| !occupied(&sessions.lock().unwrap(), container))
+    {
+        container_sounds::enqueue(sounds, container, Edge::LastViewer);
+    }
 }
 
 struct TimerPart {
     settings: Arc<Mutex<Settings>>,
     menus: MenuSessions,
+    sounds: container_sounds::Queue,
 }
 
 #[api::horizon_part]
@@ -208,10 +298,12 @@ impl api::BlockEntityPart for TimerPart {
         match visit {
             Visit::Ready if !power_changed => *event.reply = api::BlockEntityTickReply::Unchanged,
             Visit::Ready => *event.reply = api::BlockEntityTickReply::Changed,
-            Visit::Changed => close_menus_at(host, &self.menus, level, event.pos, None),
+            Visit::Changed => {
+                close_menus_at(host, &self.menus, &self.sounds, level, event.pos, None)
+            }
             Visit::Decayed => {
                 if level.remove_block(host, event.pos, false) {
-                    close_menus_at(host, &self.menus, level, event.pos, None);
+                    close_menus_at(host, &self.menus, &self.sounds, level, event.pos, None);
                 }
                 *event.reply = api::BlockEntityTickReply::Unchanged;
             }
@@ -222,25 +314,83 @@ impl api::BlockEntityPart for TimerPart {
 #[derive(Default)]
 struct Lootr {
     menus: MenuSessions,
+    sounds: container_sounds::Queue,
     pending: Mutex<HashMap<u128, (Container, i64)>>,
     settings: Arc<Mutex<Settings>>,
 }
 
 impl Lootr {
+    fn close_unreachable_menus(&self, host: &mut dyn ServerHost, level: LevelRef) {
+        let viewers: Vec<_> = self
+            .menus
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, session)| session.container.level == level)
+            .map(|(&uuid, &session)| (uuid, session))
+            .collect();
+        for (uuid, session) in viewers {
+            let open = host.menu(uuid, session.window).is_some();
+            if open
+                && host
+                    .player(uuid)
+                    .is_some_and(|player| session.container.still_reachable(host, player))
+            {
+                continue;
+            }
+            // SDK native menus have no backing block for the host to check.
+            // Retire only the observed session, not a replacement installed
+            // during a close callback. Remove it before asking the host to
+            // close so the corresponding callback cannot count it twice.
+            if let Some((container, edge)) =
+                remove_matching_session(&self.menus, uuid, |current| *current == session)
+            {
+                if open {
+                    host.close_menu(uuid);
+                }
+                let edge = edge.filter(|_| !occupied(&self.menus.lock().unwrap(), container));
+                notify_menu_change(host, &self.sounds, container, edge);
+            }
+        }
+    }
+
+    fn supersede_pending_open(&self, uuid: u128, level: LevelRef, pos: [i32; 3]) {
+        let mut pending = self.pending.lock().unwrap();
+        if pending
+            .get(&uuid)
+            .is_some_and(|(queued, _)| queued.level != level || queued.pos != pos)
+        {
+            pending.remove(&uuid);
+        }
+    }
+
     fn close_container_menus(
         &self,
         host: &mut dyn ServerHost,
         container: Container,
         selected: Option<u128>,
     ) {
-        close_menus_at(host, &self.menus, container.level, container.pos, selected);
+        close_menus_at(
+            host,
+            &self.menus,
+            &self.sounds,
+            container.level,
+            container.pos,
+            selected,
+        );
     }
 
     fn open_for(&self, host: &mut dyn ServerHost, player: PlayerRef, container: Container) {
         let settings = self.settings.lock().unwrap().clone();
         match open(host, container, player.uuid(), &settings) {
-            Ok(Some((window, generation))) => {
-                let previous = self.menus.lock().unwrap().insert(
+            Ok(OpenOutcome::Opened(OpenedMenu {
+                window,
+                generation,
+                count_first_open,
+                notice,
+            })) => {
+                let (previous, opened) = insert_session(
+                    &self.menus,
                     player.uuid(),
                     Session {
                         window,
@@ -248,12 +398,26 @@ impl Lootr {
                         container,
                     },
                 );
-                if let Some(previous) = previous {
-                    notify_trapped_change(host, previous.container.level, previous.container.pos);
+                if let Some((previous, edge)) = previous {
+                    notify_menu_change(host, &self.sounds, previous, edge);
                 }
-                notify_trapped_change(host, container.level, container.pos);
+                notify_menu_change(host, &self.sounds, container, opened);
+                if let Some(block) = container.level.block(host, container.pos) {
+                    let id = block.id(host);
+                    advancements::opened(host, player, &id);
+                }
+                if count_first_open {
+                    advancements::count_first_open(host, player);
+                    claim_feedback::send(
+                        host,
+                        player,
+                        container.level.dimension_id(),
+                        container.pos,
+                    );
+                }
+                timer_feedback::send(host, player, notice);
             }
-            Ok(None) => {}
+            Ok(OpenOutcome::Unavailable(notice)) => timer_feedback::send(host, player, notice),
             Err(()) => {
                 let _ = player.tell(
                     host,
@@ -280,7 +444,9 @@ impl Lootr {
 
 #[api::horizon_mod]
 impl Hooks for Lootr {
-    fn register(&self, registrar: &mut dyn Registrar, _: &RegistrationContext) {
+    fn register(&self, registrar: &mut dyn Registrar, context: &RegistrationContext) {
+        advancements::register(registrar);
+        claim_feedback::register(registrar, context);
         let kind = registrar
             .block_entity_type("lootr:personal_loot")
             .blocks(&[CHEST, TRAPPED_CHEST, BARREL, SHULKER])
@@ -291,6 +457,7 @@ impl Hooks for Lootr {
                 TimerPart {
                     settings: Arc::clone(&self.settings),
                     menus: Arc::clone(&self.menus),
+                    sounds: Arc::clone(&self.sounds),
                 },
             )
             .expect("registered Lootr timer part");
@@ -328,6 +495,8 @@ impl Hooks for Lootr {
         event: &mut api::RegisterCommandsEvent<'_>,
     ) {
         event.commands.extend([
+            api::Command::new("lootr notices"),
+            api::Command::new("lootr notices <enabled:boolean>"),
             api::Command::op("lootr status <pos:block_pos>", 2),
             api::Command::op("lootr inspect-claim <pos:block_pos> <uuid:word>", 2),
             api::Command::op("lootr openers <pos:block_pos>", 2),
@@ -358,6 +527,27 @@ impl Hooks for Lootr {
         let respond = |host: &mut dyn ServerHost, message: String| {
             let _ = host.commands().feedback(Text::literal(message));
         };
+        if action == "notices" {
+            let api::CommandSource::Player { player, .. } = event.source else {
+                respond(
+                    host,
+                    "Only a player can change or inspect their timer notices.".into(),
+                );
+                return Flow::Cancel;
+            };
+            let enabled = match event.command.argument("enabled") {
+                None => None,
+                Some(api::CommandArgumentValue::Boolean(enabled)) => Some(*enabled),
+                _ => return Flow::Cancel,
+            };
+            let message = match timer_feedback::preference(host, *player, enabled) {
+                Ok(true) => "Your Lootr timer notices are enabled.",
+                Ok(false) => "Your Lootr timer notices are muted.",
+                Err(_) => "Your Lootr timer notice preference is unavailable.",
+            };
+            respond(host, message.into());
+            return Flow::Cancel;
+        }
         if event.source.permission().level() < 2 {
             respond(host, "Lootr commands require operator level 2.".into());
             return Flow::Cancel;
@@ -618,21 +808,28 @@ impl Hooks for Lootr {
             return Flow::Continue;
         };
         let click = event.click;
-        if click.hand != Hand::Main || *event.use_block == api::TriState::False {
+        if click.hand != Hand::Main {
             return Flow::Continue;
         }
         let Some(player) = host.player(click.player) else {
             return Flow::Continue;
         };
+        let Some(level) = player.level(host) else {
+            return Flow::Continue;
+        };
+        let pos = click.pos;
+        // The short conversion delay is for the original click only. A
+        // newer target supersedes it even when Lootr leaves that use to
+        // vanilla or to another mod. Never roll the old claim afterward.
+        self.supersede_pending_open(click.player, level, pos);
+        if *event.use_block == api::TriState::False {
+            return Flow::Continue;
+        }
         if player.is_spectator(host) != Some(false)
             || player.is_secondary_use_active(host) != Some(false)
         {
             return Flow::Continue;
         }
-        let Some(level) = player.level(host) else {
-            return Flow::Continue;
-        };
-        let pos = click.pos;
         let Some(block) = level.block(host, pos) else {
             return Flow::Continue;
         };
@@ -675,6 +872,7 @@ impl Hooks for Lootr {
             return;
         };
         let level = event.level;
+        self.close_unreachable_menus(host, level);
         let Some(tick) = level.game_time(host) else {
             return;
         };
@@ -692,6 +890,7 @@ impl Hooks for Lootr {
                 self.open_for(host, player, container);
             }
         }
+        container_sounds::flush(host, &self.sounds, level);
     }
 
     fn menu_clicked(&self, host: &mut dyn ServerHost, event: &mut MenuClickedEvent) {
@@ -710,7 +909,11 @@ impl Hooks for Lootr {
             return;
         };
         let settings = self.settings.lock().unwrap().clone();
-        let Ok(Some((mut data, false))) = active_data(host, session.container, &settings, false)
+        let Ok(ActiveData::Ready {
+            mut data,
+            changed: false,
+            ..
+        }) = active_data(host, session.container, &settings, false)
         else {
             host.close_menu(event.uuid);
             return;
@@ -735,17 +938,25 @@ impl Hooks for Lootr {
             } else {
                 stack.count()
             };
-            let split = stack.split(amount);
-            let mut updated = slots.clone();
-            updated[slot] = split.remainder;
-            let result = host.transaction(|host, _| {
+            let result: Result<_, ()> = host.transaction(|host, _| {
+                let inventory = player.inventory_slots(host).ok_or(())?;
+                let limit = private_transfer::stack_limit(host, &stack).ok_or(())?;
+                let transfer = private_transfer::plan(&stack, amount, limit, inventory);
+                if transfer.taken == 0 {
+                    return Ok(None);
+                }
+                let mut updated = slots.clone();
+                updated[slot] = stack.shrink(transfer.taken);
                 storage::set_inventory(host, &mut data, event.uuid, &updated)?;
                 storage::replace(host, session.container.entity, data)?;
-                player
-                    .give_stack(host, split.taken.ok_or(())?)
-                    .map_err(|_| ())
+                for (slot, stack) in transfer.writes {
+                    player
+                        .set_inventory_slot(host, slot, Some(stack))
+                        .map_err(|_| ())?;
+                }
+                Ok(Some(updated))
             });
-            if result.is_ok() {
+            if let Ok(Some(updated)) = result {
                 slots = updated;
             }
         }
@@ -757,18 +968,8 @@ impl Hooks for Lootr {
     }
 
     fn menu_closed(&self, host: &mut dyn ServerHost, event: &mut MenuClosedEvent) {
-        let mut menus = self.menus.lock().unwrap();
-        let closed = if menus
-            .get(&event.uuid)
-            .is_some_and(|entry| entry.window == event.window)
-        {
-            menus.remove(&event.uuid)
-        } else {
-            None
-        };
-        drop(menus);
-        if let Some(closed) = closed {
-            notify_trapped_change(host, closed.container.level, closed.container.pos);
+        if let Some((closed, edge)) = remove_session(&self.menus, event.uuid, Some(event.window)) {
+            notify_menu_change(host, &self.sounds, closed, edge);
         }
     }
 
@@ -777,14 +978,18 @@ impl Hooks for Lootr {
         host: &mut dyn ServerHost,
         event: &mut api::PlayerLoggedOutEvent<'_>,
     ) {
-        let closed = self.menus.lock().unwrap().remove(&event.player);
+        let closed = remove_session(&self.menus, event.player, None);
         self.pending.lock().unwrap().remove(&event.player);
-        if let Some(closed) = closed {
-            notify_trapped_change(host, closed.container.level, closed.container.pos);
+        if let Some((closed, edge)) = closed {
+            notify_menu_change(host, &self.sounds, closed, edge);
         }
     }
 
     fn level_unload(&self, _: &mut dyn ServerHost, event: &mut api::LevelUnloadEvent<'_>) {
+        self.sounds
+            .lock()
+            .unwrap()
+            .retain(|(container, _)| container.level.dimension_id() != event.dimension);
         self.menus
             .lock()
             .unwrap()
@@ -1163,26 +1368,56 @@ fn convert(
     installed
 }
 
+enum ActiveData {
+    Ready {
+        data: api::Compound,
+        changed: bool,
+        notice: Option<TimerNotice>,
+    },
+    Unavailable(Option<TimerNotice>),
+}
+
 fn active_data(
     host: &mut dyn ServerHost,
     container: Container,
     settings: &Settings,
     opening: bool,
-) -> Result<Option<(api::Compound, bool)>, ()> {
+) -> Result<ActiveData, ()> {
     let mut data = container.entity.data(host).ok_or(())?;
     let now = container.level.game_time(host).ok_or(())?;
-    match settings.visit(&mut data, now, opening) {
+    let (visit, notice) = if opening {
+        settings.visit_opening(&mut data, now)
+    } else {
+        (settings.visit(&mut data, now, false), None)
+    };
+    match visit {
         Visit::Decayed => container
             .level
             .remove_block(host, container.pos, false)
-            .then_some(None)
+            .then_some(ActiveData::Unavailable(notice))
             .ok_or(()),
         Visit::Changed if !opening => {
             storage::replace(host, container.entity, data)?;
-            Ok(None)
+            Ok(ActiveData::Unavailable(None))
         }
-        visit => Ok(Some((data, matches!(visit, Visit::Changed)))),
+        visit => Ok(ActiveData::Ready {
+            data,
+            changed: matches!(visit, Visit::Changed),
+            notice,
+        }),
     }
+}
+
+struct OpenedMenu {
+    window: i32,
+    generation: i64,
+    count_first_open: bool,
+    notice: Option<TimerNotice>,
+}
+
+enum OpenOutcome {
+    Opened(OpenedMenu),
+    Unavailable(Option<TimerNotice>),
 }
 
 fn open(
@@ -1190,15 +1425,18 @@ fn open(
     container: Container,
     player: u128,
     settings: &Settings,
-) -> Result<Option<(i32, i64)>, ()> {
-    let Some((mut data, changed)) = active_data(host, container, settings, true)? else {
-        return Ok(None);
+) -> Result<OpenOutcome, ()> {
+    let (mut data, changed, notice) = match active_data(host, container, settings, true)? {
+        ActiveData::Ready {
+            data,
+            changed,
+            notice,
+        } => (data, changed, notice),
+        ActiveData::Unavailable(notice) => return Ok(OpenOutcome::Unavailable(notice)),
     };
     let table = storage::table(&data, storage::TABLE).ok_or(())?;
     let claimed = storage::has_inventory(&data, player);
-    let slots = if claimed {
-        storage::read_inventory(host, &data, player)?
-    } else {
+    if !claimed {
         let stacks = container
             .level
             .roll_loot(host, &table, center(container.pos), None, None)
@@ -1208,25 +1446,305 @@ fn open(
             stacks.into_iter().take(storage::SLOTS).map(Some).collect();
         slots.resize_with(storage::SLOTS, || None);
         storage::set_inventory(host, &mut data, player, &slots)?;
-        slots
-    };
+    }
     let title = match data.get(&storage::TITLE.into()) {
         Some(Tag::String(title)) => title.to_string_lossy(),
         _ => "Personal Loot".into(),
     };
     let generation = lifecycle::generation(&data);
-    if changed || !claimed {
+    let history_changed = storage::prepare_open_history(&mut data, player, claimed);
+    // Keep a single roll even if the SDK refuses to open a window. Its saved
+    // first-open credit is pending, so retrying cannot reroll or lose credit.
+    if changed || !claimed || history_changed {
         storage::replace(host, container.entity, data)?;
     }
-    host.open_menu(
-        player,
-        3,
-        Text::literal(title),
-        slots,
-        MenuReplace::CloseFirst,
-    )
-    .map(|window| window.map(|id| (id, generation)))
-    .map_err(|_| ())
+    let Some(window) = host
+        .open_menu(
+            player,
+            3,
+            Text::literal(title),
+            // Replacing a window runs its close hooks before the host opens
+            // the next one. Do not send the earlier snapshot across that gap.
+            Vec::new(),
+            MenuReplace::CloseFirst,
+        )
+        .map_err(|_| ())?
+    else {
+        return Ok(OpenOutcome::Unavailable(None));
+    };
+    let published = (|| {
+        let current = container.entity.data(host).ok_or(())?;
+        let credit = finish_open(host, current, player, generation, |host, slots| {
+            if !host
+                .player(player)
+                .is_some_and(|player| container.still_reachable(host, player))
+            {
+                return Err(());
+            }
+            // The host refuses this update if a hook already replaced the window.
+            host.menu_set_items(player, window, slots).map_err(|_| ())
+        })?;
+        if let Some(data) = credit {
+            storage::replace(host, container.entity, data)?;
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    })();
+    let count_first_open = match published {
+        Ok(credited) => credited,
+        Err(()) => {
+            // Do not close a different menu that took this window's place.
+            if host.menu(player, window).is_some() {
+                host.close_menu(player);
+            }
+            return Err(());
+        }
+    };
+    Ok(OpenOutcome::Opened(OpenedMenu {
+        window,
+        generation,
+        count_first_open,
+        notice,
+    }))
+}
+
+fn finish_open(
+    host: &mut dyn ServerHost,
+    mut current: api::Compound,
+    player: u128,
+    generation: i64,
+    send: impl FnOnce(&mut dyn ServerHost, Vec<Option<ItemStack>>) -> Result<(), ()>,
+) -> Result<Option<api::Compound>, ()> {
+    if lifecycle::generation(&current) != generation {
+        return Err(());
+    }
+    // Read the actual saved claim after open, even for previously accounted
+    // owners. A reset can remove their inventory without changing generation.
+    let slots = storage::read_inventory(host, &current, player)?;
+    send(host, slots)?;
+    Ok(storage::complete_first_open(&mut current, player).then_some(current))
+}
+
+#[cfg(test)]
+mod open_publication_tests {
+    use super::*;
+    use api::prelude::ItemsHost;
+    use api::testing::FakeHost;
+
+    const OWNER: u128 = 11;
+    const OTHER: u128 = 22;
+
+    #[test]
+    fn replacement_menu_cannot_publish_a_reset_legacy_claim_or_an_old_generation() {
+        let mut host = FakeHost::new();
+        let mut data = api::Compound::new();
+        storage::set_inventory(&host, &mut data, OWNER, &[]).unwrap();
+        storage::set_inventory(&host, &mut data, OTHER, &[]).unwrap();
+        assert!(storage::prepare_open_history(&mut data, OWNER, true));
+        assert!(storage::prepare_open_history(&mut data, OTHER, false));
+        let generation = lifecycle::generation(&data);
+
+        // A close hook ran after open prepared an already-accounted claim.
+        // Resetting just this owner does not change the container generation.
+        assert!(storage::remove_inventory(&mut data, OWNER));
+        assert_eq!(
+            finish_open(&mut host, data.clone(), OWNER, generation, |_, _| {
+                panic!("invalidated claim was sent to the window")
+            }),
+            Err(())
+        );
+        assert!(storage::pending_first_open(&data, OTHER));
+
+        lifecycle::advance_generation(&mut data);
+        assert_eq!(
+            finish_open(&mut host, data, OTHER, generation, |_, _| {
+                panic!("claim from an old generation was sent to the window")
+            }),
+            Err(())
+        );
+    }
+
+    #[test]
+    fn refused_slot_sync_preserves_saved_credit_until_an_accepted_owner_only_update() {
+        let mut host = FakeHost::new();
+        let emerald = api::Identifier::parse("minecraft:emerald").unwrap();
+        let diamond = api::Identifier::parse("minecraft:diamond").unwrap();
+        host.registries
+            .resolve_items([emerald.clone(), diamond.clone()])
+            .unwrap();
+        let mut data = api::Compound::new();
+        let owner_stack = ItemStack::of(host.item_key(&emerald).unwrap());
+        let other_stack = ItemStack::of(host.item_key(&diamond).unwrap());
+        // The current save differs from the view prepared before switching
+        // windows. Only the current slot contents may reach the new window.
+        let mut owner_slots = vec![None; storage::SLOTS];
+        owner_slots[9] = Some(owner_stack);
+        storage::set_inventory(&host, &mut data, OWNER, &owner_slots).unwrap();
+        storage::set_inventory(&host, &mut data, OTHER, &[Some(other_stack)]).unwrap();
+        assert!(storage::prepare_open_history(&mut data, OWNER, false));
+        let generation = lifecycle::generation(&data);
+
+        let check_slots = |host: &mut dyn ServerHost, slots: Vec<Option<ItemStack>>| {
+            assert_eq!(slots.len(), storage::SLOTS);
+            assert_eq!(slots.iter().flatten().count(), 1);
+            let item = slots[9].as_ref().unwrap();
+            assert_eq!(item.item(), host.item_key(&emerald).unwrap());
+            assert_eq!(item.count(), 1);
+        };
+        assert_eq!(
+            finish_open(&mut host, data.clone(), OWNER, generation, |host, slots| {
+                check_slots(host, slots);
+                Err(())
+            }),
+            Err(())
+        );
+
+        let accept = |host: &mut dyn ServerHost, slots| {
+            check_slots(host, slots);
+            Ok(())
+        };
+        let saved = finish_open(&mut host, data, OWNER, generation, accept)
+            .unwrap()
+            .expect("accepted first update persists credit");
+        assert_eq!(
+            finish_open(&mut host, saved.clone(), OWNER, generation, accept),
+            Ok(None)
+        );
+        assert!(!storage::pending_first_open(&saved, OWNER));
+        let other = storage::read_inventory(&host, &saved, OTHER).unwrap();
+        assert_eq!(
+            other[0].as_ref().unwrap().item(),
+            host.item_key(&diamond).unwrap()
+        );
+    }
+}
+
+#[cfg(test)]
+mod viewer_tests {
+    use super::*;
+    use api::{prelude::BlockEntitiesHost, testing::FakeHost};
+
+    fn fixture(host: &mut FakeHost, pos: [i32; 3]) -> Container {
+        host.level.block_entity(pos);
+        let level = host.level.level();
+        Container {
+            entity: host.block_entity(level, pos).unwrap(),
+            level,
+            pos,
+        }
+    }
+
+    fn menu(container: Container, window: i32) -> Session {
+        Session {
+            window,
+            generation: 0,
+            container,
+        }
+    }
+
+    #[test]
+    fn multiple_viewers_only_signal_first_and_last_and_intolerant_of_stale_close() {
+        let container = fixture(&mut FakeHost::new(), [10, 65, 0]);
+        let sessions = MenuSessions::default();
+        assert_eq!(
+            insert_session(&sessions, 11, menu(container, 1)),
+            (None, Some(Edge::FirstViewer))
+        );
+        assert_eq!(
+            insert_session(&sessions, 22, menu(container, 3)),
+            (None, None)
+        );
+        assert_eq!(
+            insert_session(&sessions, 11, menu(container, 4)),
+            (None, None)
+        );
+        assert_eq!(remove_session(&sessions, 11, Some(1)), None);
+        assert_eq!(
+            remove_session(&sessions, 11, Some(4)),
+            Some((container, None))
+        );
+        assert_eq!(
+            remove_session(&sessions, 22, None),
+            Some((container, Some(Edge::LastViewer)))
+        );
+        assert_eq!(remove_session(&sessions, 22, Some(3)), None);
+    }
+
+    #[test]
+    fn switching_containers_does_not_stop_a_second_viewers_session() {
+        let mut host = FakeHost::new();
+        let a = fixture(&mut host, [0, 65, 0]);
+        let b = fixture(&mut host, [1, 65, 0]);
+        let sessions = MenuSessions::default();
+        insert_session(&sessions, 11, menu(a, 1));
+        insert_session(&sessions, 22, menu(a, 1));
+        assert_eq!(
+            insert_session(&sessions, 11, menu(b, 2)),
+            (Some((a, None)), Some(Edge::FirstViewer))
+        );
+        assert_eq!(
+            insert_session(&sessions, 22, menu(b, 2)),
+            (Some((a, Some(Edge::LastViewer))), None)
+        );
+        assert_eq!(remove_session(&sessions, 22, Some(2)), Some((b, None)));
+        assert_eq!(
+            remove_session(&sessions, 11, Some(2)),
+            Some((b, Some(Edge::LastViewer)))
+        );
+    }
+
+    #[test]
+    fn owner_reset_and_refresh_share_the_same_sound_and_power_viewers() {
+        let container = fixture(&mut FakeHost::new(), [0, 65, 0]);
+        let sessions = MenuSessions::default();
+        let take = |owner| {
+            take_closing_sessions(
+                &sessions,
+                container.level,
+                container.pos,
+                owner,
+                Some(container.entity),
+            )
+        };
+        let power = || opener_count(&sessions, container.level.dimension_id(), container.pos);
+        insert_session(&sessions, 11, menu(container, 1));
+        insert_session(&sessions, 22, menu(container, 3));
+        assert_eq!(power(), 2);
+
+        assert_eq!(take(Some(22)), (vec![22], None));
+        assert_eq!(power(), 1);
+        assert_eq!(
+            insert_session(&sessions, 22, menu(container, 4)),
+            (None, None)
+        );
+        assert_eq!(remove_session(&sessions, 22, Some(3)), None);
+        assert_eq!(power(), 2);
+
+        let (mut players, emptied) = take(None);
+        players.sort_unstable();
+        assert_eq!(players, [11, 22]);
+        assert_eq!(emptied, Some(container));
+        assert_eq!(power(), 0);
+        assert_eq!(remove_session(&sessions, 11, Some(1)), None);
+        assert_eq!(remove_session(&sessions, 22, Some(4)), None);
+        assert_eq!(take(None), (vec![], None));
+    }
+
+    #[test]
+    fn detached_or_replaced_container_has_no_forced_close_sound() {
+        let mut host = FakeHost::new();
+        let container = fixture(&mut host, [0, 65, 0]);
+        let other = fixture(&mut host, [1, 65, 0]);
+        for identity in [None, Some(other.entity)] {
+            let sessions = MenuSessions::default();
+            insert_session(&sessions, 11, menu(container, 1));
+            assert_eq!(
+                take_closing_sessions(&sessions, container.level, container.pos, None, identity),
+                (vec![11], None)
+            );
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1244,8 +1762,14 @@ mod command_tests {
                 commands: &mut commands,
             },
         );
-        assert_eq!(commands.len(), 13);
-        assert!(commands.iter().all(|command| command.level == 2));
+        assert_eq!(commands.len(), 15);
+        for command in &commands {
+            let public = matches!(
+                command.usage.as_str(),
+                "lootr notices" | "lootr notices <enabled:boolean>"
+            );
+            assert_eq!(command.level, if public { 0 } else { 2 });
+        }
         assert!(
             commands.iter().any(
                 |command| command.usage == "lootr reset-player <pos:block_pos> <player:player>"
@@ -1279,6 +1803,56 @@ mod command_tests {
                     .any(|command| command.usage == format!("lootr {action} <pos:block_pos>"))
             );
         }
+    }
+
+    #[test]
+    fn personal_preference_uses_the_player_source_and_cannot_be_set_from_console() {
+        let mut host = FakeHost::new();
+        let dimension = host.level.level().dimension();
+        host.join(1, 1);
+        host.join(2, 2);
+        let a = host.player(1).unwrap();
+        let b = host.player(2).unwrap();
+        let command = api::CommandInvocation::new(
+            vec!["lootr".into(), "notices".into()],
+            vec![api::CommandArgument::new(
+                "enabled".into(),
+                api::CommandArgumentValue::Boolean(false),
+            )],
+            dimension,
+            [0.0, 64.0, 0.0],
+        );
+        let lootr = Lootr::default();
+        let run = |host: &mut FakeHost, source: api::CommandSource| {
+            assert!(matches!(
+                lootr.run_mod_command(
+                    host,
+                    &mut api::RunModCommandEvent {
+                        source: &source,
+                        command: &command,
+                        cancelled: false,
+                    }
+                ),
+                Flow::Cancel
+            ));
+        };
+        run(
+            &mut host,
+            api::CommandSource::Console {
+                permission: api::PermissionLevel::Owners,
+            },
+        );
+        assert_eq!(timer_feedback::preference(&mut host, a, None), Ok(true));
+        assert_eq!(timer_feedback::preference(&mut host, b, None), Ok(true));
+        run(
+            &mut host,
+            api::CommandSource::Player {
+                player: b,
+                permission: api::PermissionLevel::All,
+            },
+        );
+        assert_eq!(timer_feedback::preference(&mut host, b, None), Ok(false));
+        assert!(host.messages.broadcast_lines().is_empty());
     }
 
     #[test]
@@ -1622,6 +2196,70 @@ mod trapped_redstone_tests {
                 container,
             },
         );
+    }
+
+    #[test]
+    fn retired_snapshot_does_not_close_a_reopened_view_or_the_other_owner() {
+        let mut host = FakeHost::new();
+        let chest = container(&mut host, POS);
+        let lootr = Lootr::default();
+        open_session(&lootr, 1, 3, chest);
+        open_session(&lootr, 2, 3, chest);
+        let original = lootr.menus.lock().unwrap()[&1];
+
+        open_session(&lootr, 1, 4, chest);
+        assert_eq!(
+            remove_matching_session(&lootr.menus, 1, |current| *current == original),
+            None
+        );
+        assert_eq!(
+            opener_count(&lootr.menus, chest.level.dimension_id(), POS),
+            2
+        );
+        let replacement = lootr.menus.lock().unwrap()[&1];
+        assert_eq!(
+            remove_matching_session(&lootr.menus, 1, |current| *current == replacement),
+            Some((chest, None))
+        );
+        assert_eq!(
+            opener_count(&lootr.menus, chest.level.dimension_id(), POS),
+            1
+        );
+        assert_eq!(
+            remove_session(&lootr.menus, 2, Some(3)),
+            Some((chest, Some(Edge::LastViewer)))
+        );
+    }
+
+    #[test]
+    fn a_new_block_target_supersedes_only_that_players_deferred_open() {
+        let mut host = FakeHost::new();
+        let mut nether = FakeHost::new();
+        nether.level = FakeLevel::new("minecraft:the_nether");
+        let chest = container(&mut host, POS);
+        let nether_chest = container(&mut nether, POS);
+        let lootr = Lootr::default();
+        lootr
+            .pending
+            .lock()
+            .unwrap()
+            .extend([(1, (chest, 42)), (2, (chest, 43))]);
+
+        // Retrying the same target leaves its original deadline unchanged.
+        lootr.supersede_pending_open(1, chest.level, POS);
+        assert_eq!(lootr.pending.lock().unwrap().get(&1), Some(&(chest, 42)));
+
+        // A different block does not need to belong to Lootr. A second
+        // player at the same target keeps their own queued interaction.
+        lootr.supersede_pending_open(1, chest.level, [11, 64, -2]);
+        assert_eq!(
+            *lootr.pending.lock().unwrap(),
+            HashMap::from([(2, (chest, 43))])
+        );
+
+        // Equal coordinates in a different dimension are not the same target.
+        lootr.supersede_pending_open(2, nether_chest.level, POS);
+        assert!(lootr.pending.lock().unwrap().is_empty());
     }
 
     #[test]

@@ -1,0 +1,320 @@
+# Disposable-world check for private Lootr advancements
+
+Use the Horizon 26.3 revision in [the manifest](../horizon-mod.toml), two real players
+with different UUIDs, and a new isolated installation and save. Disable Lootr timers.
+The same candidate and Horizon build should be installed on both clients. Copy the
+[one-emerald data pack](../tests/fixtures/custom-loot-pack) into the disposable world's
+`datapacks` directory and confirm it is enabled.
+
+## Upgrade and verify owner-only feedback
+
+1. With v0.4.3 installed, create a loot-table chest at a loaded position:
+
+   ```mcfunction
+   /setblock <pos> minecraft:chest{LootTable:"lootr_qa:chests/sample",LootTableSeed:-1234567890123L}
+   ```
+
+   Player A opens it and takes the emerald. Player B does not open it yet. Save, stop the
+   game and install the candidate before reopening this same disposable save.
+2. Before either player uses a Lootr container, verify that both identities are online,
+   neither has `lootr:1chest`, and the chest is still converted with its original seed.
+   Check progress on the server without granting it, for example:
+
+   ```mcfunction
+   /execute if entity @a[name=PlayerA,advancements={lootr:1chest=true}]
+   /execute if entity @a[name=PlayerB,advancements={lootr:1chest=true}]
+   ```
+
+   Substitute the actual player names. A false result must be a valid query, not an unknown
+   advancement error.
+3. A reopens the converted chest. Their empty menu stays empty, their advancement tab
+   shows the Lootr root and chest progress, and their client sees the chest toast with
+   readable text. B has no change in progress, sees no toast, and receives no announcement.
+   A closes and reopens the menu. It still shows no loot, with no repeat toast or chat.
+4. B opens that same chest and sees exactly one emerald in their own claim. Verify only
+   B receives the toast for this open. Both players now have the root and chest
+   advancements. B takes the emerald and tries the empty slot again. Neither player may
+   gain a second emerald from this chest. Stop and restart the server with menus closed.
+   Verify both players' advancements, items and empty claims persist with no repeat toast.
+   Repeat with the roles swapped on a separate chest to check that slot updates reach
+   both the integrated host and the remote guest.
+
+## Verify the mapping and vanilla controls
+
+Place a trapped chest, barrel, and shulker box using the same pending loot table. Use
+one instance of each at a distinct position. Have only A open them, then verify the
+matching advancement for each and no other new advancement:
+
+| Eligible vanilla container | Advancement |
+| --- | --- |
+| Trapped chest | `lootr:trapped_chest` |
+| Barrel | `lootr:1barrel` |
+| Shulker box | `lootr:1shulker` |
+
+Before that step, open a **separate** ordinary barrel with a manually placed item as B.
+It must remain vanilla shared storage, and B must still have no `lootr:1barrel`. As a spectator, B may try interacting with a converted container, but a denied personal
+menu must not grant its criterion.
+Repeat on a fresh disposable world with no other advancement packs to verify root and
+child progression from the first successful Lootr open. Record the pinned build, package
+checksum, server advancement queries, both client observations, and inventory counts.
+
+## Verify count milestones through reset, refresh and restart
+
+Use a separate disposable world for this check, or count new first opens from a
+known starting total. The registered `lootr:looted_stat` is per player. An
+operator can create an objective for observation without displaying it:
+
+```mcfunction
+/scoreboard objectives add lootrqa minecraft.custom:lootr.looted_stat
+/scoreboard players get PlayerA lootrqa
+/scoreboard players get PlayerB lootrqa
+```
+
+Create the objective before the first qualifying open. No score set yet is
+equivalent to zero for this observation. Do not display the scoreboard to guests.
+
+To record both sets of scores and awards at a checkpoint, name the world
+`lootr-qa-advancement-<suffix>`, use English command output, and leave only
+the named guest connected. Use the host's local JSON control endpoint.
+
+```powershell
+python tools/check_advancement_progress.py --ctl C:\Horizon\horizon-ctl.exe --host-socket C:\Fixtures\adv-host.json --world lootr-qa-advancement-01 --guest LootrAdvGuest
+```
+
+Keep both players idle during each snapshot. The observer queries the registered
+objective and advancement state without granting anything. An unknown objective or advancement fails the check rather
+than looking like a zero score or an unearned award. Save its JSON at each
+checkpoint. It does not inspect slots, render toasts, or prove a process restart.
+
+1. Have A open nine distinct pending one-emerald chests and take the first
+   chest's emerald. B opens only that first chest, takes their own emerald, and
+   keeps count one. Ordinary storage or a refused menu does not change a count.
+   Reopening the first chest must leave both claims empty and the scores at
+   nine and one. Neither player has `lootr:10loot` yet.
+2. A opens a tenth distinct chest. Confirm the score changes to 10, only A gets
+   the milestone toast and progress, and B's score and advancements do not
+   change. Compare inventory totals before and after the milestone.
+3. Save and restart. Recreate the same two-player session and verify scores,
+   empty claims, and earned progress persist without another toast. Use the
+   disposable world to reset A's first claim by UUID and reopen it. Only A
+   gets the intentionally reset loot and the score must stay at 10. Repeat
+   after a configured refresh of that chest. A refresh can intentionally
+   replenish both owners, but must not increment their distinct-open scores.
+4. Continue opening distinct pending chests to verify 25, 50 and 100, with
+   no milestone before its threshold and no additional item, XP or reward
+   when it fires. As an upgrade control, the existing depleted v0.4.3 claim
+   in the first fixture grants its type advancement but does not add a count.
+5. In a fresh upgrade fixture, create two more claimed chests on v0.4.3.
+   After upgrading, reset A's claim by UUID at the first chest. Enable
+   refresh, run `lootr schedule-refresh` at the second chest and let it
+   expire, all before either chest has been
+   reopened on the candidate. Reopen each as A. The intentional fresh loot
+   is available once, but neither old claim adds to A's first-open count.
+   B's first opening of the same block still adds one if B never claimed it.
+
+## Verify private timer feedback
+
+In a fresh copy of the fixture, use two clients and set `refresh_ticks = 400`,
+`decay_ticks = 800`, and `timer_notify_ticks = 450`. Repeat with the integrated
+host and the remote guest as the opener. This is a visual check as well as a
+server-side loot check.
+
+1. A opens a new pending one-emerald chest. Only A sees the refresh-start
+   action bar text, not a shared chat line. B opens the same chest while the
+   timer is running. Only B sees a remaining-time notice, and both players get
+   their own emerald. Take each emerald and confirm the private menus stay
+   empty until refresh.
+2. After a restart **before** the deadline, verify the deadline and both
+   empty claims are unchanged, then check that a reopen shows remaining time
+   rather than restarting the timer. When both deadlines are within the
+   notification range, confirm only one notice is visible and it describes
+   the earlier deadline. Tick-driven expiration and bystanders stay silent.
+3. Set `timer_notify_ticks = 0` in this disposable world and verify the next
+   qualifying open shows no timer action bar. Run the normal refresh and decay
+   checks anyway. Refill only at the saved refresh deadline. There must be no
+   shared loot, block drops from decay, or repeat milestone credit. Open a
+   separate ordinary chest with a manually inserted item and confirm it has
+   no Lootr message and still behaves as ordinary vanilla storage.
+
+Rust fixtures also cover an expiry processed exactly by an open, including
+decay priority when both deadlines are due. The client message contains only
+the timer kind and time, never the loot inventory, owner, or block position.
+
+### Check the two live action bars with Horizon control
+
+Use English (US) in both disposable instances and name the save
+`lootr-qa-timer-notice-<suffix>`. Start the host as an operator and open LAN
+to exactly one guest. Place both players within reach of the target and close
+their menus. The helper sets a different short action-bar control on each
+client, opens the target as the named actor, verifies only that actor's
+overlay changes, and checks fresh chat for leakage. It fails if either client
+cannot see its positive control. It reads the live UI state without checking
+rendered pixels, so the Windows visual check still applies.
+
+```powershell
+python tools/check_timer_feedback.py --ctl C:\Fixture\horizon-ctl.exe --host-socket C:\Fixture\host.json --guest-socket C:\Fixture\guest.json --world lootr-qa-timer-notice-a --guest LootrNoticeB --actor host --pos 9 150 9 --expect refresh-start
+```
+
+Close the host's menu and repeat as `--actor guest --expect refresh`. Compare
+the returned seconds with the saved deadline. If timing out during a restart
+check, use longer fixture durations so the deadline survives the restart.
+Run the same helper with `--expect silent` after disabling notifications and
+on the ordinary chest. It leaves menus open for the independent item checks.
+
+## Verify ordinary container sounds
+
+Use a separate fresh disposable world with both client sound sliders enabled.
+Converted chests and trapped chests use the normal chest sound, and barrels
+and shulkers use their own vanilla open/close sounds. A sound reports only the
+public fact that a menu has started or stopped being viewed. It does not
+distinguish full, depleted, new, or previously opened claims.
+
+1. Before publishing LAN, open and close a converted container. Expect one
+   positioned open and one positioned close sound on the integrated client.
+2. On LAN, have A and B stand near the same converted block. A opens it and
+   both hear the open sound. With A's menu still open, B opens theirs. There
+   is no second sound on either client. A closes and both stay silent while
+   B keeps their menu. The last close sounds once, even if it is caused by a
+   disconnect. Repeat for all four kinds.
+3. Take each client's own items and compare counts. After a process restart
+   the container is silent until opened, a depleted menu is still depleted,
+   and opening it plays the same sound. Check a nearby ordinary chest with
+   a manually inserted item still follows the vanilla path.
+
+The pinned level sound API routes through the LAN hub and does not play on
+the integrated window. Lootr uses the vanilla positioned sound command on
+the authority's level tick, outside an individual guest's menu callback,
+so ordinary positional attenuation covers both clients. The cue is not saved
+and does not transmit any private data. This does not add lid animations.
+
+## Scope
+
+The bundled advancements use vanilla artwork and toasts, no chat announcement, and no
+item, XP, recipe, or function rewards. Reopening an existing claim can earn newly
+installed advancement progress. The host saves and deduplicates completion using its
+normal player advancement data. Logout, reset, and refresh do not clear advancement
+progress. The trigger does not send a claim inventory or a player's UUID.
+The first-open marker is separate from the saved claim and remains when
+loot is reset or refreshed. A fresh roll is saved with credit pending. A
+refused menu or slot update leaves the same roll and pending credit for
+the next successful open. The new window starts without private items.
+After the prior window's close hooks return, Lootr checks the current
+container generation and sends only the opening player's current saved
+slots. A claim reset before this check closes the empty window without
+publishing the invalidated inventory or awarding progress. The mod saves
+the completed marker before asking the host to award the
+statistic, so a retry cannot count twice. This sequence is covered by the
+Rust save-state tests. A legacy claim is recorded without award on reopen,
+reset or refresh. If an older build destroyed the claim before the upgrade,
+its save does not carry enough history to distinguish it from a first open.
+Scores are normally per player. An operator who explicitly displays a
+stat-backed scoreboard can share the count, but it never shows anyone's
+inventory or identifies individual containers.
+
+Java Lootr also ships archaeology, social, and other special advancements.
+Their triggers and some underlying gameplay are still unported. The
+Horizon 100-open milestone does not grant Java's trophy. Java's
+`custom-map` is a dimension conversion job tracked in
+[#17](https://github.com/allenplay7/lootr-horizon/issues/17), not a filled-map item.
+This port uses an action bar for timer notices and does not provide Java's
+optional timer toast. Players can instead [mute and restore their own notices](#check-personal-timer-notice-preferences)
+with a persisted per-world preference. A first new claim sends a brief local spark
+to that opener. This is not Lootr's ambient unopened or refreshing particle field.
+Per-viewer skins and persistent visual markers are still unsupported. Shared block textures are unchanged.
+
+## Check the private first-claim spark
+
+Start two Horizon clients on the pinned build with `--game-tests` and capture
+separate logs. For WebAssembly, look in each disposable game directory under
+`horizon-mod-data/lootr/qa-first-claim-cues.txt` instead. Use a separate game
+directory per client, and compare receipts before and after a restart because
+this file survives process exits. In a new disposable LAN world, place a pending chest with the
+[one-emerald fixture](../tests/fixtures/custom-loot-pack) and stock a separate
+ordinary barrel with a diamond. Keep both players nearby. Do not use a real world.
+
+1. Let each player open the converted chest for the first time while the other
+   watches. Only the opener's log should show `Lootr first-claim cue` with the
+   dimension, chest position and `submitted 4`. Each player should see a short
+   burst in a rendered client with normal particle settings. Taking an item is
+   not required. Leave the host's emerald and have the guest take exactly one.
+2. Reopen after closing the menu. Neither client should report a second cue.
+   Restart the host and repeat. The guest's claim should still be empty, the host
+   should still have one private emerald, and neither should get another cue.
+3. Check the barrel remains vanilla with exactly one diamond and no cue.
+   There should be no loose items or extra withdrawals. Repeat on a disposable
+   copy of a v0.4.3 save. Old claims should not acquire a retrospective cue.
+4. Repeat with a client whose Lootr build lacks the optional channel. It should
+   still connect and receive its own loot normally. There is no fallback world
+   particle broadcast when that client cannot receive this cosmetic cue.
+
+Headless logs confirm recipient scope and local submission, not rendered visibility.
+
+## Check personal timer notice preferences
+
+Use the pinned Horizon host and two clients in a **disposable** world with
+`refresh_ticks = 3600`, `decay_ticks = 7200` and `timer_notify_ticks = 7200`.
+Keep the guest at permission level 0. Use the [two-client action-bar check](#check-the-two-live-action-bars-with-horizon-control)
+with a fresh control message for each client before each tested open.
+
+1. With no preferences saved, check that both players report enabled. Have the host
+   open a pending one-emerald chest, see the normal refresh notice, and leave the
+   host's emerald untouched. Record the saved refresh and decay deadlines.
+2. The guest runs `/lootr notices false` and confirms their preference is muted.
+   Attempts to add the host as a command argument must fail. The host still reports
+   enabled. Verify the guest sees a silent open, receives their own one emerald,
+   and leaves the host's claim and both deadlines untouched. The host still sees
+   the refresh notice on their next open.
+3. Save and fully restart the host. Reconnect both identities. Verify that the
+   guest remains muted, the host still gets their own refresh notice, and the loaded
+   guest claim is empty. Have the guest run `/lootr notices true` and reopen to
+   verify the notice immediately returns, without changing the spent claim.
+4. Confirm that the host still has one private emerald, the guest has exactly one
+   in their inventory, and an ordinary stocked barrel still contains just its
+   original diamond. No loose loot should appear. Finally, restart with
+   `timer_notify_ticks = 0` and verify that an enabled player also opens silently.
+
+Repeat from a disposable copy of a v0.4.3 fixture to verify that an older player
+without a preference still defaults to enabled, and that installing this build or
+changing the preference does not modify a previously saved claim.
+
+## Check the advancement and sound draft with the conversion fix
+
+Use the [conversion fix in PR #35](https://github.com/allenplay7/lootr-horizon/pull/35) together with this draft. The old vanilla roll that could occur during the block replacement must be gone independently of the first-open accounting. Install the [structure fixture and rearming observer in PR #34](https://github.com/allenplay7/lootr-horizon/pull/34) in a new disposable seed-42 world with normal terrain. Launch the pinned host with `--game-tests`. Capture a separate host log per process. Keep the ordinary controls outside any Lootr block.
+
+1. Let a hopper at `9 26 9` fill from the generated chest at `9 27 9` without opening that chest. The first log must contain the observer's `armed chunk=0 0 new=true` marker and exactly one genuine vanilla fill at `9 27 9`. The hopper must still get one emerald. Prepare safe platforms and place pending chests, trapped chests, barrels and shulker boxes at `x=9, z=9` and Y=150, 95, 85 and 75 respectively. Give each the buried-treasure fixture table and signed seed `-1234567890123L`.
+2. Add the undisplayed `lootrqa` statistic objective on the host. For each pending target, let A open it while B waits nearby. Only A should earn the relevant type advancement and one distinct-open point. Let B open a separate claim before A closes. Both clients should get one positional open sound on the first open and one close sound when the last viewer leaves. Intermediate opens and closes do not add a sound. B should collect exactly four emeralds in total while A leaves all four private rolls untouched. Verify no fill observation at any converted target.
+3. Have B open a distinct ordinary barrel with a manually inserted diamond. It must stay vanilla and cannot add a Lootr statistic point. Let A open six more distinct pending chests. At nine, neither player has the 10-open advancement. At ten, only A has it. The host and guest's inventories must not gain a reward.
+4. Save, stop the host process, and reconnect the same identities. Confirm the saved-chunk arming marker before expecting no further shared rolls. Check scores of 10 and 4, the earlier awards, the signed metadata, and both players' original claims. Let the guest reopen a spent claim, then disconnect with the menu open. They must gain no item and the host must get just one last-close sound. The ordinary stock and original hopper item must be unchanged.
+5. Repeat from a **copy** of a separate v0.4.3 disposable save with one retained claim and one spent claim. The first successful reopen can earn the matching type advancement, but neither old claim may add a distinct-open point or reroll. A genuinely new claim in the upgraded save should add one. Verify no changes to the ordinary inventory or counts beyond the items explicitly taken.
+## Verify that a newer vanilla click keeps its menu
+
+Use a new disposable LAN world with the pinned Horizon 26.3 build. Give two
+nearby, separate vanilla chests different deterministic data-pack tables. Set
+the first table to one emerald and leave it convertible. Set the second to one
+diamond and add its table ID to `loot_table_blacklist`. Use Survival and empty
+inventories. On the remote guest, stand within normal range of both chests
+without anything between the player and either target.
+
+Launch the remote client with `HORIZON_TICK_SCRIPT` set to a new path such
+as `input.json`. In a setup with the emerald chest at `9 150 9`, the diamond
+chest at `12 150 9` and the guest at `11.5 150 11.5`, send the two actions
+on consecutive client ticks. The `stop` line clears only the automation's
+pending wait for the first reply so the second action can run. Write the JSON,
+create its sibling `input.go`, and wait for the matching name in `input.done`.
+
+```json
+{"name":"two-block-clicks","ticks":12,"steps":{"1":["interact 9 150 9"],"2":["stop","interact 12 150 9"]}}
+```
+
+The second block must remain vanilla with exactly one diamond and no pending
+table. That table consumption proves the later click reached the host. After
+the conversion delay, the guest must still see the diamond menu. The first
+block should have its original signed table seed but no guest claim or
+first-open credit. Neither player should receive an item from these clicks.
+
+Close the vanilla menu and explicitly open the first chest. The guest takes
+one emerald. The other player must still have their own untouched emerald
+in that chest. Save and fully restart the host, then reconnect both players.
+The guest still has one emerald, their claim stays empty, the host's claim
+remains stocked and the ordinary chest still shows one diamond. There must be
+no loose items.

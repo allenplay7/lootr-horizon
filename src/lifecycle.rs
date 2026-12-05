@@ -7,6 +7,8 @@ pub const DEFAULT_CONFIG: &str = "# Durations in server ticks. Zero disables the
 # A timer starts when the container is first opened.
 refresh_ticks = 0
 decay_ticks = 0
+# Notify the opener about a timer this many ticks away. Zero disables notices.
+timer_notify_ticks = 600
 # Upstream Lootr powers a comparator on a private container by default.
 power_comparators = true
 # Comma-separated namespaced IDs or namespace names. Empty means no restriction.
@@ -29,6 +31,7 @@ const COMPARATOR_POWER: &str = "lootr_comparator_power";
 pub struct Settings {
     refresh_ticks: i64,
     decay_ticks: i64,
+    timer_notify_ticks: i64,
     power_comparators: bool,
     conversion_enabled: bool,
     conversion: Arc<ConversionPolicy>,
@@ -50,6 +53,7 @@ impl Default for Settings {
         Self {
             refresh_ticks: 0,
             decay_ticks: 0,
+            timer_notify_ticks: 600,
             power_comparators: true,
             conversion_enabled: true,
             conversion: Arc::new(ConversionPolicy::default()),
@@ -63,10 +67,17 @@ pub enum Visit {
     Decayed,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Timer {
     Refresh,
     Decay,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TimerNotice {
+    Started(Timer, i64),
+    Ongoing(Timer, i64),
+    Complete(Timer),
 }
 
 impl Settings {
@@ -94,6 +105,9 @@ impl Settings {
             match key {
                 "refresh_ticks" => settings.refresh_ticks = i64::from(value.parse::<u32>().ok()?),
                 "decay_ticks" => settings.decay_ticks = i64::from(value.parse::<u32>().ok()?),
+                "timer_notify_ticks" => {
+                    settings.timer_notify_ticks = i64::from(value.parse::<u32>().ok()?);
+                }
                 "power_comparators" => {
                     settings.power_comparators = match value {
                         "true" => true,
@@ -196,6 +210,54 @@ impl Settings {
         } else {
             Visit::Ready
         }
+    }
+
+    /// Apply the same lifecycle as any other opening, then derive feedback
+    /// from the actual transition. Tick and inventory-click paths do not
+    /// generate notices or send anything to bystanders.
+    pub fn visit_opening(&self, data: &mut Compound, now: i64) -> (Visit, Option<TimerNotice>) {
+        if self.timer_notify_ticks == 0 {
+            return (self.visit(data, now, true), None);
+        }
+        let (refresh_before, decay_before) = deadlines(data);
+        let visit = self.visit(data, now, true);
+        if matches!(visit, Visit::Decayed) {
+            return (visit, Some(TimerNotice::Complete(Timer::Decay)));
+        }
+        if self.refresh_ticks > 0 && refresh_before.is_some_and(|at| at <= now) {
+            return (visit, Some(TimerNotice::Complete(Timer::Refresh)));
+        }
+        let (refresh_after, decay_after) = deadlines(data);
+        // One action bar message per open. When both timers are visible,
+        // show the earlier one and prefer decay on ties.
+        let notice = [
+            (Timer::Decay, self.decay_ticks, decay_before, decay_after),
+            (
+                Timer::Refresh,
+                self.refresh_ticks,
+                refresh_before,
+                refresh_after,
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(timer, enabled, before, after)| {
+            let remaining = after?.saturating_sub(now);
+            (enabled > 0 && (1..=self.timer_notify_ticks).contains(&remaining)).then_some((
+                remaining,
+                timer,
+                before.is_none(),
+            ))
+        })
+        .min_by_key(|&(remaining, _, _)| remaining)
+        .map(|(remaining, timer, started)| {
+            let seconds = (remaining + 19) / 20;
+            if started {
+                TimerNotice::Started(timer, seconds)
+            } else {
+                TimerNotice::Ongoing(timer, seconds)
+            }
+        });
+        (visit, notice)
     }
 }
 
@@ -372,6 +434,61 @@ mod tests {
                 .power_comparators()
         );
         assert!(Settings::parse("power_comparators = yes").is_none());
+        assert!(Settings::parse("timer_notify_ticks = -1").is_none());
+        assert!(Settings::parse("timer_notify_ticks = soon").is_none());
+    }
+
+    #[test]
+    fn opening_notices_track_the_actual_transition_without_changing_save_state() {
+        let settings =
+            Settings::parse("refresh_ticks = 31\ndecay_ticks = 70\ntimer_notify_ticks = 25")
+                .unwrap();
+        let mut data = Compound::new();
+        let mut plain = Compound::new();
+        for (time, expected) in [
+            (100, None), // Starts both, but neither is near enough.
+            (106, Some(TimerNotice::Ongoing(Timer::Refresh, 2))),
+            (130, Some(TimerNotice::Ongoing(Timer::Refresh, 1))),
+            (131, Some(TimerNotice::Complete(Timer::Refresh))),
+            (162, Some(TimerNotice::Complete(Timer::Refresh))),
+            (170, Some(TimerNotice::Complete(Timer::Decay))),
+        ] {
+            let (observed, notice) = settings.visit_opening(&mut data, time);
+            let baseline = settings.visit(&mut plain, time, true);
+            assert_eq!(
+                std::mem::discriminant(&observed),
+                std::mem::discriminant(&baseline)
+            );
+            assert_eq!(notice, expected, "at tick {time}");
+            assert_eq!(data, plain, "at tick {time}");
+        }
+    }
+
+    #[test]
+    fn ties_prefer_decay_and_disabled_notices_do_not_change_expiry() {
+        let enabled = Settings::parse("refresh_ticks = 20\ndecay_ticks = 20").unwrap();
+        let silent =
+            Settings::parse("refresh_ticks = 20\ndecay_ticks = 20\ntimer_notify_ticks = 0")
+                .unwrap();
+        let mut data = Compound::new();
+        assert_eq!(
+            enabled.visit_opening(&mut data, 100).1,
+            Some(TimerNotice::Started(Timer::Decay, 1))
+        );
+        assert_eq!(
+            enabled.visit_opening(&mut data, 101).1,
+            Some(TimerNotice::Ongoing(Timer::Decay, 1))
+        );
+        assert_eq!(
+            enabled.visit_opening(&mut data, 120).1,
+            Some(TimerNotice::Complete(Timer::Decay))
+        );
+        assert_eq!(generation(&data), 0, "due decay still suppresses refresh");
+        let (visit, notice) = silent.visit_opening(&mut data, 120);
+        assert!(matches!(visit, Visit::Decayed));
+        assert_eq!(notice, None);
+        // Stored deadlines are not notices when their lifecycle rule is off.
+        assert_eq!(Settings::default().visit_opening(&mut data, 121).1, None);
     }
 
     #[test]

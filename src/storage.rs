@@ -6,6 +6,9 @@ const TABLE_SEED: &str = "lootr_table_seed";
 pub const TITLE: &str = "lootr_title";
 pub const SLOTS: usize = 27;
 const PLAYER_PREFIX: &str = "lootr_player_";
+const OPENED_PREFIX: &str = "lootr_opened_";
+const OPEN_PENDING: Tag = Tag::Byte(0);
+const OPEN_ACCOUNTED: Tag = Tag::Byte(1);
 const CLAIM_PAGE_SIZE: usize = 8;
 
 pub fn table(data: &Compound, field: &str) -> Option<String> {
@@ -57,21 +60,66 @@ fn player_key(player: u128) -> String {
 }
 
 pub fn remove_inventory(data: &mut Compound, player: u128) -> bool {
-    data.remove(&player_key(player).as_str().into()).is_some()
+    let removed = data.remove(&player_key(player).as_str().into()).is_some();
+    if removed {
+        prepare_open_history(data, player, true);
+    }
+    removed
+}
+
+fn claim_owner(name: &str) -> Option<u128> {
+    let id = name.strip_prefix(PLAYER_PREFIX)?;
+    if id.len() != 32 || !id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    u128::from_str_radix(id, 16).ok()
 }
 
 pub fn claimed_players(data: &Compound) -> usize {
     data.keys()
-        .filter(|name| {
-            name.to_string_lossy()
-                .strip_prefix(PLAYER_PREFIX)
-                .is_some_and(|id| id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_hexdigit()))
-        })
+        .filter(|name| claim_owner(&name.to_string_lossy()).is_some())
         .count()
 }
 
 pub fn has_inventory(data: &Compound, player: u128) -> bool {
     data.contains_key(&player_key(player).as_str().into())
+}
+
+fn opened_key(player: u128) -> String {
+    format!("{OPENED_PREFIX}{player:032x}")
+}
+
+/// Mark a new roll pending until the host opens the menu. A legacy claim
+/// proves a prior open but must not award retroactive credit. Existing and
+/// unknown markers are left alone on open, refresh and operator reset.
+pub fn prepare_open_history(data: &mut Compound, player: u128, legacy_claim: bool) -> bool {
+    let key = opened_key(player);
+    if data.contains_key(&key.as_str().into()) {
+        return false;
+    }
+    data.insert(
+        key.as_str().into(),
+        if legacy_claim {
+            OPEN_ACCOUNTED
+        } else {
+            OPEN_PENDING
+        },
+    );
+    true
+}
+
+pub fn pending_first_open(data: &Compound, player: u128) -> bool {
+    data.get(&opened_key(player).as_str().into()) == Some(&OPEN_PENDING)
+}
+
+/// Consume credit only once, after a successful opening. Save this change
+/// before sending the statistic. A refused menu leaves the saved roll pending.
+pub fn complete_first_open(data: &mut Compound, player: u128) -> bool {
+    if !pending_first_open(data, player) {
+        return false;
+    }
+    data.insert(opened_key(player).as_str().into(), OPEN_ACCOUNTED);
+    true
 }
 
 pub struct ClaimPage {
@@ -131,12 +179,14 @@ fn decode(host: &dyn Host, inventory: &Compound) -> Result<Vec<Option<ItemStack>
 }
 
 pub fn clear_inventories(data: &mut Compound) {
-    data.retain(|name, _| {
-        !name
-            .to_string_lossy()
-            .strip_prefix(PLAYER_PREFIX)
-            .is_some_and(|id| id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_hexdigit()))
-    });
+    let owners: Vec<_> = data
+        .keys()
+        .filter_map(|name| claim_owner(&name.to_string_lossy()))
+        .collect();
+    data.retain(|name, _| claim_owner(&name.to_string_lossy()).is_none());
+    for owner in owners {
+        prepare_open_history(data, owner, true);
+    }
 }
 
 pub fn read_inventory(
@@ -193,6 +243,70 @@ pub fn replace(
 mod tests {
     use super::*;
     use crate::api::{prelude::ItemsHost, testing::FakeHost};
+
+    #[test]
+    fn refused_menu_keeps_the_saved_roll_and_retries_credit_only_once() {
+        let mut data = Compound::new();
+        let host = FakeHost::new();
+        set_inventory(&host, &mut data, 1, &[]).unwrap();
+        assert!(prepare_open_history(&mut data, 1, false));
+        assert!(pending_first_open(&data, 1));
+        assert!(!pending_first_open(&data, 2));
+        let roll = data.get(&player_key(1).as_str().into()).cloned();
+
+        // The refused open never calls complete_first_open. The next open
+        // reads the existing inventory and pending marker from the save.
+        let mut reloaded = data.clone();
+        assert!(pending_first_open(&reloaded, 1));
+        assert!(!prepare_open_history(&mut reloaded, 1, true));
+        assert!(complete_first_open(&mut reloaded, 1));
+        assert_eq!(reloaded.get(&player_key(1).as_str().into()).cloned(), roll);
+        assert!(!complete_first_open(&mut reloaded, 1));
+        assert!(!complete_first_open(&mut reloaded, 2));
+        clear_inventories(&mut reloaded);
+        assert!(!prepare_open_history(&mut reloaded, 1, false));
+        assert!(!complete_first_open(&mut reloaded, 1));
+    }
+
+    #[test]
+    fn legacy_claims_cannot_be_backfilled_by_open_reset_or_refresh() {
+        let mut data = Compound::new();
+        let host = FakeHost::new();
+        for player in [1, 2, 3, 4] {
+            set_inventory(&host, &mut data, player, &[]).unwrap();
+        }
+        assert!(has_inventory(&data, 1));
+        assert!(prepare_open_history(&mut data, 1, true)); // reopens an old claim
+        assert!(remove_inventory(&mut data, 2)); // reset before first open on this build
+        data.insert(opened_key(4).as_str().into(), Tag::Int(77)); // unknown marker
+        clear_inventories(&mut data); // refresh or reset-all before any reopen for 3
+        for player in [1, 2, 3, 4] {
+            assert!(!has_inventory(&data, player));
+            assert!(!prepare_open_history(&mut data, player, false));
+            assert!(!complete_first_open(&mut data, player));
+        }
+        assert_eq!(
+            data.get(&opened_key(4).as_str().into()),
+            Some(&Tag::Int(77))
+        );
+        assert!(prepare_open_history(&mut data, 5, false));
+        assert!(complete_first_open(&mut data, 5));
+        assert!(!complete_first_open(&mut data, 5));
+    }
+
+    #[test]
+    fn refresh_does_not_consume_pending_credit_from_an_unopened_menu() {
+        let mut data = Compound::new();
+        let host = FakeHost::new();
+        set_inventory(&host, &mut data, 1, &[]).unwrap();
+        assert!(prepare_open_history(&mut data, 1, false));
+        assert!(remove_inventory(&mut data, 1));
+        assert!(pending_first_open(&data, 1));
+        set_inventory(&host, &mut data, 1, &[]).unwrap();
+        clear_inventories(&mut data);
+        assert!(pending_first_open(&data, 1));
+        assert!(!has_inventory(&data, 1));
+    }
 
     #[test]
     fn claim_pages_are_bounded_sorted_read_only_and_skip_malformed_keys() {
@@ -258,6 +372,34 @@ mod tests {
         assert_eq!(
             table(&original, "LootTable").as_deref(),
             Some("fixture:chests/test")
+        );
+    }
+
+    #[test]
+    fn detaching_vanilla_loot_does_not_create_first_open_credit() {
+        let table = "fixture:chests/test";
+        let mut old = Compound::new();
+        old.insert("LootTable".into(), Tag::String(table.into()));
+        old.insert("LootTableSeed".into(), Tag::Long(-1234567890123));
+        let detached = without_pending_loot(&old);
+        assert!(detached.is_empty());
+
+        let host = FakeHost::new();
+        let mut private = initial_data(table, None, &old);
+        assert_eq!(claimed_players(&private), 0);
+        assert!(!pending_first_open(&private, 1));
+        assert!(!pending_first_open(&private, 2));
+
+        set_inventory(&host, &mut private, 1, &[]).unwrap();
+        assert!(prepare_open_history(&mut private, 1, false));
+        assert!(complete_first_open(&mut private, 1));
+        assert!(!complete_first_open(&mut private, 2));
+        assert!(!has_inventory(&private, 2));
+        assert!(remove_inventory(&mut private, 1));
+        assert!(!prepare_open_history(&mut private, 1, false));
+        assert_eq!(
+            private.get(&TABLE_SEED.into()),
+            Some(&Tag::Long(-1234567890123))
         );
     }
 

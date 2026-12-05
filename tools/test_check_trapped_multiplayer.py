@@ -1,4 +1,7 @@
 import unittest
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 import check_trapped_multiplayer as qa
@@ -160,6 +163,54 @@ def no_retry(label, read, accept, timeout=12):
 
 
 WAIT_FOR = qa.wait_for
+
+
+class WindowsRestartTests(unittest.TestCase):
+    start = qa.FILETIME_UNIX_EPOCH + 15
+    first = {"pid": 41, "created": start}
+    second = {"pid": 41, "created": start + 30}
+    previous = {"windows_host_process": first, "windows_host_observed": start + 5}
+
+    def test_receipt_uses_process_birth_time_even_when_windows_reuses_pid(self):
+        with (patch.object(qa, "run_case", return_value={
+            "not_covered": ["host process restart confirmation", "package installation and checksum"],
+        }), patch.object(qa.time, "time_ns", return_value=5000)):
+            report = qa.record_run(None, None, "fixture", self.previous, lambda: self.second)
+        self.assertEqual(report["windows_host_process"], self.second)
+        self.assertEqual(report["windows_host_observed"], qa.FILETIME_UNIX_EPOCH + 50)
+        self.assertTrue(report["windows_host_restart_verified"])
+        self.assertEqual(report["not_covered"], ["package installation and checksum"])
+
+    def test_same_preexisting_or_unproven_host_never_runs_destructive_fixture(self):
+        old = {"pid": 55, "created": self.start + 2}
+        for previous, process in ((self.previous, self.first), (self.previous, old), ({}, self.second)):
+            with self.subTest(previous=previous, process=process), patch.object(qa, "run_case") as body:
+                with self.assertRaises(qa.FixtureError):
+                    qa.record_run(None, None, "fixture", previous, lambda: process)
+                body.assert_not_called()
+
+    def test_process_change_mid_fixture_refuses_to_record_success(self):
+        with patch.object(qa, "run_case", return_value={}), self.assertRaisesRegex(
+            qa.FixtureError, "changed during"
+        ):
+            qa.record_run(None, None, "fixture", None, iter([self.first, self.second]).__next__)
+
+    def test_endpoint_port_is_validated_and_the_token_never_goes_to_powershell(self):
+        with TemporaryDirectory() as work, patch.object(qa.subprocess, "run") as powershell:
+            endpoint = Path(work) / "test.json"
+            sentinel = "do-not-forward-endpoint-secret"
+            endpoint.write_text(json.dumps({"transport": "tcp", "port": 42123, "token": sentinel}))
+            powershell.return_value.stdout = json.dumps(self.first)
+            self.assertEqual(qa.windows_host_process(endpoint), self.first)
+            command = powershell.call_args.args[0][-1]
+            self.assertIn("127.0.0.1", command)
+            self.assertIn("42123", command)
+            self.assertNotIn(sentinel, command)
+            powershell.reset_mock()
+            endpoint.write_text(json.dumps({"transport": "tcp", "port": "42123; throw 'bad'"}))
+            with self.assertRaises(qa.FixtureError):
+                qa.windows_host_process(endpoint)
+            powershell.assert_not_called()
 
 
 class TestLanDriver(unittest.TestCase):

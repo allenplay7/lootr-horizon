@@ -57,8 +57,9 @@ leaves the clients open after the shared-chest check. For a fresh evidence
 file after saving, stopping and reopening the host, disconnect the guest
 to its title screen, reopen LAN with no guests, then rerun the same command
 with `--after-restart C:\Fixtures\trap-lan-result.json` and a new `--report`
-path. Use an initial report from this version of the driver because older
-reports lack the seed. The second phase rechecks saved claims, shared
+path. Use an initial report from this version of the driver. On Windows
+older reports also lack the process evidence needed for the second phase.
+The second phase rechecks saved claims, shared
 storage and the seed before mining the trapped chest in Survival. It then
 uses a new trap at the test position to exercise destruction while **both**
 claims still contain an emerald. Each break must produce exactly one vanilla
@@ -74,9 +75,16 @@ cannot interfere with the host's drop count. Keep the fixture floor there.
 The fixture deliberately replaces the test trap,
 so keep a stopped copy if you need to repeat it.
 
-The driver does not start or verify the process restart itself. Record the
-restart and package details below. The CI tests exercise the driver with
-modeled replies, not with running game clients.
+The driver does not start or stop either client. On Windows it uses
+PowerShell's local TCP listener and process information to record the
+Horizon host's PID and creation time. The second phase refuses to start
+unless that host was launched after the initial report. Leaving and
+reopening the world in the same process, changing the control endpoint
+without restarting the game, or using an unrelated already-running host
+does not count. Only the host process is checked, not a guest restart.
+On other platforms record the actual restart separately. Package installation
+and checksum evidence still need to be recorded separately. The CI
+tests exercise the driver with modeled replies, not running game clients.
 
 ## Measure power and isolation
 

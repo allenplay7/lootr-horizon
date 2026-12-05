@@ -131,7 +131,7 @@ in the same directory on Linux, use `sha256sum -c <filename>.hmod.sha256`.
 Record the checksums from the verified build **before** uploading. From the
 release source checkout, run the following after publication and retain the
 JSON result with the release evidence. This example verifies the published
-v0.4.3 native package against its recorded build digest.
+v0.4.3 native package against its previously verified digest.
 
 ```powershell
 python tools/check_published_release.py --version 0.4.3 --native-sha256 c4ce4e96af28cf4277c63d86d5aedc3e9aa73dc88949802f4cee71a9d51c8a02 --download

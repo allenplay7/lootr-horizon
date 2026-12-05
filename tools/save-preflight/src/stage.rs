@@ -54,6 +54,7 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
 
 const ENCHANTED_BOOK: &str = "minecraft:enchanted_book";
 const STORED_ENCHANTMENTS: &str = "minecraft:stored_enchantments";
+const CUSTOM_NAME: &str = "minecraft:custom_name";
 const DIAMOND_PICKAXE: &str = "minecraft:diamond_pickaxe";
 const IRON_PICKAXE: &str = "minecraft:iron_pickaxe";
 const APPLIED_ENCHANTMENTS: &str = "minecraft:enchantments";
@@ -132,8 +133,8 @@ struct LiteralText {
 
 /// An unchecked display component must not collapse into plain text. The
 /// pinned offline DataFixer preserves the Java JSON on the Lootr block ID.
-fn literal_title(value: &Tag) -> Result<String> {
-    let refuse = || "container title is not a supported Java literal".to_owned();
+fn java_literal(value: &Tag, error: &str) -> Result<LiteralTitle> {
+    let refuse = || error.to_owned();
     let Tag::String(json) = value else {
         return Err(refuse());
     };
@@ -141,13 +142,24 @@ fn literal_title(value: &Tag) -> Result<String> {
         return Err(refuse());
     }
     let json = json.to_string().map_err(|_| refuse())?;
-    let title = match serde_json::from_str(&json).map_err(|_| refuse())? {
+    let literal = serde_json::from_str(&json).map_err(|_| refuse())?;
+    let title = match &literal {
         LiteralTitle::String(title) | LiteralTitle::Object(LiteralText { text: title }) => title,
     };
     if title.encode_utf16().count() > MAX_TITLE_UNITS || title.chars().any(char::is_control) {
         return Err(refuse());
     }
-    Ok(title)
+    Ok(literal)
+}
+
+fn literal_title(value: &Tag) -> Result<String> {
+    Ok(
+        match java_literal(value, "container title is not a supported Java literal")? {
+            LiteralTitle::String(title) | LiteralTitle::Object(LiteralText { text: title }) => {
+                title
+            }
+        },
+    )
 }
 
 pub(super) fn validate_block(block: &Tag) -> Result<Option<String>> {
@@ -350,49 +362,51 @@ pub(super) fn portable_stack(item: &Tag) -> Result<Tag> {
         ("id".into(), Tag::String(id.as_str().into())),
         ("count".into(), Tag::Int(count)),
     ]);
-    if id == ENCHANTED_BOOK {
-        stack.insert(
-            "components".into(),
-            migrate_book_components(item.get("components"))?,
-        );
-    } else if let Some(components) = item.get("components") {
-        let Tag::Compound(patch) = components else {
-            return Err("invalid item component patch".into());
+    let mut patch = match item.get("components") {
+        Some(Tag::Compound(patch)) => patch.clone(),
+        Some(_) => return Err("invalid item component patch".into()),
+        None => Compound::new(),
+    };
+    let name = patch.remove(&CUSTOM_NAME.into());
+    let mut converted = match id.as_str() {
+        ENCHANTED_BOOK => migrate_book_components(&patch)?,
+        DIAMOND_PICKAXE => migrate_pickaxe_components(&patch, 1561)?,
+        IRON_PICKAXE => migrate_pickaxe_components(&patch, 250)?,
+        _ if patch.is_empty() => Compound::new(),
+        _ => return Err("item components need host data-fixing".into()),
+    };
+    if let Some(name) = name {
+        // The pinned DataFixer unflattens JSON text components without
+        // normalizing a string into an object, or vice versa.
+        let name = match java_literal(&name, "item name is not a supported Java literal")? {
+            LiteralTitle::String(title) => Tag::String(title.as_str().into()),
+            LiteralTitle::Object(LiteralText { text: title }) => {
+                Tag::compound([("text", Tag::String(title.as_str().into()))])
+            }
         };
-        if !patch.is_empty() {
-            // These vanilla item defaults agree in Java 1.21.1 and Horizon 26.3.
-            // A damage value at or beyond the durability would describe a broken tool.
-            let durability = match id.as_str() {
-                DIAMOND_PICKAXE => 1561,
-                IRON_PICKAXE => 250,
-                _ => return Err("item components need host data-fixing".into()),
-            };
-            stack.insert(
-                "components".into(),
-                migrate_pickaxe_components(patch, durability)?,
-            );
-        }
+        converted.insert(CUSTOM_NAME.into(), name);
+    }
+    if !converted.is_empty() {
+        stack.insert("components".into(), Tag::Compound(converted));
     }
     Ok(Tag::Compound(stack))
 }
 
-fn migrate_book_components(patch: Option<&Tag>) -> Result<Tag> {
-    let Some(Tag::Compound(patch)) = patch else {
-        return Err("an enchanted book needs its Java stored enchantments".into());
-    };
+fn migrate_book_components(patch: &Compound) -> Result<Compound> {
     let Some(stored) = patch.get(&STORED_ENCHANTMENTS.into()) else {
         return Err("an enchanted book needs its Java stored enchantments".into());
     };
     if patch.len() != 1 {
         return Err("unsupported Java enchanted-book fields".into());
     }
-    migrate_enchantments(stored, STORED_ENCHANTMENTS, BOOK_ENCHANTMENT_LIMITS).map(Tag::Compound)
+    migrate_enchantments(stored, STORED_ENCHANTMENTS, BOOK_ENCHANTMENT_LIMITS)
 }
 
-fn migrate_pickaxe_components(patch: &Compound, durability: i32) -> Result<Tag> {
+fn migrate_pickaxe_components(patch: &Compound, durability: i32) -> Result<Compound> {
     let mut converted = Compound::new();
     for (key, value) in patch {
         match key.to_string_lossy().as_str() {
+            // At or beyond the vanilla durability would describe a broken tool.
             "minecraft:damage" if matches!(value, Tag::Int(damage) if (0..durability).contains(damage)) =>
             {
                 converted.insert(key.clone(), value.clone());
@@ -407,7 +421,7 @@ fn migrate_pickaxe_components(patch: &Compound, durability: i32) -> Result<Tag> 
             _ => return Err("unsupported Java pickaxe component".into()),
         }
     }
-    Ok(Tag::Compound(converted))
+    Ok(converted)
 }
 
 fn migrate_enchantments(source: &Tag, component: &str, limits: &[(&str, i32)]) -> Result<Compound> {

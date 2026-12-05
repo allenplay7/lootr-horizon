@@ -11,6 +11,7 @@ import net.minecraft.class_1893;
 import net.minecraft.class_2246;
 import net.minecraft.class_2350;
 import net.minecraft.class_2338;
+import net.minecraft.class_2561;
 import net.minecraft.class_2595;
 import net.minecraft.class_2741;
 import net.minecraft.class_2960;
@@ -21,6 +22,7 @@ import net.minecraft.class_7924;
 import net.minecraft.class_7923;
 import net.minecraft.class_8934;
 import net.minecraft.class_9304;
+import net.minecraft.class_9334;
 import noobanidus.mods.lootr.common.api.LootrAPI;
 import noobanidus.mods.lootr.common.api.data.NewTickingData;
 import noobanidus.mods.lootr.common.api.data.blockentity.ILootrBlockEntity;
@@ -106,6 +108,7 @@ public final class JavaLootrFixture implements FabricGameTest {
                             throw new IllegalStateException("unexpected source iron pickaxe durability");
                         }
                         plain.method_7974(249);
+                        plain.method_57379(class_9334.field_49631, class_2561.method_43470("Rail survey — Δ"));
                         var wornEnchantments = new class_9304.class_9305(class_9304.field_49385);
                         wornEnchantments.method_57547(efficiency, 2);
                         class_1890.method_57530(plain, wornEnchantments.method_57549().method_58449(false));

@@ -72,14 +72,19 @@ patches are refused even if the read-only audit can count them. Any refusal
 blocks the entire output. For a standard enchanted book, the tool verifies
 built-in enchantment IDs and level limits, converts Java's nested `levels`
 map to the 26.3 format, and preserves a hidden enchantment tooltip through
-the 26.3 tooltip component. It refuses custom names, other book components,
+the 26.3 tooltip component. It refuses other book components,
 custom enchantments, or out-of-range levels. For iron and diamond pickaxes
 it keeps damage below each tool’s durability (250 and 1561), checks
 enchantment IDs and levels against the two vanilla registries, and preserves
 hidden applied enchantments separately from a book's stored enchantments. It refuses fortune with silk touch, other tool
-types, and additional pickaxe components such as names and repair cost.
+types, and additional pickaxe components such as repair cost.
+Supported stacks can also keep a plain anvil name in the Java
+`minecraft:custom_name` component. The same literal-only validation as the
+container title applies. Styled or translated names and unknown components
+still block the whole export instead of being stripped.
 The offline item test checks the allowed plain items and visible and hidden
-books and both pickaxe types against the pinned DataFixer. A diamond pickaxe
+books and both pickaxe types against the pinned DataFixer, including renamed
+books, pickaxes, and stackable items. A diamond pickaxe
 with Sharpness is a negative control. The DataFixer translates its fields,
 but the migration still refuses it. The 26.3-only Bounce disc is not part of the Java 1.21.1 allowlist.
 
@@ -87,10 +92,10 @@ A Java container's plain literal `CustomName` can be kept as the Horizon
 private-menu title. The Java field must be a valid JSON string or an object
 with only one string `text` field. Translation keys, styling, extra
 components, duplicate fields, nontext values, control characters and
-names over 256 UTF-16 units are refused. The upgraded copy must still
+names over 256 UTF-16 units are refused. For the container title, the upgraded copy must still
 carry the same literal title. An absent, changed or unsupported title
 does not silently fall back, and the diagnostic report never prints the
-title value. This applies to block names, not custom item names.
+title value.
 
 ## Build replacement regions for a controlled fixture
 
@@ -306,7 +311,7 @@ overlay must preserve it exactly, including both non-ASCII characters.
 | 10 | Activator rail | 64 |
 | 11 | Detector rail | 64 |
 | 12 | Glow berries | 64 |
-| 13 | Iron pickaxe at damage 249 with Efficiency II and its enchantment tooltip hidden | 1 |
+| 13 | Iron pickaxe named “Rail survey — Δ”, at damage 249 with Efficiency II and its enchantment tooltip hidden | 1 |
 | 14 | Lapis lazuli | 64 |
 | 15 | Powered rail | 64 |
 | 16 | Rail | 64 |
@@ -344,7 +349,7 @@ needed. The steps below use the default chest. For a different kind, repeat
 the same menu and restart checks on a fresh export of that container. If
 `loot_table` is `minecraft:chests/abandoned_mineshaft`, apply each stocked
 inventory check to the eight extra slots above as well. Check the iron
-pickaxe’s exact damage, Efficiency II and hidden enchantment tooltip both in
+pickaxe’s exact name, damage, Efficiency II and hidden enchantment tooltip both in
 the private menu and in its owner’s inventory after withdrawal and restart.
 Check the exact `Supply cache — Δ` menu title for both owners before and
 after restarting, including when their private menus are empty.

@@ -1423,6 +1423,76 @@ fn java_iron_pickaxe(levels: Tag, tooltip: Tag, damage: Tag) -> Tag {
     item
 }
 
+fn plain_stack(id: &str, count: i32) -> Tag {
+    Tag::compound([("id", text(id)), ("count", Tag::Int(count))])
+}
+
+fn with_item_name(mut item: Tag, name: Tag) -> Tag {
+    let Tag::Compound(fields) = &mut item else {
+        unreachable!();
+    };
+    let Tag::Compound(patch) = fields
+        .entry("components".into())
+        .or_insert_with(|| Tag::Compound(Compound::new()))
+    else {
+        unreachable!();
+    };
+    patch.insert("minecraft:custom_name".into(), name);
+    item
+}
+
+#[test]
+fn portable_stacks_keep_only_plain_names_without_losing_other_components() {
+    use horizon_core::nbt::JavaString;
+
+    let pick = java_pickaxe(
+        Tag::compound([("minecraft:efficiency", Tag::Int(4))]),
+        Tag::Byte(0),
+        Tag::Int(37),
+    );
+    let name = text(r#"{"text":"Mine \"α\" ⛏"}"#);
+    let named = stage::portable_stack(&with_item_name(pick.clone(), name)).unwrap();
+    let mut unnamed = stage::portable_stack(&pick).unwrap();
+    let Some(Tag::Compound(patch)) = unnamed.get_mut("components") else {
+        unreachable!();
+    };
+    patch.insert(
+        "minecraft:custom_name".into(),
+        Tag::compound([("text", text("Mine \"α\" ⛏"))]),
+    );
+    assert_eq!(named, unnamed);
+    let bucket = plain_stack("minecraft:bucket", 16);
+    let named_bucket =
+        stage::portable_stack(&with_item_name(bucket.clone(), text(r#""Cache""#))).unwrap();
+    assert_eq!(int(&named_bucket, "count"), Ok(16));
+    assert_eq!(
+        named_bucket
+            .get("components")
+            .unwrap()
+            .get("minecraft:custom_name"),
+        Some(&text("Cache")),
+    );
+    for invalid in [
+        text(r#"{"text":"a","text":"b"}"#),
+        text(r#"{"text":"a","italic":false}"#),
+        text(r#"{"text":"a","extra":["b"]}"#),
+        text(r#"{"translate":"item.minecraft.bucket"}"#),
+        text(r#""control\u000a""#),
+        text(&format!("\"{}\"", "a".repeat(257))),
+        Tag::compound([("text", text("already modern"))]),
+        Tag::String(JavaString(vec![0xd800])),
+    ] {
+        assert!(stage::portable_stack(&with_item_name(bucket.clone(), invalid)).is_err());
+    }
+    assert!(
+        stage::portable_stack(&with_item_name(
+            plain_stack("minecraft:enchanted_book", 1),
+            text(r#""Missing enchantments""#),
+        ))
+        .is_err()
+    );
+}
+
 #[test]
 fn iron_pickaxe_keeps_hidden_vanilla_enchantments_and_uses_its_own_durability() {
     let levels = Tag::compound([("minecraft:efficiency", Tag::Int(2))]);
@@ -1556,6 +1626,28 @@ fn pinned_offline_datafix_checks_portable_item_shapes() {
             .collect(),
     );
     samples.insert("visible_book".into(), java_book(levels.clone(), None, 1));
+    samples.insert(
+        "named_book".into(),
+        with_item_name(
+            java_book(levels.clone(), None, 1),
+            text(r#"{"text":"Notes — Δ"}"#),
+        ),
+    );
+    samples.insert(
+        "named_pickaxe".into(),
+        with_item_name(
+            java_pickaxe(
+                Tag::compound([("minecraft:efficiency", Tag::Int(4))]),
+                Tag::Byte(0),
+                Tag::Int(37),
+            ),
+            text(r#"{"text":"Mine \"α\" ⛏"}"#),
+        ),
+    );
+    samples.insert(
+        "named_bucket_stack".into(),
+        with_item_name(plain_stack("minecraft:bucket", 16), text(r#""Cache""#)),
+    );
     samples.insert(
         "hidden_book".into(),
         java_book(levels, Some(Tag::Byte(0)), 1),
@@ -2003,9 +2095,19 @@ fn upstream_java_gametest_then_lootr_overlay() {
         let slot = (10 + offset).to_string();
         let stack = items.get(&slot.as_str().into()).unwrap();
         if id == "minecraft:iron_pickaxe" {
+            let mut without_name = stack.clone();
+            let Some(Tag::Compound(components)) = without_name.get_mut("components") else {
+                panic!("missing iron pickaxe components");
+            };
+            let name = components.remove(&"minecraft:custom_name".into()).unwrap();
+            let literal = text("Rail survey — Δ");
+            assert!(
+                name == literal || name == Tag::compound([("text", literal)]),
+                "saved iron pickaxe name: {name:?}",
+            );
             assert_eq!(
-                stack,
-                &Tag::compound([
+                without_name,
+                Tag::compound([
                     ("id", text(id)),
                     ("count", Tag::Int(count)),
                     (
@@ -2234,8 +2336,10 @@ fn staging_refuses_unsafe_outputs_and_nonportable_item_metadata() {
     assert!(!wrong_type.exists());
 
     let mut unsupported = item(7);
-    *unsupported.get_mut("components").unwrap() =
-        Tag::compound([("minecraft:custom_name", text("old component to fix"))]);
+    *unsupported.get_mut("components").unwrap() = Tag::compound([(
+        "minecraft:custom_name",
+        text(r#"{"text":"private name","color":"red"}"#),
+    )]);
     let world = staging_world(vec![inventory(11, Some(vec![unsupported]))], base);
     assert!(audit(&world.0, io::sink()).unwrap());
     let output = dest.0.join("fixture.lootr-stage");
@@ -2243,8 +2347,11 @@ fn staging_refuses_unsafe_outputs_and_nonportable_item_metadata() {
     assert!(!stage_claims(&world.0, &output, &mut log).unwrap());
     assert!(!output.exists());
     let log = String::from_utf8(log).unwrap();
-    assert!(log.contains("unsupported Java pickaxe component"), "{log}");
-    assert!(!log.contains("old component to fix"), "{log}");
+    assert!(
+        log.contains("item name is not a supported Java literal"),
+        "{log}"
+    );
+    assert!(!log.contains("private name"), "{log}");
 }
 
 #[test]

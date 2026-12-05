@@ -29,7 +29,8 @@ This matrix describes v0.4.3 on Horizon revision `0b14f8acfd97fa2c750e42795249dc
 ## Automation policy
 
 The candidate refuses a saved private claim with an unrecognized slot key
-or a value that is not an item compound. It does not expose or rewrite
+or an unsupported item record, including a missing explicit count or an
+unknown top-level stack field. It does not expose or rewrite
 the affected claim on open or withdrawal. Other players' claims remain
 independent. See the [disposable save check](QA-PRIVATE-OVERFLOW.md#refuse-an-unrecognized-slot-without-changing-the-save).
 

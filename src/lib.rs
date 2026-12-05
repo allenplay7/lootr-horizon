@@ -1321,7 +1321,7 @@ fn validate_prepare_data(
     dimension: &str,
     settings: &Settings,
 ) -> Result<(), &'static str> {
-    if !portable_conversion_data(data, false) {
+    if !portable_conversion_data(data) {
         return Err("Prepare will not replace shared items, custom data, or malformed metadata.");
     }
     let table = storage::table(data, "LootTable")
@@ -1332,7 +1332,7 @@ fn validate_prepare_data(
         .ok_or("Lootr conversion filters exclude this container.")
 }
 
-fn portable_conversion_data(data: &api::Compound, allow_literal_title: bool) -> bool {
+fn portable_conversion_data(data: &api::Compound) -> bool {
     data.iter()
         .all(|(field, value)| match field.to_string_lossy().as_str() {
             "LootTable" => matches!(value, Tag::String(_)),
@@ -1343,7 +1343,7 @@ fn portable_conversion_data(data: &api::Compound, allow_literal_title: bool) -> 
             // Lootr's saved title is a literal string. The host name accessor
             // flattens styled, translated and composite names, so accepting their
             // projection would silently lose the original title.
-            "CustomName" => allow_literal_title && matches!(value, Tag::String(_)),
+            "CustomName" => matches!(value, Tag::String(title) if title.to_string().is_ok()),
             _ => false,
         })
 }
@@ -1594,7 +1594,7 @@ fn convert(
     if !settings.allows_conversion(level.dimension_id(), &table) {
         return None;
     }
-    if !portable_conversion_data(&data, true) {
+    if !portable_conversion_data(&data) {
         return None;
     }
     let previous_state = level.block_state(host, pos)?;
@@ -1602,7 +1602,7 @@ fn convert(
     // separate the other half without replacing its pending table or inventory.
     let next_state = replacement_state(host, level, pos, target)?;
     let title = match data.get(&"CustomName".into()) {
-        Some(Tag::String(title)) => Some(title.to_string_lossy()),
+        Some(Tag::String(title)) => Some(title.to_string().ok()?),
         _ => None,
     };
     let flags = BlockUpdateFlags::CLIENTS
@@ -2374,6 +2374,10 @@ mod command_tests {
         let disabled = Settings::parse("disable_conversion = true").unwrap();
         assert!(validate_prepare_data(&data, dimension, &disabled).is_err());
 
+        let Tag::String(mut malformed_title) = Tag::String("".into()) else {
+            unreachable!();
+        };
+        malformed_title.0.push(0xd800);
         for (key, value) in [
             (
                 "Items",
@@ -2382,7 +2386,14 @@ mod command_tests {
             ("Items", Tag::Int(0)),
             ("lock", Tag::Compound(api::Compound::new())),
             ("Lock", Tag::String("key".into())),
-            ("CustomName", Tag::String("Keep this".into())),
+            (
+                "CustomName",
+                Tag::Compound(api::Compound::from([
+                    ("text".into(), Tag::String("Do not flatten".into())),
+                    ("color".into(), Tag::String("gold".into())),
+                ])),
+            ),
+            ("CustomName", Tag::String(malformed_title)),
             ("LootTableSeed", Tag::Int(-99)),
             ("keepPacked", Tag::Byte(1)),
             (
@@ -2405,12 +2416,12 @@ mod command_tests {
                 "{key}"
             );
             assert_eq!(changed, before);
-            assert_eq!(
-                portable_conversion_data(&changed, true),
-                key == "CustomName",
-                "{key}"
-            );
+            assert!(!portable_conversion_data(&changed), "{key}");
         }
+        data.insert("CustomName".into(), Tag::String("Keep this — Δ".into()));
+        let before = data.clone();
+        assert_eq!(validate_prepare_data(&data, dimension, &stock), Ok(()));
+        assert_eq!(data, before);
         data.remove(&"LootTable".into());
         assert!(validate_prepare_data(&data, dimension, &stock).is_err());
     }
@@ -2421,7 +2432,7 @@ mod command_tests {
             "LootTable".into(),
             Tag::String("minecraft:chests/simple_dungeon".into()),
         )]);
-        assert!(portable_conversion_data(&data, true));
+        assert!(portable_conversion_data(&data));
         data.insert(
             "CustomName".into(),
             Tag::Compound(api::Compound::from([
@@ -2429,10 +2440,13 @@ mod command_tests {
                 ("color".into(), Tag::String("aqua".into())),
             ])),
         );
-        assert!(!portable_conversion_data(&data, true));
+        assert!(!portable_conversion_data(&data));
         data.insert("CustomName".into(), Tag::String("Plain".into()));
-        assert!(portable_conversion_data(&data, true));
-        assert!(!portable_conversion_data(&data, false));
+        assert!(portable_conversion_data(&data));
+        assert_eq!(
+            validate_prepare_data(&data, "minecraft:overworld", &Settings::default()),
+            Ok(())
+        );
     }
 
     #[test]

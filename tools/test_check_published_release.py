@@ -89,6 +89,16 @@ class PublishedReleaseTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, diagnostic):
                     checker.check_archive(body, VERSION, EXPECTED, wasm=wasm)
 
+    def test_duplicate_manifest_fails_even_with_a_matching_download_and_sidecar(self):
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w") as output:
+            output.writestr("horizon-mod.toml", CORE + NATIVE)
+            with self.assertWarns(UserWarning):
+                output.writestr("horizon-mod.toml", CORE + NATIVE)
+        digest = self.add(NAME, data.getvalue())
+        with self.assertRaisesRegex(ValueError, "duplicate entries"):
+            checker.verify(VERSION, EXPECTED, digest, None, self.read)
+
     def test_wrong_tag_never_fetches_assets(self):
         with self.assertRaisesRegex(ValueError, "source manifest"):
             checker.verify("../latest", EXPECTED, self.native, None, self.read)

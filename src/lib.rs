@@ -123,6 +123,71 @@ fn replacement(block: &str) -> Option<&'static str> {
     }
 }
 
+/// Closed shulker lid's half-block sweep, deflated like Horizon's vanilla
+/// shulker so faces touching the box itself are not tested as collisions.
+fn shulker_lid_box(pos: [i32; 3], facing: &str) -> Option<[f64; 6]> {
+    let (axis, forward) = match facing {
+        "down" => (1, false),
+        "up" => (1, true),
+        "north" => (2, false),
+        "south" => (2, true),
+        "west" => (0, false),
+        "east" => (0, true),
+        _ => return None,
+    };
+    let [x, y, z] = pos.map(f64::from);
+    let mut box_ = [x, y, z, x + 1.0, y + 1.0, z + 1.0];
+    if forward {
+        box_[axis] = box_[axis + 3];
+        box_[axis + 3] += 0.5;
+    } else {
+        box_[axis + 3] = box_[axis];
+        box_[axis] -= 0.5;
+    }
+    for axis in 0..3 {
+        box_[axis] += 1.0e-6;
+        box_[axis + 3] -= 1.0e-6;
+    }
+    Some(box_)
+}
+
+fn shulker_lid_clear(host: &dyn api::ServerHost, level: LevelRef, pos: [i32; 3]) -> bool {
+    level
+        .block_property(host, pos, "facing")
+        .and_then(|facing| shulker_lid_box(pos, &facing))
+        .and_then(|sweep| level.has_collisions(host, sweep))
+        == Some(false)
+}
+
+#[cfg(test)]
+#[test]
+fn shulker_clearance_uses_only_the_deflated_half_block_on_its_opening_face() {
+    let pos = [-10, 64, 7];
+    let origin = pos.map(f64::from);
+    for (facing, axis, forward) in [
+        ("down", 1, false),
+        ("up", 1, true),
+        ("north", 2, false),
+        ("south", 2, true),
+        ("west", 0, false),
+        ("east", 0, true),
+    ] {
+        let sweep = shulker_lid_box(pos, facing).unwrap();
+        for i in 0..3 {
+            let (min, max) = if i != axis {
+                (0.0, 1.0)
+            } else if forward {
+                (1.0, 1.5)
+            } else {
+                (-0.5, 0.0)
+            };
+            assert_eq!(sweep[i], origin[i] + min + 1.0e-6);
+            assert_eq!(sweep[i + 3], origin[i] + max - 1.0e-6);
+        }
+    }
+    assert!(shulker_lid_box(pos, "unknown").is_none());
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Container {
     entity: BlockEntityRef,
@@ -463,6 +528,14 @@ impl Lootr {
     }
 
     fn open_for(&self, host: &mut dyn ServerHost, player: PlayerRef, container: Container) {
+        if container
+            .level
+            .block(host, container.pos)
+            .is_some_and(|block| block.id(host) == SHULKER)
+            && !shulker_lid_clear(host, container.level, container.pos)
+        {
+            return;
+        }
         let settings = self.settings.lock().unwrap().clone();
         match open(host, container, player.uuid(), &settings) {
             Ok(OpenOutcome::Opened(OpenedMenu {
@@ -921,6 +994,7 @@ impl Hooks for Lootr {
         let (entity, converted) = match block.as_str() {
             CHEST | TRAPPED_CHEST | BARREL | SHULKER => (host.block_entity(level, pos), false),
             _ => match replacement(&block) {
+                Some(SHULKER) if !shulker_lid_clear(host, level, pos) => return Flow::Continue,
                 Some(target) => {
                     let settings = self.settings.lock().unwrap().clone();
                     (convert(host, level, pos, target, &settings), true)

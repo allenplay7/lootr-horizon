@@ -1059,22 +1059,8 @@ fn validate_prepare_data(
     dimension: &str,
     settings: &Settings,
 ) -> Result<(), &'static str> {
-    for (field, value) in data {
-        let safe = match field.to_string_lossy().as_str() {
-            "LootTable" => matches!(value, Tag::String(_)),
-            "LootTableSeed" => matches!(value, Tag::Long(_)),
-            "Items" => matches!(value, Tag::List(items) if items.is_empty()),
-            "components" => matches!(value, Tag::Compound(parts) if parts.is_empty()),
-            "keepPacked" => matches!(value, Tag::Byte(0)),
-            // Do not re-create custom names, locks, mod data or arbitrary
-            // contents on a different block type during an operator command.
-            _ => false,
-        };
-        if !safe {
-            return Err(
-                "Prepare will not replace shared items, custom data, or malformed metadata.",
-            );
-        }
+    if !portable_conversion_data(data, false) {
+        return Err("Prepare will not replace shared items, custom data, or malformed metadata.");
     }
     let table = storage::table(data, "LootTable")
         .ok_or("Prepare requires a valid, unopened vanilla loot table.")?;
@@ -1082,6 +1068,22 @@ fn validate_prepare_data(
         .allows_conversion(dimension, &table)
         .then_some(())
         .ok_or("Lootr conversion filters exclude this container.")
+}
+
+fn portable_conversion_data(data: &api::Compound, allow_literal_title: bool) -> bool {
+    data.iter()
+        .all(|(field, value)| match field.to_string_lossy().as_str() {
+            "LootTable" => matches!(value, Tag::String(_)),
+            "LootTableSeed" => matches!(value, Tag::Long(_)),
+            "Items" => matches!(value, Tag::List(items) if items.is_empty()),
+            "components" => matches!(value, Tag::Compound(parts) if parts.is_empty()),
+            "keepPacked" => matches!(value, Tag::Byte(0)),
+            // Lootr's saved title is a literal string. The host name accessor
+            // flattens styled, translated and composite names, so accepting their
+            // projection would silently lose the original title.
+            "CustomName" => allow_literal_title && matches!(value, Tag::String(_)),
+            _ => false,
+        })
 }
 
 fn prepare_conversion(
@@ -1330,17 +1332,17 @@ fn convert(
     if !settings.allows_conversion(level.dimension_id(), &table) {
         return None;
     }
-    if data.contains_key(&"lock".into())
-        || data.contains_key(&"Lock".into())
-        || matches!(data.get(&"Items".into()), Some(Tag::List(items)) if !items.is_empty())
-    {
+    if !portable_conversion_data(&data, true) {
         return None;
     }
     let previous_state = level.block_state(host, pos)?;
     // Lootr turns each eligible half into a single chest. Neighbor shape updates
     // separate the other half without replacing its pending table or inventory.
     let next_state = replacement_state(host, level, pos, target)?;
-    let title = original.name(host);
+    let title = match data.get(&"CustomName".into()) {
+        Some(Tag::String(title)) => Some(title.to_string_lossy()),
+        _ => None,
+    };
     let flags = BlockUpdateFlags::CLIENTS
         | BlockUpdateFlags::NEIGHBORS
         | BlockUpdateFlags::SKIP_BLOCK_ENTITY_SIDE_EFFECTS;
@@ -2141,9 +2143,34 @@ mod command_tests {
                 "{key}"
             );
             assert_eq!(changed, before);
+            assert_eq!(
+                portable_conversion_data(&changed, true),
+                key == "CustomName",
+                "{key}"
+            );
         }
         data.remove(&"LootTable".into());
         assert!(validate_prepare_data(&data, dimension, &stock).is_err());
+    }
+
+    #[test]
+    fn automatic_conversion_does_not_flatten_a_structured_vanilla_title() {
+        let mut data = api::Compound::from([(
+            "LootTable".into(),
+            Tag::String("minecraft:chests/simple_dungeon".into()),
+        )]);
+        assert!(portable_conversion_data(&data, true));
+        data.insert(
+            "CustomName".into(),
+            Tag::Compound(api::Compound::from([
+                ("text".into(), Tag::String("Styled".into())),
+                ("color".into(), Tag::String("aqua".into())),
+            ])),
+        );
+        assert!(!portable_conversion_data(&data, true));
+        data.insert("CustomName".into(), Tag::String("Plain".into()));
+        assert!(portable_conversion_data(&data, true));
+        assert!(!portable_conversion_data(&data, false));
     }
 
     #[test]

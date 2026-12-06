@@ -129,6 +129,39 @@ mod tests {
     }
 
     #[test]
+    fn vehicle_markers_do_not_share_a_counter() {
+        // A detached SDK Attachments map is one holder's data. The live host
+        // resolves the holder before accessing its map, so mirror that boundary.
+        #[derive(Default)]
+        struct FixtureHost([api::Attachments; 3]);
+        impl api::AttachmentHost for FixtureHost {
+            fn attachments(
+                &mut self,
+                holder: api::Holder,
+                _: api::AttachmentAccess,
+            ) -> Result<&mut api::Attachments, api::AttachmentError> {
+                match holder {
+                    api::Holder::Entity(id @ 17..=19) => Ok(&mut self.0[(id - 17) as usize]),
+                    _ => Err(api::AttachmentError::MissingHolder),
+                }
+            }
+        }
+
+        let mut store = FixtureHost::default();
+        let cart = api::Holder::Entity(17);
+        let boat = api::Holder::Entity(18);
+        let untouched = api::Holder::Entity(19);
+
+        assert_eq!(increment(&mut store, cart), Ok((0, 1)));
+        assert_eq!(increment(&mut store, boat), Ok((0, 1)));
+        assert_eq!(increment(&mut store, cart), Ok((1, 2)));
+        let mut reloaded = FixtureHost(store.0.map(|map| api::Attachments::from_nbt(map.to_nbt())));
+        assert_eq!(CLICKS.get_existing(&mut reloaded, boat), Ok(Some(1)));
+        assert_eq!(CLICKS.get_existing(&mut reloaded, untouched), Ok(None));
+        assert_eq!(increment(&mut reloaded, cart), Ok((2, 3)));
+    }
+
+    #[test]
     fn only_server_game_test_main_hand_vehicle_routes_are_eligible() {
         for kind in [
             "minecraft:chest_minecart",

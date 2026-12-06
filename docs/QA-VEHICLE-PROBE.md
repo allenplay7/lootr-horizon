@@ -66,8 +66,34 @@ to open after either failure.
    open an ordinary empty cart. Neither player should receive the emerald
    from this test.
 
-A positive actor and persistence check would establish two prerequisites, not safe
-conversion. Conversion still needs an authoritative handoff of the pending table
-and seed before **any** shared unpack, including automation or removal, and
-isolation from vanilla inventory and drop paths after the handoff. Ordinary
-vehicles must keep vanilla behavior.
+## Observed on the pinned host
+
+On native Linux Horizon 26.3 at `0b14f8a`, both players resolved correctly on
+all three vehicle types and only the acting player received the reply. Each
+counter survived a full process restart and remained unchanged with
+`--game-tests` off. The untagged cart remained ordinary. The guest withdrew
+exactly three diamonds in total, the host got none, and those shared slots
+remained empty after restart. In the pending-cart control, the hopper took
+the only emerald before either player clicked. The first click still advanced
+the marker from zero. This is evidence about vanilla controls and probe markers,
+not about player-private loot. The Windows and Linux CI jobs compile and test
+the separate probe, not an installed world. The Windows world rerun is pending.
+
+## What needs to change
+
+An acting player and durable mod attachment are available, but there is no
+safe handoff at the interaction seam. The pinned host's
+[automation lookup](https://github.com/Cha0sCollective/Horizon/blob/0b14f8acfd97fa2c750e42795249dcc981178ca4/crates/horizon-client/src/game/blocks/machines/mod.rs#L1805-L1829)
+unpacks cart or boat loot before lending its vanilla slots, without a player
+interaction. The same hazard applies to the hopper cart's
+[own tick path](https://github.com/Cha0sCollective/Horizon/blob/0b14f8acfd97fa2c750e42795249dcc981178ca4/crates/horizon-client/src/game/world/container_loot.rs#L29-L59)
+and to [below-world removal](https://github.com/Cha0sCollective/Horizon/blob/0b14f8acfd97fa2c750e42795249dcc981178ca4/crates/horizon-client/src/game/entities/boats/below_world.rs#L17-L53),
+which unpacks before dropping contents. The latter routes are source findings,
+not additional live fixture results. Compare upstream's
+[private chest minecart](https://github.com/LootrMinecraft/Lootr/blob/fef3d548482ce08ba43fa9acaeaac71bc842e9ed/common/src/main/java/noobanidus/mods/lootr/common/entity/LootrChestMinecartEntity.java#L67-L85),
+which overrides vanilla unpack entirely.
+
+An SDK/host extension must make the pending table and signed seed available
+for atomic transfer before any shared unpack, then keep that converted entity
+out of vanilla menus, item automation, and destructive item spill. Declining
+the handoff must leave both pending metadata and ordinary behavior unchanged.

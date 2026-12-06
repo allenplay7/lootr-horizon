@@ -8,6 +8,8 @@ use api::{
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+#[cfg(test)]
+mod drop_table_tests;
 mod lifecycle;
 mod storage;
 
@@ -908,5 +910,101 @@ mod command_tests {
         ] {
             assert_eq!(parse_player_uuid(invalid), None);
         }
+    }
+}
+
+#[cfg(test)]
+mod trapped_redstone_tests {
+    use super::*;
+    use api::prelude::BlockEntitiesHost;
+    use api::testing::{FakeHost, FakeLevel};
+
+    const POS: [i32; 3] = [10, 64, -2];
+
+    fn container(host: &mut FakeHost, pos: [i32; 3]) -> Container {
+        let level = host.level.level();
+        host.level.block_entity(pos);
+        Container {
+            entity: host.block_entity(level, pos).unwrap(),
+            level,
+            pos,
+        }
+    }
+
+    fn open_session(lootr: &Lootr, player: u128, window: i32, container: Container) {
+        lootr.menus.lock().unwrap().insert(
+            player,
+            Session {
+                window,
+                generation: 0,
+                container,
+            },
+        );
+    }
+
+    #[test]
+    fn simultaneous_viewers_close_and_disconnect_independently() {
+        let mut host = FakeHost::new();
+        let chest = container(&mut host, POS);
+        let lootr = Lootr::default();
+        let count = || opener_count(&lootr.menus, chest.level.dimension_id(), POS);
+        let close = |host: &mut FakeHost, uuid, window| {
+            lootr.menu_closed(host, &mut MenuClosedEvent { uuid, window });
+        };
+
+        assert_eq!(count(), 0);
+        open_session(&lootr, 1, 3, chest);
+        assert_eq!(count(), 1);
+        open_session(&lootr, 2, 3, chest); // Window IDs are per player.
+        assert_eq!(count(), 2);
+
+        // A queued close for an older window must not affect either current menu.
+        close(&mut host, 1, 2);
+        assert_eq!(count(), 2);
+        close(&mut host, 1, 3);
+        assert_eq!(count(), 1);
+
+        lootr.player_logged_out(
+            &mut host,
+            &mut api::PlayerLoggedOutEvent {
+                player: 2,
+                name: "Guest",
+            },
+        );
+        assert_eq!(count(), 0);
+        close(&mut host, 2, 3); // A close after logout is harmless.
+        assert_eq!(count(), 0);
+    }
+
+    #[test]
+    fn signal_counts_only_the_matching_dimension_and_position_and_caps_at_fifteen() {
+        let mut host = FakeHost::new();
+        let mut nether = FakeHost::new();
+        nether.level = FakeLevel::new("minecraft:the_nether");
+        let chest = container(&mut host, POS);
+        let neighbor = container(&mut host, [11, 64, -2]);
+        let same_pos_nether = container(&mut nether, POS);
+        let lootr = Lootr::default();
+
+        open_session(&lootr, 100, 1, neighbor);
+        open_session(&lootr, 101, 1, same_pos_nether);
+        for player in 1..=14 {
+            open_session(&lootr, player, 1, chest);
+        }
+        assert_eq!(
+            opener_count(&lootr.menus, chest.level.dimension_id(), POS),
+            14
+        );
+        for player in 15..=16 {
+            open_session(&lootr, player, 1, chest);
+        }
+        assert_eq!(
+            opener_count(&lootr.menus, chest.level.dimension_id(), POS),
+            15
+        );
+        assert_eq!(
+            opener_count(&lootr.menus, nether.level.level().dimension_id(), POS),
+            1
+        );
     }
 }

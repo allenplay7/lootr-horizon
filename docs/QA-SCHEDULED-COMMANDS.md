@@ -226,3 +226,31 @@ loose items or repeated refill. A Rust regression additionally models
 restoring the item's registry entry at process start without editing the
 saved slot. It also covers a registered item whose damage component cannot
 be decoded.
+
+### Expire a refresh from a player action while another menu is open
+
+Use a new disposable LAN world with two Survival profiles, the one-emerald
+sample table, a Lootr trapped chest wired to adjacent dust, and an ordinary
+barrel holding a shared diamond. Enable refresh with a long delay and
+disable decay. Create both claims, leave the host's emerald in its private
+slot, and let the guest spend theirs. Record the signed seed and item counts.
+
+1. Open both menus so the dust reads 2. In the frozen disposable world,
+   set only `lootr_refresh_at` to a past game tick using an operator control
+   socket or console. Read back that the deadline is overdue **and the
+   old claims are still there**. If either claim has already expired, the
+   block-entity tick got there first and this is not an interaction test.
+2. Click a private slot in the host's stale menu before ticking resumes.
+   The expired inventory must not transfer its item. Both old menus close,
+   both claims clear, and the dust returns to zero. The shared diamond and
+   loose item count stay unchanged.
+3. In a fresh copy, leave just the host's menu open when setting the
+   overdue deadline. Have the guest open the chest to process expiry.
+   The host's old window closes, the guest's **new** private window remains
+   open, and the dust settles at 1. The guest sees one fresh emerald but
+   none from the previous claim. Closing the guest's window drops power
+   to zero.
+4. Save and fully restart before claiming again as the host. Verify both
+   owners can take one item from the new generation, with no further
+   refill on repeated opens, and that the ordinary barrel and signed
+   seed are unchanged.

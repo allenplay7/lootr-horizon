@@ -53,14 +53,16 @@ public final class JavaLootrFixture implements FabricGameTest {
         var blockEntity = test.method_36014(pos);
         var holder = (ILootrBlockEntity)blockEntity;
         var table = System.getProperty("lootr.fixture.table", "simple_dungeon");
-        var mineshaft = switch (table) {
-            case "simple_dungeon" -> false;
-            case "abandoned_mineshaft" -> true;
+        var extras = switch (table) {
+            case "simple_dungeon" -> new String[0];
+            case "abandoned_mineshaft" -> new String[]{"activator_rail", "detector_rail",
+                "glow_berries", "iron_pickaxe", "lapis_lazuli", "powered_rail", "rail", "torch"};
+            case "desert_pyramid" -> new String[]{"dune_armor_trim_smithing_template", "sand", "spider_eye"};
             default -> throw new IllegalArgumentException("unknown fixture loot table");
         };
         ((class_8934)blockEntity).method_54867(class_5321.method_29179(class_7924.field_50079,
             class_2960.method_60654("minecraft:chests/" + table)), -4000000000L);
-        if (mineshaft) {
+        if (table.equals("abandoned_mineshaft")) {
             var registry = test.method_35943().method_30349();
             var named = blockEntity.method_38244(registry);
             named.method_10582("CustomName", "{\"text\":\"Supply cache — Δ\"}");
@@ -106,29 +108,25 @@ public final class JavaLootrFixture implements FabricGameTest {
             enchantments.method_57547(efficiency, 3);
             class_1890.method_57530(book, enchantments.method_57549().method_58449(false));
             inventory.method_5447(9, book);
-            if (mineshaft) {
-                var extras = new String[]{"activator_rail", "detector_rail", "glow_berries",
-                    "iron_pickaxe", "lapis_lazuli", "powered_rail", "rail", "torch"};
-                for (int i = 0; i < extras.length; i++) {
-                    var id = class_2960.method_60654("minecraft:" + extras[i]);
-                    var item = class_7923.field_41178.method_10223(id);
-                    var count = extras[i].equals("iron_pickaxe") ? 1 : 64;
-                    var plain = new class_1799(item, count);
-                    if (plain.method_7960() || plain.method_7914() != count) {
-                        throw new IllegalStateException("unexpected source item or stack cap: " + id);
-                    }
-                    if (extras[i].equals("iron_pickaxe")) {
-                        if (plain.method_7936() != 250) {
-                            throw new IllegalStateException("unexpected source iron pickaxe durability");
-                        }
-                        plain.method_7974(249);
-                        plain.method_57379(class_9334.field_49631, class_2561.method_43470("Rail survey — Δ"));
-                        var wornEnchantments = new class_9304.class_9305(class_9304.field_49385);
-                        wornEnchantments.method_57547(efficiency, 2);
-                        class_1890.method_57530(plain, wornEnchantments.method_57549().method_58449(false));
-                    }
-                    inventory.method_5447(10 + i, plain);
+            for (int i = 0; i < extras.length; i++) {
+                var id = class_2960.method_60654("minecraft:" + extras[i]);
+                var item = class_7923.field_41178.method_10223(id);
+                var count = extras[i].equals("iron_pickaxe") ? 1 : 64;
+                var plain = new class_1799(item, count);
+                if (plain.method_7960() || plain.method_7914() != count) {
+                    throw new IllegalStateException("unexpected source item or stack cap: " + id);
                 }
+                if (extras[i].equals("iron_pickaxe")) {
+                    if (plain.method_7936() != 250) {
+                        throw new IllegalStateException("unexpected source iron pickaxe durability");
+                    }
+                    plain.method_7974(249);
+                    plain.method_57379(class_9334.field_49631, class_2561.method_43470("Rail survey — Δ"));
+                    var wornEnchantments = new class_9304.class_9305(class_9304.field_49385);
+                    wornEnchantments.method_57547(efficiency, 2);
+                    class_1890.method_57530(plain, wornEnchantments.method_57549().method_58449(false));
+                }
+                inventory.method_5447(10 + i, plain);
             }
         });
         var saved = test.method_36052(pos);

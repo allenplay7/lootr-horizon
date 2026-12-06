@@ -1359,6 +1359,34 @@ const MINESHAFT_SAMPLE: &[(&str, i32)] = &[
     ("minecraft:torch", 64),
 ];
 
+const DESERT_PYRAMID_SAMPLE: &[(&str, i32)] = &[
+    ("minecraft:dune_armor_trim_smithing_template", 64),
+    ("minecraft:sand", 64),
+    ("minecraft:spider_eye", 64),
+];
+
+#[test]
+fn desert_pyramid_stacks_preserve_items_and_refuse_unsupported_patches() {
+    for &(id, cap) in DESERT_PYRAMID_SAMPLE {
+        let stack = |count| Tag::compound([("id", text(id)), ("count", Tag::Int(count))]);
+        let plain = stack(cap);
+        assert_eq!(stage::portable_stack(&plain), Ok(plain), "{id}");
+        assert!(stage::portable_stack(&stack(cap + 1)).is_err(), "{id}");
+        let customized = Tag::compound([
+            ("id", text(id)),
+            ("count", Tag::Int(1)),
+            (
+                "components",
+                Tag::compound([(
+                    "minecraft:custom_data",
+                    Tag::compound([("marker", Tag::Int(1))]),
+                )]),
+            ),
+        ]);
+        assert!(stage::portable_stack(&customized).is_err(), "{id}");
+    }
+}
+
 #[test]
 fn mineshaft_items_do_not_admit_custom_components_or_26_3_only_loot() {
     for &(id, count) in MINESHAFT_SAMPLE {
@@ -1844,6 +1872,7 @@ fn upstream_java_gametest_then_lootr_overlay() {
     let (table, extra_stacks) = match std::env::var("LOOTR_FIXTURE_TABLE").as_deref() {
         Ok("simple_dungeon") => (TABLE, &[][..]),
         Ok("abandoned_mineshaft") => ("minecraft:chests/abandoned_mineshaft", MINESHAFT_SAMPLE),
+        Ok("desert_pyramid") => ("minecraft:chests/desert_pyramid", DESERT_PYRAMID_SAMPLE),
         _ => panic!("fixture generator must set a supported loot table"),
     };
     let with_timers = match std::env::var("LOOTR_FIXTURE_TIMERS").as_deref() {
@@ -2163,7 +2192,7 @@ fn upstream_java_gametest_then_lootr_overlay() {
     );
     assert_eq!(
         entity.get("lootr_title"),
-        (!extra_stacks.is_empty())
+        (table == "minecraft:chests/abandoned_mineshaft")
             .then(|| text("Supply cache — Δ"))
             .as_ref()
     );
@@ -2226,7 +2255,7 @@ fn upstream_java_gametest_then_lootr_overlay() {
             assert_eq!(
                 stack,
                 &Tag::compound([("id", text(id)), ("count", Tag::Int(count))]),
-                "saved plain mineshaft slot {slot}",
+                "saved plain {table} slot {slot}",
             );
         }
     }

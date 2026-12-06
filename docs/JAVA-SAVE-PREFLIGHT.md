@@ -69,8 +69,8 @@ openers are not proof of an actual open. Malformed or duplicate actual
 opener records block export. As with claim UUIDs, this does not resolve
 team identities into individual accounts.
 
-Staging accepts the plain items from the 1.21.1 `simple_dungeon` and
-`abandoned_mineshaft` loot tables, standard enchanted books, plain emeralds
+Staging accepts the plain items from the 1.21.1 `simple_dungeon`,
+`abandoned_mineshaft`, and `desert_pyramid` loot tables, standard enchanted books, plain emeralds
 and diamonds, and iron and diamond pickaxes with optional damage and vanilla
 enchantments. Item-specific stack limits must agree with the Java 1.21.1 and
 26.3 defaults. Out-of-range
@@ -328,6 +328,15 @@ overlay must preserve it exactly, including both non-ASCII characters.
 | 15 | Powered rail | 64 |
 | 16 | Rail | 64 |
 | 17 | Torch | 64 |
+
+Use `--fixture-table desert_pyramid` to check the Dune armor trim smithing
+template, sand, and spider eye. Java Lootr saves 64 of each in slots 10–12
+of the stocked owner's inventory. The overlay must preserve those exact
+slots, the independent empty claim, the signed seed, and the two ingots
+in the ordinary chest. The fixture uses Java's private inventory API
+and checks the source stack limits. It does not generate a pyramid or
+test live loot rolls. Unsupported component patches and over-limit
+counts still refuse the entire export.
 
 ### Hand the checked fixture to two Horizon players
 

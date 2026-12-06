@@ -12,9 +12,9 @@ const MAX_OWNERS: usize = 4096;
 const MAX_STACKS: usize = 16384;
 const MAX_OPEN_HISTORY: usize = 4096;
 
-// Plain simple_dungeon and abandoned_mineshaft drops and the original fixture
-// items. Both official registries agree on these default caps. The pinned
-// DataFixer fixture checks that their saved item IDs and counts do not change.
+// Plain simple_dungeon, abandoned_mineshaft and desert_pyramid drops and the
+// original fixture items. The pinned DataFixer fixture checks that their
+// saved item IDs and counts do not change.
 pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:activator_rail", 64),
     ("minecraft:beetroot_seeds", 64),
@@ -26,6 +26,7 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:diamond", 64),
     ("minecraft:diamond_horse_armor", 1),
     ("minecraft:diamond_pickaxe", 1),
+    ("minecraft:dune_armor_trim_smithing_template", 64),
     ("minecraft:emerald", 64),
     ("minecraft:enchanted_golden_apple", 64),
     ("minecraft:glow_berries", 64),
@@ -48,6 +49,8 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:redstone", 64),
     ("minecraft:rotten_flesh", 64),
     ("minecraft:saddle", 1),
+    ("minecraft:sand", 64),
+    ("minecraft:spider_eye", 64),
     ("minecraft:string", 64),
     ("minecraft:torch", 64),
     ("minecraft:wheat", 64),

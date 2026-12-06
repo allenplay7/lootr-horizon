@@ -282,12 +282,12 @@ impl Settings {
         }
 
         let refresh_at = read_tick(data, REFRESH_AT);
-        let refreshed = self.refresh_ticks > 0 && refresh_at.is_some_and(|at| now >= at);
+        let refreshed = self.refresh_ticks > 0
+            && refresh_at.is_some_and(|at| now >= at)
+            && crate::storage::try_refresh_inventories(data);
         let mut changed = refreshed;
         if refreshed {
-            crate::storage::clear_inventories(data);
-            let next = generation(data).wrapping_add(1);
-            data.insert(GENERATION.into(), Tag::Long(next));
+            advance_generation(data);
             data.remove(&REFRESH_AT.into());
         }
         if self.decay_ticks > 0
@@ -324,11 +324,12 @@ impl Settings {
             return (self.visit(data, now, Some(dimension)), None);
         }
         let (refresh_before, decay_before) = deadlines(data);
+        let prior_generation = generation(data);
         let visit = self.visit(data, now, Some(dimension));
         if matches!(visit, Visit::Decayed) {
             return (visit, Some(TimerNotice::Complete(Timer::Decay)));
         }
-        if self.refresh_ticks > 0 && refresh_before.is_some_and(|at| at <= now) {
+        if generation(data) != prior_generation {
             return (visit, Some(TimerNotice::Complete(Timer::Refresh)));
         }
         let (refresh_after, decay_after) = deadlines(data);
@@ -476,6 +477,85 @@ mod tests {
             Settings::parse("start_refresh_while_ticking=true\nstart_refresh_while_ticking=false")
                 .is_none()
         );
+    }
+
+    #[test]
+    fn due_refresh_preserves_every_claim_if_one_saved_layout_is_unsupported() {
+        use crate::{api::testing::FakeHost, storage};
+        let host = FakeHost::new();
+        let world = "minecraft:overworld";
+        let settings =
+            Settings::parse("refresh_ticks=20\nstart_refresh_while_ticking=true").unwrap();
+        let mut valid = timer_holder("lootr_qa:chests/sample");
+        storage::set_inventory(&host, &mut valid, 1, &[]).unwrap();
+        storage::set_inventory(&host, &mut valid, 2, &[]).unwrap();
+        storage::prepare_open_history(&mut valid, 1, true);
+        valid.insert("lootr_table_seed".into(), Tag::Long(-555));
+        valid.insert(GENERATION.into(), Tag::Long(7));
+        assert_eq!(
+            settings.schedule(&mut valid, Timer::Refresh, 100),
+            Some(120)
+        );
+        for (name, bad) in [
+            (
+                "lootr_player_00000000000000000000000000000002",
+                Tag::Compound([("27".into(), Tag::Compound(Compound::new()))].into()),
+            ),
+            (
+                "lootr_player_00000000000000000000000000000002",
+                Tag::Compound(
+                    [(
+                        "0".into(),
+                        Tag::Compound(
+                            [("id".into(), Tag::String("minecraft:emerald".into()))].into(),
+                        ),
+                    )]
+                    .into(),
+                ),
+            ),
+            (
+                "lootr_player_000000000000000000000000000000AB",
+                Tag::Compound(Compound::new()),
+            ),
+            ("lootr_player_future_identity", Tag::Int(1)),
+        ] {
+            let mut data = valid.clone();
+            let original_value = data.insert(name.into(), bad);
+            let before = data.clone();
+            assert!(
+                matches!(settings.visit_tick(&mut data, 120, world), Visit::Ready),
+                "{name}"
+            );
+            assert_eq!(data, before);
+            assert!(matches!(settings.visit(&mut data, 121, None), Visit::Ready));
+            assert_eq!(data, before);
+            let (visit, notice) = settings.visit_opening(&mut data, 122, world);
+            assert!(matches!(visit, Visit::Ready));
+            assert_eq!(notice, None, "never report a refresh that did not run");
+            assert_eq!(data, before);
+            assert_eq!(
+                storage::read_inventory(&host, &data, 1).unwrap(),
+                vec![None; storage::SLOTS]
+            );
+            match original_value {
+                Some(original) => {
+                    data.insert(name.into(), original);
+                }
+                None => {
+                    data.remove(&name.into());
+                }
+            }
+            assert_eq!(data, valid);
+            assert!(matches!(
+                settings.visit_tick(&mut data, 123, world),
+                Visit::Changed
+            ));
+            assert_eq!(deadlines(&data), (None, None));
+            assert_eq!(generation(&data), 8);
+            assert!(!storage::has_inventory(&data, 1));
+            assert!(!storage::has_inventory(&data, 2));
+            assert_eq!(data.get(&"lootr_table_seed".into()), Some(&Tag::Long(-555)));
+        }
     }
 
     #[test]

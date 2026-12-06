@@ -172,3 +172,35 @@ For the active-menu checks, use a second operator or a control socket to
 drive config reload and ticks. A unit test additionally covers a staged but
 unconfirmed claim and rejects unknown saved slot and timer layouts without
 writing a deadline.
+
+## Preserve unknown claim layouts at refresh expiry
+
+Use a new disposable LAN world on the pinned host. Disable decay and the
+background start option. Keep refresh enabled with a long enough deadline
+to prepare the fixture, then freeze ticking. Use the one-emerald sample
+table above. Let the host keep a stocked private claim and let the guest
+spend theirs. Keep a diamond in an ordinary vanilla barrel as a shared
+control. Never introduce synthetic data into a real save.
+
+1. With both private menus closed, copy their saved NBT and the signed seed.
+   Use the [unknown slot](QA-PRIVATE-OVERFLOW.md#refuse-an-unrecognized-slot-without-changing-the-save)
+   setup on just the host's claim. Confirm the synthetic data reads back.
+   Set a deadline with `/lootr schedule-refresh <pos>`. Record it and the
+   number of loose items. In a separate copy, repeat using the
+   [ambiguous owner spelling](QA-PRIVATE-OVERFLOW.md#refuse-two-spellings-of-the-same-saved-owner)
+   setup instead.
+2. Reopen the guest's spent claim and keep that menu open through expiry.
+   The menu must stay open and depleted. Both saved claims, the original
+   deadline, the generation and the seed must stay unchanged. Reopen as the
+   guest after expiry and check they get neither a new item nor a refresh
+   completion notice. The host's unreadable claim must not open or reroll.
+3. Save and fully restart with the data still present and the deadline
+   overdue. Repeat both private open checks and confirm the shared barrel
+   and loose item count are unchanged.
+4. Remove only the synthetic slot or restore only the canonical spelling in
+   the disposable fixture. Advance a tick without rescheduling. The same
+   deadline must now clear both claims once, close the guest's active menu,
+   and preserve the table, seed and shared barrel without dropping anything.
+   Stop and restart before reclaiming. Both players should receive exactly
+   one new emerald on the next open, independently. Repeat opens must not
+   refill either spent claim.

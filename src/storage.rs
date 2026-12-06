@@ -306,24 +306,31 @@ pub fn validate_inventory_layout(data: &Compound, player: u128) -> Result<(), ()
     saved_slots(data, player).map(|_| ())
 }
 
+fn portable_claim_owners(data: &Compound) -> impl Iterator<Item = Result<u128, ()>> + '_ {
+    data.iter().filter_map(|(name, inventory)| {
+        // An invalid UTF-16 suffix cannot be a canonical UUID, but a
+        // recognizable prefix still marks it as a claim we cannot interpret.
+        let key = name.to_string_lossy();
+        if !key.starts_with(PLAYER_PREFIX) {
+            return None;
+        }
+        let Some(owner) = claim_owner(&key).filter(|owner| key == player_key(*owner)) else {
+            return Some(Err(()));
+        };
+        if !matches!(inventory, Tag::Compound(slots) if portable_slots(slots).is_ok()) {
+            return Some(Err(()));
+        }
+        Some(Ok(owner))
+    })
+}
+
 /// A new background deadline needs a current confirmed claim, not just an
 /// operator-prepared holder, migrated history, or an inventory whose first
 /// menu never opened. Refuse the entire schedule on any unclear owner record.
 pub fn can_start_tick_refresh(data: &Compound) -> bool {
     let mut confirmed = false;
-    for (name, inventory) in data {
-        let Ok(key) = name.to_string() else {
-            continue;
-        };
-        if !key.starts_with(PLAYER_PREFIX) {
-            continue;
-        }
-        let Some(owner) = claim_owner(&key).filter(|owner| key == player_key(*owner)) else {
-            return false;
-        };
-        if !matches!(inventory, Tag::Compound(slots) if portable_slots(slots).is_ok()) {
-            return false;
-        }
+    for owner in portable_claim_owners(data) {
+        let Ok(owner) = owner else { return false };
         // v0.4.3 wrote inventories without an open-history key. Once
         // present, only an accounted open is admissible for background refresh.
         if data
@@ -335,6 +342,16 @@ pub fn can_start_tick_refresh(data: &Compound) -> bool {
         confirmed = true;
     }
     confirmed
+}
+
+/// A timed refresh must not erase private records this build cannot read
+/// structurally. Check every owner before changing any claim or open history.
+pub fn try_refresh_inventories(data: &mut Compound) -> bool {
+    if !portable_claim_owners(data).all(|owner| owner.is_ok()) {
+        return false;
+    }
+    clear_inventories(data);
+    true
 }
 
 pub fn clear_inventories(data: &mut Compound) {

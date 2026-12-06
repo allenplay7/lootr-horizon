@@ -1460,7 +1460,7 @@ const SHIPWRECK_ARMOR_ENCHANTS: &[(&str, &str, i32, bool)] = &[
     ),
 ];
 
-fn java_leather(id: &str, enchantments: &[(&str, i32)], hidden: bool) -> Tag {
+fn java_applied_enchant_stack(id: &str, enchantments: &[(&str, i32)], hidden: bool) -> Tag {
     Tag::compound([
         ("id", text(id)),
         ("count", Tag::Int(1)),
@@ -1485,7 +1485,7 @@ fn java_leather(id: &str, enchantments: &[(&str, i32)], hidden: bool) -> Tag {
     ])
 }
 
-fn horizon_leather(id: &str, enchantment: &str, level: i32, hidden: bool) -> Tag {
+fn horizon_single_enchant_stack(id: &str, enchantment: &str, level: i32, hidden: bool) -> Tag {
     let mut stack = plain_stack(id, 1);
     let mut parts = Compound::from([(
         "minecraft:enchantments".into(),
@@ -1547,10 +1547,10 @@ fn shipwreck_leather_preserves_compatible_single_enchantments_only() {
     ] {
         let plain = plain_stack(id, 1);
         assert_eq!(stage::portable_stack(&plain), Ok(plain));
-        let valid = java_leather(id, &[(enchantment, level)], hidden);
+        let valid = java_applied_enchant_stack(id, &[(enchantment, level)], hidden);
         assert_eq!(
             stage::portable_stack(&valid),
-            Ok(horizon_leather(id, enchantment, level, hidden)),
+            Ok(horizon_single_enchant_stack(id, enchantment, level, hidden)),
             "{id}: {enchantment}"
         );
         let mut stacked = valid.clone();
@@ -1566,22 +1566,133 @@ fn shipwreck_leather_preserves_compatible_single_enchantments_only() {
         &[("minecraft:sharpness", 1)],
         &[("minecraft:thorns", 1), ("minecraft:protection", 1)],
     ] {
-        assert!(stage::portable_stack(&java_leather(chestplate, enchantments, false)).is_err());
+        assert!(
+            stage::portable_stack(&java_applied_enchant_stack(chestplate, enchantments, false))
+                .is_err()
+        );
     }
     assert!(
-        stage::portable_stack(&java_leather(
+        stage::portable_stack(&java_applied_enchant_stack(
             "minecraft:leather_boots",
             &[("minecraft:soul_speed", 1)],
             false
         ))
         .is_err()
     );
-    let mut altered = java_leather(chestplate, &[("minecraft:thorns", 1)], false);
+    let mut altered = java_applied_enchant_stack(chestplate, &[("minecraft:thorns", 1)], false);
     let Some(Tag::Compound(components)) = altered.get_mut("components") else {
         unreachable!();
     };
     components.insert("minecraft:dyed_color".into(), Tag::Int(0x336699));
     assert!(stage::portable_stack(&altered).is_err());
+}
+
+const RUIN_BIG_SAMPLE: &[(&str, i32)] = &[
+    ("minecraft:gold_nugget", 64),
+    ("minecraft:golden_helmet", 1),
+    ("minecraft:fishing_rod", 1),
+];
+const RUIN_SMALL_SAMPLE: &[(&str, i32)] = &[
+    ("minecraft:stone_axe", 1),
+    ("minecraft:golden_helmet", 1),
+    ("minecraft:fishing_rod", 1),
+];
+
+#[test]
+fn ocean_ruin_stacks_preserve_only_compatible_single_rod_enchantments() {
+    let rod = "minecraft:fishing_rod";
+    for &(id, cap) in RUIN_BIG_SAMPLE.iter().chain(RUIN_SMALL_SAMPLE) {
+        let plain = plain_stack(id, cap);
+        assert_eq!(stage::portable_stack(&plain), Ok(plain));
+        assert!(stage::portable_stack(&plain_stack(id, cap + 1)).is_err());
+    }
+    for (name, max) in [
+        ("minecraft:luck_of_the_sea", 3),
+        ("minecraft:lure", 3),
+        ("minecraft:unbreaking", 3),
+        ("minecraft:mending", 1),
+        ("minecraft:vanishing_curse", 1),
+    ] {
+        for hidden in [false, true] {
+            let input = java_applied_enchant_stack(rod, &[(name, max)], hidden);
+            assert_eq!(
+                stage::portable_stack(&input),
+                Ok(horizon_single_enchant_stack(rod, name, max, hidden))
+            );
+        }
+        for invalid in [0, max + 1] {
+            assert!(
+                stage::portable_stack(&java_applied_enchant_stack(rod, &[(name, invalid)], false))
+                    .is_err()
+            );
+        }
+    }
+    for list in [
+        &[("minecraft:efficiency", 2)][..],
+        &[("fixture:lure", 2)],
+        &[("minecraft:luck_of_the_sea", 1), ("minecraft:lure", 1)],
+    ] {
+        assert!(stage::portable_stack(&java_applied_enchant_stack(rod, list, false)).is_err());
+    }
+    let mut altered = java_applied_enchant_stack(rod, &[("minecraft:lure", 1)], false);
+    let Some(Tag::Compound(components)) = altered.get_mut("components") else {
+        unreachable!();
+    };
+    components.insert("minecraft:damage".into(), Tag::Int(1));
+    assert!(stage::portable_stack(&altered).is_err());
+    let mut map = plain_stack("minecraft:filled_map", 1);
+    let Tag::Compound(fields) = &mut map else {
+        unreachable!();
+    };
+    fields.insert(
+        "components".into(),
+        Tag::compound([("minecraft:map_id", Tag::Int(0))]),
+    );
+    assert!(stage::portable_stack(&map).is_err());
+    assert!(
+        stage::portable_stack(&java_applied_enchant_stack(
+            "minecraft:golden_helmet",
+            &[("minecraft:lure", 1)],
+            false
+        ))
+        .is_err()
+    );
+}
+
+#[test]
+fn exploration_map_in_a_claim_refuses_both_exports_without_changes() {
+    let mut map = plain_stack("minecraft:filled_map", 1);
+    let Tag::Compound(fields) = &mut map else {
+        unreachable!();
+    };
+    fields.insert("Slot".into(), Tag::Byte(12));
+    fields.insert(
+        "components".into(),
+        Tag::compound([("minecraft:map_id", Tag::Int(0))]),
+    );
+    let holder = block("lootr:lootr_chest", ID, SEED);
+    let source = staging_world(
+        vec![inventory(11, None), inventory(22, Some(vec![item(7), map]))],
+        holder.clone(),
+    );
+    let destination = upgraded_world(vec![holder], 1230);
+    copy_java_sidecars(&source.0, &destination.0);
+    let snapshot = |root: &Path| {
+        let mut bytes = BTreeMap::new();
+        fixture_files(root, root, &mut bytes);
+        bytes
+    };
+    let before_source = snapshot(&source.0);
+    let before_destination = snapshot(&destination.0);
+    let output = Scratch::new();
+    let stage = output.0.join("refused.lootr-stage");
+    let overlay = output.0.join("refused-overlay");
+    assert!(audit(&source.0, io::sink()).unwrap());
+    assert!(!stage_claims(&source.0, &stage, io::sink()).unwrap());
+    assert!(!build_region_overlay(&source.0, &destination.0, &overlay, io::sink()).unwrap());
+    assert!(!stage.exists() && !overlay.exists());
+    assert_eq!(snapshot(&source.0), before_source);
+    assert_eq!(snapshot(&destination.0), before_destination);
 }
 
 fn stew(count: i32, effects: Vec<Tag>) -> Tag {
@@ -1968,7 +2079,16 @@ fn pinned_offline_datafix_checks_portable_item_shapes() {
     for &(id, enchantment, level, hidden) in SHIPWRECK_ARMOR_ENCHANTS {
         samples.insert(
             format!("shipwreck_{id}").as_str().into(),
-            java_leather(id, &[(enchantment, level)], hidden),
+            java_applied_enchant_stack(id, &[(enchantment, level)], hidden),
+        );
+    }
+    for (key, enchantment, level, hidden) in [
+        ("ruin_big_rod", "minecraft:luck_of_the_sea", 3, true),
+        ("ruin_small_rod", "minecraft:lure", 2, false),
+    ] {
+        samples.insert(
+            key.into(),
+            java_applied_enchant_stack("minecraft:fishing_rod", &[(enchantment, level)], hidden),
         );
     }
     samples.insert("buried_treasure_potion".into(), water_breathing_potion(1));
@@ -2230,6 +2350,10 @@ fn upstream_java_gametest_then_lootr_overlay() {
         Ok("desert_pyramid") => ("minecraft:chests/desert_pyramid", DESERT_PYRAMID_SAMPLE),
         Ok("buried_treasure") => ("minecraft:chests/buried_treasure", BURIED_TREASURE_SAMPLE),
         Ok("shipwreck_supply") => ("minecraft:chests/shipwreck_supply", SHIPWRECK_SUPPLY_SAMPLE),
+        Ok("underwater_ruin_big") => ("minecraft:chests/underwater_ruin_big", RUIN_BIG_SAMPLE),
+        Ok("underwater_ruin_small") => {
+            ("minecraft:chests/underwater_ruin_small", RUIN_SMALL_SAMPLE)
+        }
         _ => panic!("fixture generator must set a supported loot table"),
     };
     let with_timers = match std::env::var("LOOTR_FIXTURE_TIMERS").as_deref() {
@@ -2648,6 +2772,17 @@ fn upstream_java_gametest_then_lootr_overlay() {
                 &stew(1, vec![stew_effect("minecraft:poison", 240)]),
                 "saved shipwreck stew slot {slot}"
             );
+        } else if id == "minecraft:fishing_rod" {
+            let (enchantment, level, hidden) = match table {
+                "minecraft:chests/underwater_ruin_big" => ("minecraft:luck_of_the_sea", 3, true),
+                "minecraft:chests/underwater_ruin_small" => ("minecraft:lure", 2, false),
+                _ => panic!("fixture does not seed a fishing rod for {table}"),
+            };
+            assert_eq!(
+                stack,
+                &horizon_single_enchant_stack(id, enchantment, level, hidden),
+                "saved fishing rod in {table} slot {slot}"
+            );
         } else if let Some(&(_, enchantment, level, hidden)) = (table
             == "minecraft:chests/shipwreck_supply")
             .then(|| {
@@ -2659,7 +2794,7 @@ fn upstream_java_gametest_then_lootr_overlay() {
         {
             assert_eq!(
                 stack,
-                &horizon_leather(id, enchantment, level, hidden),
+                &horizon_single_enchant_stack(id, enchantment, level, hidden),
                 "saved shipwreck armor at slot {slot}"
             );
         } else {

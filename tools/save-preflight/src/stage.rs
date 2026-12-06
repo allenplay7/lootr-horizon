@@ -13,7 +13,7 @@ const MAX_STACKS: usize = 16384;
 const MAX_OPEN_HISTORY: usize = 4096;
 
 // Plain simple_dungeon, abandoned_mineshaft, desert_pyramid,
-// buried_treasure and shipwreck_supply drops and the original fixture items.
+// buried_treasure, shipwreck_supply and ocean ruin drops plus fixture items.
 // The pinned DataFixer fixture checks that their saved IDs and counts do not change.
 pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:activator_rail", 64),
@@ -32,11 +32,14 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:diamond_horse_armor", 1),
     ("minecraft:diamond_pickaxe", 1),
     ("minecraft:dune_armor_trim_smithing_template", 64),
+    (FISHING_ROD, 1),
     ("minecraft:emerald", 64),
     ("minecraft:enchanted_golden_apple", 64),
     ("minecraft:glow_berries", 64),
     ("minecraft:gold_ingot", 64),
+    ("minecraft:gold_nugget", 64),
     ("minecraft:golden_apple", 64),
+    ("minecraft:golden_helmet", 1),
     ("minecraft:golden_horse_armor", 1),
     ("minecraft:gunpowder", 64),
     ("minecraft:heart_of_the_sea", 64),
@@ -68,6 +71,7 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:saddle", 1),
     ("minecraft:sand", 64),
     ("minecraft:spider_eye", 64),
+    ("minecraft:stone_axe", 1),
     ("minecraft:string", 64),
     ("minecraft:tnt", 64),
     ("minecraft:torch", 64),
@@ -83,6 +87,7 @@ const STORED_ENCHANTMENTS: &str = "minecraft:stored_enchantments";
 const CUSTOM_NAME: &str = "minecraft:custom_name";
 const DIAMOND_PICKAXE: &str = "minecraft:diamond_pickaxe";
 const IRON_PICKAXE: &str = "minecraft:iron_pickaxe";
+const FISHING_ROD: &str = "minecraft:fishing_rod";
 const APPLIED_ENCHANTMENTS: &str = "minecraft:enchantments";
 const PICKAXE_ENCHANTMENT_LIMITS: &[(&str, i32)] = &[
     ("efficiency", 5),
@@ -423,10 +428,11 @@ pub(super) fn portable_stack(item: &Tag) -> Result<Tag> {
         SUSPICIOUS_STEW => migrate_shipwreck_stew(patch)?,
         DIAMOND_PICKAXE => migrate_pickaxe_components(&patch, 1561)?,
         IRON_PICKAXE => migrate_pickaxe_components(&patch, 250)?,
-        "minecraft:leather_boots"
+        FISHING_ROD
+        | "minecraft:leather_boots"
         | "minecraft:leather_chestplate"
         | "minecraft:leather_helmet"
-        | "minecraft:leather_leggings" => migrate_shipwreck_leather(&id, &patch)?,
+        | "minecraft:leather_leggings" => migrate_single_loot_enchantment(&id, &patch)?,
         _ if patch.is_empty() => Compound::new(),
         _ => return Err("item components need host data-fixing".into()),
     };
@@ -511,11 +517,11 @@ fn migrate_book_components(patch: &Compound) -> Result<Compound> {
     migrate_enchantments(stored, STORED_ENCHANTMENTS, BOOK_ENCHANTMENT_LIMITS)
 }
 
-fn migrate_shipwreck_leather(id: &str, patch: &Compound) -> Result<Compound> {
+fn migrate_single_loot_enchantment(id: &str, patch: &Compound) -> Result<Compound> {
     if patch.is_empty() {
         return Ok(Compound::new());
     }
-    let unsupported = "unsupported Java shipwreck leather enchantment";
+    let unsupported = "unsupported Java single loot enchantment";
     let Some(applied) = patch.get(&APPLIED_ENCHANTMENTS.into()) else {
         return Err(unsupported.into());
     };
@@ -528,18 +534,26 @@ fn migrate_shipwreck_leather(id: &str, patch: &Compound) -> Result<Compound> {
     let (key, _) = levels.iter().next().ok_or(unsupported)?;
     let key = key.to_string().map_err(|_| unsupported)?;
     let enchantment = key.strip_prefix("minecraft:").ok_or(unsupported)?;
-    // Minecraft Java 1.21.1's shipwreck supply table rolls exactly one
-    // enchantment from #minecraft:on_random_loot, restricted to the item.
-    let max = match enchantment {
-        "protection" | "fire_protection" | "blast_protection" | "projectile_protection" => 4,
-        "unbreaking" | "thorns" => 3,
-        "binding_curse" | "vanishing_curse" | "mending" => 1,
-        "aqua_affinity" if id == "minecraft:leather_helmet" => 1,
-        "respiration" if id == "minecraft:leather_helmet" => 3,
-        "feather_falling" if id == "minecraft:leather_boots" => 4,
-        "depth_strider" if id == "minecraft:leather_boots" => 3,
-        "frost_walker" if id == "minecraft:leather_boots" => 2,
-        _ => return Err(unsupported.into()),
+    // Java 1.21.1 shipwreck supply leather and ocean ruin rods each
+    // roll one enchantment from #minecraft:on_random_loot that fits the item.
+    let max = if id == FISHING_ROD {
+        match enchantment {
+            "luck_of_the_sea" | "lure" | "unbreaking" => 3,
+            "vanishing_curse" | "mending" => 1,
+            _ => return Err(unsupported.into()),
+        }
+    } else {
+        match enchantment {
+            "protection" | "fire_protection" | "blast_protection" | "projectile_protection" => 4,
+            "unbreaking" | "thorns" => 3,
+            "binding_curse" | "vanishing_curse" | "mending" => 1,
+            "aqua_affinity" if id == "minecraft:leather_helmet" => 1,
+            "respiration" if id == "minecraft:leather_helmet" => 3,
+            "feather_falling" if id == "minecraft:leather_boots" => 4,
+            "depth_strider" if id == "minecraft:leather_boots" => 3,
+            "frost_walker" if id == "minecraft:leather_boots" => 2,
+            _ => return Err(unsupported.into()),
+        }
     };
     migrate_enchantments(applied, APPLIED_ENCHANTMENTS, &[(enchantment, max)])
 }

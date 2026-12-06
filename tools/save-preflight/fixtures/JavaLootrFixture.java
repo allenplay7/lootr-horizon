@@ -68,6 +68,8 @@ public final class JavaLootrFixture implements FabricGameTest {
             case "shipwreck_supply" -> new String[]{"bamboo", "carrot", "coast_armor_trim_smithing_template",
                 "moss_block", "paper", "poisonous_potato", "potato", "pumpkin", "suspicious_stew",
                 "leather_helmet", "leather_chestplate", "leather_leggings", "leather_boots"};
+            case "underwater_ruin_big" -> new String[]{"gold_nugget", "golden_helmet", "fishing_rod"};
+            case "underwater_ruin_small" -> new String[]{"stone_axe", "golden_helmet", "fishing_rod"};
             default -> throw new IllegalArgumentException("unknown fixture loot table");
         };
         ((class_8934)blockEntity).method_54867(class_5321.method_29179(class_7924.field_50079,
@@ -123,7 +125,8 @@ public final class JavaLootrFixture implements FabricGameTest {
                 var item = class_7923.field_41178.method_10223(id);
                 var count = switch (extras[i]) {
                     case "iron_pickaxe", "iron_sword", "leather_helmet", "leather_chestplate",
-                         "leather_leggings", "leather_boots", "potion", "suspicious_stew" -> 1;
+                         "leather_leggings", "leather_boots", "potion", "suspicious_stew",
+                         "stone_axe", "golden_helmet", "fishing_rod" -> 1;
                     default -> 64;
                 };
                 var sample = extras[i].equals("potion")
@@ -155,6 +158,15 @@ public final class JavaLootrFixture implements FabricGameTest {
                     var armor = new class_9304.class_9305(class_9304.field_49385);
                     armor.method_57547(enchantment, level);
                     class_1890.method_57530(sample, armor.method_57549().method_58449(!name.equals("thorns")));
+                }
+                if (extras[i].equals("fishing_rod")) {
+                    var bigRuin = table.equals("underwater_ruin_big");
+                    var enchantment = test.method_35943().method_30349().method_46762(class_7924.field_41265)
+                        .method_46747(class_5321.method_29179(class_7924.field_41265,
+                            class_2960.method_60654(bigRuin ? "minecraft:luck_of_the_sea" : "minecraft:lure")));
+                    var rod = new class_9304.class_9305(class_9304.field_49385);
+                    rod.method_57547(enchantment, bigRuin ? 3 : 2);
+                    class_1890.method_57530(sample, rod.method_57549().method_58449(!bigRuin));
                 }
                 if (extras[i].equals("iron_pickaxe")) {
                     if (sample.method_7936() != 250) {

@@ -74,7 +74,8 @@ team identities into individual accounts.
 
 Staging accepts supported plain items from the 1.21.1 `simple_dungeon`,
 `abandoned_mineshaft`, `desert_pyramid`, `buried_treasure`, and
-`shipwreck_supply` loot tables, the standard Water Breathing potion from
+`shipwreck_supply`, `underwater_ruin_big`, and `underwater_ruin_small` loot
+tables, the standard Water Breathing potion from
 buried treasure, single-effect shipwreck stew, standard enchanted books, plain emeralds
 and diamonds, and iron and diamond pickaxes with optional damage and vanilla
 enchantments. Item-specific stack limits must agree with the Java 1.21.1 and
@@ -104,7 +105,13 @@ Undamaged, undyed leather armor may carry one compatible vanilla
 `on_random_loot` enchantment at a valid level. The exporter preserves the
 level and hidden-tooltip setting. It refuses multiple enchantments, dye,
 damage, trims, and unsupported component patches instead of discarding
-them. Exploration maps are not covered.
+them. Undamaged fishing rods can likewise preserve one compatible vanilla
+`on_random_loot` enchantment with its tooltip visibility. Unknown or
+multiple enchantments and other custom rod components are refused. Filled
+exploration maps are not covered: the item references separate world map
+data, and the exporter does not validate or translate that reference or
+its decorations. A claim with one of those items blocks both exports rather
+than dropping the map or producing a partial claim.
 Supported stacks can also keep a plain anvil name in the Java
 `minecraft:custom_name` component. The same literal-only validation as the
 container title applies. Styled or translated names and unknown components
@@ -399,6 +406,17 @@ generate a shipwreck or migrate an exploration map.
 | 21 | Leather leggings with Projectile Protection IV | 1 |
 | 22 | Leather boots with Feather Falling IV | 1 |
 
+Use `--fixture-table underwater_ruin_big` or
+`--fixture-table underwater_ruin_small` to write these extra stacks via
+Java Lootr's private inventory API. This tests the saved table ID and item
+components, not structure generation or fishing behavior.
+
+| Slot | Large ruin | Small ruin |
+| --- | --- | --- |
+| 10 | 64 gold nuggets | One plain stone axe |
+| 11 | One plain golden helmet | One plain golden helmet |
+| 12 | One fishing rod with Luck of the Sea III, enchantment tooltip hidden | One fishing rod with Lure II, enchantment tooltip visible |
+
 ### Hand the checked fixture to two Horizon players
 
 Use `--export-fixture` with a **new** directory to retain the checked
@@ -466,6 +484,14 @@ apply Poison only to the eater and leave exactly one bowl in their
 inventory. The other player's inventory, the barrel's claims and the
 ordinary chest must not change. Reopen as both players and count any loose
 items to rule out a refill or spill.
+
+For an ocean ruin variant, check that only the stocked owner sees the three
+extra slots. Read the exact enchantment level and tooltip setting on the
+private slot before and after the first restart and on the owner's
+withdrawn rod after the second restart. Both players' menus must stay empty
+after withdrawal and neither player should pick up an extra loose item or
+rod. The other player must still see the same one remaining shared ingot
+in the ordinary chest.
 
 The export and these expected results do not substitute for running those
 checks on two installed Horizon clients.

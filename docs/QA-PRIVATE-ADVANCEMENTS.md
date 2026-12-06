@@ -249,6 +249,43 @@ ordinary barrel with a diamond. Keep both players nearby. Do not use a real worl
 
 Headless logs confirm recipient scope and local submission, not rendered visibility.
 
+### Check the client-only particle preference
+
+Upstream's [client particle settings](https://github.com/LootrMinecraft/Lootr/blob/fef3d548482ce08ba43fa9acaeaac71bc842e9ed/fabric/src/main/java/noobanidus/mods/lootr/fabric/config/ConfigManager.java#L388-L395)
+control its ambient effects. The Horizon option controls only this port's
+first-claim spark. Horizon's [client config watcher](https://github.com/Cha0sCollective/Horizon/blob/0b14f8acfd97fa2c750e42795249dcc981178ca4/crates/horizon-client/src/game/modding/native_configs.rs#L186-L205)
+loads the window's own config and checks for changes while it runs.
+
+1. In separate disposable client directories, leave the host at the default
+   and put `first_claim_particles = false` in the guest's
+   `config/lootr-client.conf` before launch. Start with zero emeralds in
+   either player's inventory, three fresh pending chests from the one-emerald
+   fixture, and an ordinary barrel with one diamond. Enable `--game-tests`
+   for both clients and snapshot the receipt counts.
+2. Have the host open the first chest and leave its emerald. The host's own
+   receipt increases by one at that position. The guest then opens it and
+   takes exactly one private emerald. Neither client's count changes on
+   the guest's open, but the guest still gets their first-open credit. The
+   host's emerald remains private and the ordinary diamond remains shared.
+3. Edit only the guest file to `first_claim_particles = true`. Wait for a
+   client config reload (at least two seconds with the client running).
+   Reopen the spent claim and require no cue, then open the second chest
+   as the guest. Only the guest's count increases, by one at the new
+   position. Take its one emerald. Toggle the setting off again, wait for
+   reload, then add a duplicate key. The malformed edit must keep the
+   previous valid off state. Restore a single valid false value before restart.
+4. Fully stop both clients and the host. Restart the disposable world and
+   rejoin with the same identities. The guest still has two emeralds, sees
+   both spent claims remain empty, and gets no spark from opening the third
+   chest for the first time with the setting still off. The ordinary barrel
+   still contains the one shared diamond and no loose items appeared.
+   Repeat with both package formats. A copy of a published v0.4.3 save
+   should not get retrospective sparks or claim credit for existing claims.
+
+A malformed startup file uses the default. A malformed live edit keeps the
+last valid setting. This option is never sent to the server and does not
+change the recipient or contents of the optional first-claim packet.
+
 ## Check personal timer notice preferences
 
 Use the pinned Horizon host and two clients in a **disposable** world with

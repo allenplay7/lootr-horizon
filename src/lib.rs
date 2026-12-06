@@ -314,6 +314,7 @@ impl api::BlockEntityPart for TimerPart {
 #[derive(Default)]
 struct Lootr {
     menus: MenuSessions,
+    client_cues: Arc<claim_feedback::ClientCueSettings>,
     sounds: container_sounds::Queue,
     pending: Mutex<HashMap<u128, (Container, i64)>>,
     settings: Arc<Mutex<Settings>>,
@@ -446,7 +447,7 @@ impl Lootr {
 impl Hooks for Lootr {
     fn register(&self, registrar: &mut dyn Registrar, context: &RegistrationContext) {
         advancements::register(registrar);
-        claim_feedback::register(registrar, context);
+        claim_feedback::register(registrar, context, Arc::clone(&self.client_cues));
         let kind = registrar
             .block_entity_type("lootr:personal_loot")
             .blocks(&[CHEST, TRAPPED_CHEST, BARREL, SHULKER])
@@ -483,6 +484,7 @@ impl Hooks for Lootr {
     }
 
     fn register_configs(&self, _: HostSide<'_>, event: &mut api::RegisterConfigsEvent<'_>) {
+        event.configs.push(claim_feedback::config());
         event.configs.push(
             api::Config::new("lootr", api::ConfigKind::Server, lifecycle::DEFAULT_CONFIG)
                 .file(lifecycle::CONFIG_FILE),
@@ -792,14 +794,16 @@ impl Hooks for Lootr {
     }
 
     fn config_loading(&self, host: HostSide<'_>, event: &mut api::ConfigLoadingEvent<'_>) {
-        if matches!(host, HostSide::Server(_)) {
-            self.apply_config(event.config, true);
+        match host {
+            HostSide::Server(_) => self.apply_config(event.config, true),
+            HostSide::Client(_) => self.client_cues.apply(event.config, true),
         }
     }
 
     fn config_reloading(&self, host: HostSide<'_>, event: &mut api::ConfigReloadingEvent<'_>) {
-        if matches!(host, HostSide::Server(_)) {
-            self.apply_config(event.config, false);
+        match host {
+            HostSide::Server(_) => self.apply_config(event.config, false),
+            HostSide::Client(_) => self.client_cues.apply(event.config, false),
         }
     }
 

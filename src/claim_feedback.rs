@@ -1,13 +1,70 @@
 //! A cosmetic confirmation of a new personal claim, not a shared world event.
 use crate::api::{
-    IPayloadContext, IPayloadHandler, Identifier, ParticleKey, ParticleOptions, PayloadBytes,
-    PayloadHandleError, PayloadId, PlayerRef, Registrar, RegistrationContext, ServerHost,
+    Config, ConfigFile, ConfigKind, IPayloadContext, IPayloadHandler, Identifier, ParticleKey,
+    ParticleOptions, PayloadBytes, PayloadHandleError, PayloadId, PlayerRef, Registrar,
+    RegistrationContext, ServerHost,
 };
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
 const CHANNEL: &str = "lootr:first_claim";
 const MAX_DIMENSION_BYTES: usize = 128;
 const OFFSETS: [[f64; 2]; 4] = [[0.25, 0.25], [0.25, 0.75], [0.75, 0.25], [0.75, 0.75]];
+const CONFIG_FILE: &str = "lootr-client.conf";
+const DEFAULT_CONFIG: &str = "first_claim_particles = true\n";
+
+pub(crate) fn config() -> Config {
+    Config::new("lootr", ConfigKind::Client, DEFAULT_CONFIG).file(CONFIG_FILE)
+}
+
+#[derive(Default)]
+pub(crate) struct ClientCueSettings {
+    muted: AtomicBool,
+}
+
+impl ClientCueSettings {
+    pub(crate) fn apply(&self, config: &ConfigFile, initial: bool) {
+        if config.mod_id == "lootr"
+            && config.kind == ConfigKind::Client
+            && config.file == CONFIG_FILE
+        {
+            self.apply_text(&config.text, initial);
+        }
+    }
+
+    fn apply_text(&self, text: &str, initial: bool) {
+        if let Some(enabled) = parse_particles(text) {
+            self.muted.store(!enabled, Ordering::Relaxed);
+        } else if initial {
+            self.muted.store(false, Ordering::Relaxed);
+        }
+    }
+
+    fn visible_cue<'a>(&self, bytes: &'a [u8]) -> Option<(&'a str, [i32; 3])> {
+        if self.muted.load(Ordering::Relaxed) {
+            return None;
+        }
+        decode(bytes)
+    }
+}
+
+fn parse_particles(text: &str) -> Option<bool> {
+    let mut enabled = None;
+    for line in text.lines() {
+        let line = line.split('#').next()?.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let (key, value) = line.split_once('=')?;
+        if key.trim() != "first_claim_particles" || enabled.is_some() {
+            return None;
+        }
+        enabled = Some(value.trim().parse::<bool>().ok()?);
+    }
+    Some(enabled.unwrap_or(true))
+}
 
 fn encode(dimension: &str, pos: [i32; 3]) -> Option<PayloadBytes> {
     if dimension.len() > MAX_DIMENSION_BYTES {
@@ -48,7 +105,11 @@ fn in_range(player: [f64; 3], block: [i32; 3]) -> bool {
         <= 64.0
 }
 
-pub(crate) fn register(registrar: &mut dyn Registrar, context: &RegistrationContext) {
+pub(crate) fn register(
+    registrar: &mut dyn Registrar,
+    context: &RegistrationContext,
+    settings: Arc<ClientCueSettings>,
+) {
     let spark = registrar.particle_key("minecraft:happy_villager");
     // Older clients may decline the channel. Neither side replies on it.
     registrar
@@ -60,6 +121,7 @@ pub(crate) fn register(registrar: &mut dyn Registrar, context: &RegistrationCont
             Some(Arc::new(Receiver {
                 spark,
                 fixture: context.game_tests_enabled(),
+                settings,
             })),
         );
 }
@@ -75,6 +137,7 @@ pub(crate) fn send(host: &mut dyn ServerHost, player: PlayerRef, dimension: &str
 struct Receiver {
     spark: ParticleKey,
     fixture: bool,
+    settings: Arc<ClientCueSettings>,
 }
 
 impl IPayloadHandler for Receiver {
@@ -83,8 +146,9 @@ impl IPayloadHandler for Receiver {
         bytes: PayloadBytes,
         context: &mut dyn IPayloadContext,
     ) -> Result<(), PayloadHandleError> {
-        // An unrecognizable or stale cosmetic cue must not affect the session.
-        let Some((dimension, pos)) = decode(&bytes.0) else {
+        // Local rendering preference only: the sender, wire format and
+        // authoritative claim/advancement accounting do not change.
+        let Some((dimension, pos)) = self.settings.visible_cue(&bytes.0) else {
             return Ok(());
         };
         let Ok(player) = context.player() else {
@@ -137,6 +201,106 @@ impl IPayloadHandler for Receiver {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn client_preference_is_independent_and_keeps_the_last_valid_reload() {
+        let pos = [1, 64, -5];
+        let cue = encode("minecraft:overworld", pos).unwrap();
+        let a = ClientCueSettings::default();
+        let b = ClientCueSettings::default();
+        let visible = Some(("minecraft:overworld", pos));
+        assert_eq!(a.visible_cue(&cue.0), visible);
+        a.apply_text("first_claim_particles = false # quiet\r\n", true);
+        assert_eq!(a.visible_cue(&cue.0), None);
+        assert_eq!(b.visible_cue(&cue.0), visible);
+        for malformed in [
+            "first_claim_particles = on",
+            "first_claim_particles = true\nfirst_claim_particles = false",
+            "timer_notify_ticks = 0",
+            "first_claim_particles",
+        ] {
+            a.apply_text(malformed, false);
+            assert_eq!(a.visible_cue(&cue.0), None, "{malformed}");
+        }
+        a.apply_text(DEFAULT_CONFIG, false);
+        assert_eq!(a.visible_cue(&cue.0), visible);
+        assert_eq!(a.visible_cue(&[0; 9]), None);
+        a.apply_text("first_claim_particles = false", false);
+        a.apply_text("invalid", true);
+        assert_eq!(a.visible_cue(&cue.0), visible);
+        assert_eq!(parse_particles("# Default only\n"), Some(true));
+    }
+
+    #[test]
+    fn config_hooks_update_only_the_receivers_client_config() {
+        use crate::api::{self, Hooks, HostSide, testing::FakeHost};
+
+        let lootr = crate::Lootr::default();
+        let receiver_settings = Arc::clone(&lootr.client_cues);
+        let cue = encode("minecraft:overworld", [0, 64, 0]).unwrap();
+        let mut client = FakeHost::new();
+        let config_file = |mod_id: &str, kind, file: &str, text: &str| -> ConfigFile {
+            api::__private::built::ConfigFile {
+                mod_id: mod_id.into(),
+                kind,
+                file: file.into(),
+                text: text.into(),
+            }
+            .into()
+        };
+
+        let mut registrations = Vec::new();
+        lootr.register_configs(
+            HostSide::Client(&mut client),
+            &mut api::RegisterConfigsEvent {
+                configs: &mut registrations,
+            },
+        );
+        assert_eq!(
+            registrations
+                .iter()
+                .filter(|spec| spec.kind == ConfigKind::Client)
+                .count(),
+            1
+        );
+        assert!(registrations.contains(&config()));
+
+        let disabled = config_file(
+            "lootr",
+            ConfigKind::Client,
+            CONFIG_FILE,
+            "first_claim_particles = false",
+        );
+        lootr.config_loading(
+            HostSide::Server(&mut client),
+            &mut api::ConfigLoadingEvent { config: &disabled },
+        );
+        assert!(receiver_settings.visible_cue(&cue.0).is_some());
+        lootr.config_loading(
+            HostSide::Client(&mut client),
+            &mut api::ConfigLoadingEvent { config: &disabled },
+        );
+        assert!(receiver_settings.visible_cue(&cue.0).is_none());
+
+        for (id, kind, file) in [
+            ("lootr", ConfigKind::Server, CONFIG_FILE),
+            ("another_mod", ConfigKind::Client, CONFIG_FILE),
+            ("lootr", ConfigKind::Client, "another-client.conf"),
+        ] {
+            let other = config_file(id, kind, file, DEFAULT_CONFIG);
+            lootr.config_reloading(
+                HostSide::Client(&mut client),
+                &mut api::ConfigReloadingEvent { config: &other },
+            );
+            assert!(receiver_settings.visible_cue(&cue.0).is_none());
+        }
+        let enabled = config_file("lootr", ConfigKind::Client, CONFIG_FILE, DEFAULT_CONFIG);
+        lootr.config_reloading(
+            HostSide::Client(&mut client),
+            &mut api::ConfigReloadingEvent { config: &enabled },
+        );
+        assert!(receiver_settings.visible_cue(&cue.0).is_some());
+    }
 
     #[test]
     fn cue_contains_only_block_coordinates_and_dimension() {

@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 mod advancements;
 mod claim_feedback;
 mod container_sounds;
+mod conversion_placement;
 #[cfg(test)]
 mod drop_table_tests;
 mod lifecycle;
@@ -19,12 +20,95 @@ mod storage;
 mod timer_feedback;
 
 use container_sounds::Edge;
+use conversion_placement::Placement;
 use lifecycle::{Settings, Timer, TimerNotice, Visit};
 
 const CHEST: &str = "lootr:lootr_chest";
 const TRAPPED_CHEST: &str = "lootr:lootr_trapped_chest";
 const BARREL: &str = "lootr:lootr_barrel";
 const SHULKER: &str = "lootr:lootr_shulker";
+const LOOTR_BLOCK_ENTITY: &str = "lootr:personal_loot";
+const RECOVERY_ITEMS: [&str; 4] = [
+    "minecraft:chest",
+    "minecraft:trapped_chest",
+    "minecraft:barrel",
+    "minecraft:shulker_box",
+];
+
+fn recovery_index(block: &str) -> Option<usize> {
+    match block {
+        CHEST => Some(0),
+        TRAPPED_CHEST => Some(1),
+        BARREL => Some(2),
+        SHULKER => Some(3),
+        _ => None,
+    }
+}
+
+fn preserve_recovered_title(drops: &mut [api::ItemDrop], item: api::ItemKey, title: Option<&Tag>) {
+    let Some(title @ Tag::String(_)) = title else {
+        return;
+    };
+    let mut matching = drops.iter_mut().filter(|drop| drop.stack.item() == item);
+    let Some(drop) = matching.next().filter(|drop| drop.stack.count() == 1) else {
+        return;
+    };
+    if matching.next().is_some()
+        || drop.stack.components().is_some_and(|patch| {
+            let patch = patch.as_nbt();
+            patch.contains_key(&"minecraft:custom_name".into())
+                || patch.contains_key(&"!minecraft:custom_name".into())
+        })
+    {
+        return;
+    }
+    // Change only the already-existing empty vanilla container drop. Never
+    // add a drop or copy the saved claim, table, components or owner data.
+    let _ = drop.stack.apply_components(&api::Compound::from([(
+        "minecraft:custom_name".into(),
+        title.clone(),
+    )]));
+}
+
+#[cfg(test)]
+mod recovered_title_tests {
+    use super::*;
+    use api::{prelude::ItemsHost, testing::FakeHost};
+
+    #[test]
+    fn recovered_item_only_copies_literal_title_without_adding_or_merging_drops() {
+        let mut host = FakeHost::new();
+        let chest = api::Identifier::parse(RECOVERY_ITEMS[0]).unwrap();
+        let emerald = api::Identifier::parse("minecraft:emerald").unwrap();
+        host.registries
+            .resolve_items([chest.clone(), emerald.clone()])
+            .unwrap();
+        let chest = host.item_key(&chest).unwrap();
+        let emerald = host.item_key(&emerald).unwrap();
+        let drop = |item| api::ItemDrop::new(ItemStack::of(item), [1.0; 3], [0.0; 3], 10);
+        let title = Tag::String("Saved title".into());
+        let expected = api::Compound::from([("minecraft:custom_name".into(), title.clone())]);
+        let mut drops = vec![drop(chest), drop(emerald)];
+        preserve_recovered_title(&mut drops, chest, Some(&title));
+        assert_eq!(drops.len(), 2);
+        assert_eq!(drops[0].stack.count(), 1);
+        assert_eq!(drops[0].stack.components().unwrap().as_nbt(), &expected);
+        assert!(drops[1].stack.components().is_none());
+
+        let mut ambiguous = vec![drop(chest), drop(chest)];
+        preserve_recovered_title(&mut ambiguous, chest, Some(&title));
+        assert!(ambiguous.iter().all(|d| d.stack.components().is_none()));
+        let mut removed = vec![drop(chest)];
+        let existing = api::Compound::from([(
+            "!minecraft:custom_name".into(),
+            Tag::Compound(api::Compound::new()),
+        )]);
+        removed[0].stack.apply_components(&existing).unwrap();
+        let before = removed[0].stack.clone();
+        preserve_recovered_title(&mut removed, chest, Some(&title));
+        assert_eq!(removed[0].stack, before);
+    }
+}
 
 fn replacement(block: &str) -> Option<&'static str> {
     match block {
@@ -317,6 +401,7 @@ struct Lootr {
     sounds: container_sounds::Queue,
     pending: Mutex<HashMap<u128, (Container, i64)>>,
     settings: Arc<Mutex<Settings>>,
+    recovery_items: Mutex<Option<[api::ItemKey; 4]>>,
 }
 
 impl Lootr {
@@ -445,10 +530,12 @@ impl Lootr {
 #[api::horizon_mod]
 impl Hooks for Lootr {
     fn register(&self, registrar: &mut dyn Registrar, context: &RegistrationContext) {
+        *self.recovery_items.lock().unwrap() =
+            Some(RECOVERY_ITEMS.map(|id| registrar.item_key(id)));
         advancements::register(registrar);
         claim_feedback::register(registrar, context);
         let kind = registrar
-            .block_entity_type("lootr:personal_loot")
+            .block_entity_type(LOOTR_BLOCK_ENTITY)
             .blocks(&[CHEST, TRAPPED_CHEST, BARREL, SHULKER])
             .build();
         registrar
@@ -967,6 +1054,27 @@ impl Hooks for Lootr {
         }
     }
 
+    fn block_drops(
+        &self,
+        level: &dyn api::LevelHost,
+        event: &mut api::BlockDropsEvent<'_>,
+    ) -> Flow {
+        if let Some(index) = level.state_block(event.state).and_then(recovery_index)
+            && let Some(entity) = event.block_entity
+            && let Some(saved) = level.block_entity_data(entity)
+        {
+            let item = self
+                .recovery_items
+                .lock()
+                .unwrap()
+                .map(|items| items[index]);
+            if let Some(item) = item {
+                preserve_recovered_title(event.drops, item, saved.get(&storage::TITLE.into()));
+            }
+        }
+        Flow::Continue
+    }
+
     fn menu_closed(&self, host: &mut dyn ServerHost, event: &mut MenuClosedEvent) {
         if let Some((closed, edge)) = remove_session(&self.menus, event.uuid, Some(event.window)) {
             notify_menu_change(host, &self.sounds, closed, edge);
@@ -1059,22 +1167,8 @@ fn validate_prepare_data(
     dimension: &str,
     settings: &Settings,
 ) -> Result<(), &'static str> {
-    for (field, value) in data {
-        let safe = match field.to_string_lossy().as_str() {
-            "LootTable" => matches!(value, Tag::String(_)),
-            "LootTableSeed" => matches!(value, Tag::Long(_)),
-            "Items" => matches!(value, Tag::List(items) if items.is_empty()),
-            "components" => matches!(value, Tag::Compound(parts) if parts.is_empty()),
-            "keepPacked" => matches!(value, Tag::Byte(0)),
-            // Do not re-create custom names, locks, mod data or arbitrary
-            // contents on a different block type during an operator command.
-            _ => false,
-        };
-        if !safe {
-            return Err(
-                "Prepare will not replace shared items, custom data, or malformed metadata.",
-            );
-        }
+    if !portable_conversion_data(data, false) {
+        return Err("Prepare will not replace shared items, custom data, or malformed metadata.");
     }
     let table = storage::table(data, "LootTable")
         .ok_or("Prepare requires a valid, unopened vanilla loot table.")?;
@@ -1082,6 +1176,22 @@ fn validate_prepare_data(
         .allows_conversion(dimension, &table)
         .then_some(())
         .ok_or("Lootr conversion filters exclude this container.")
+}
+
+fn portable_conversion_data(data: &api::Compound, allow_literal_title: bool) -> bool {
+    data.iter()
+        .all(|(field, value)| match field.to_string_lossy().as_str() {
+            "LootTable" => matches!(value, Tag::String(_)),
+            "LootTableSeed" => matches!(value, Tag::Long(_)),
+            "Items" => matches!(value, Tag::List(items) if items.is_empty()),
+            "components" => matches!(value, Tag::Compound(parts) if parts.is_empty()),
+            "keepPacked" => matches!(value, Tag::Byte(0)),
+            // Lootr's saved title is a literal string. The host name accessor
+            // flattens styled, translated and composite names, so accepting their
+            // projection would silently lose the original title.
+            "CustomName" => allow_literal_title && matches!(value, Tag::String(_)),
+            _ => false,
+        })
 }
 
 fn prepare_conversion(
@@ -1330,17 +1440,18 @@ fn convert(
     if !settings.allows_conversion(level.dimension_id(), &table) {
         return None;
     }
-    if data.contains_key(&"lock".into())
-        || data.contains_key(&"Lock".into())
-        || matches!(data.get(&"Items".into()), Some(Tag::List(items)) if !items.is_empty())
-    {
+    if !portable_conversion_data(&data, true) {
         return None;
     }
     let previous_state = level.block_state(host, pos)?;
+    let original_kind = original.kind(host).map(|key| key.id(host));
     // Lootr turns each eligible half into a single chest. Neighbor shape updates
     // separate the other half without replacing its pending table or inventory.
     let next_state = replacement_state(host, level, pos, target)?;
-    let title = original.name(host);
+    let title = match data.get(&"CustomName".into()) {
+        Some(Tag::String(title)) => Some(title.to_string_lossy()),
+        _ => None,
+    };
     let flags = BlockUpdateFlags::CLIENTS
         | BlockUpdateFlags::NEIGHBORS
         | BlockUpdateFlags::SKIP_BLOCK_ENTITY_SIDE_EFFECTS;
@@ -1356,16 +1467,27 @@ fn convert(
             .ok_or(())
     })
     .ok()?;
-    let installed = host.block_entity(level, pos).filter(|entity| {
-        storage::initialize(host, *entity, &table, title.as_deref(), &data).is_ok()
-    });
-    if installed.is_none()
+    let placed = conversion_placement::inspect(host, level, pos, next_state, LOOTR_BLOCK_ENTITY);
+    match placed {
+        Placement::Fresh(entity)
+            if storage::initialize(host, entity, &table, title.as_deref(), &data).is_ok() =>
+        {
+            return Some(entity);
+        }
+        Placement::Superseded => return None,
+        _ => {}
+    }
+    // Block updates run before set_block returns and are not journaled by
+    // the NBT transaction. Never blindly restore over a different occupant.
+    if let Some(kind) = original_kind
+        && placed == conversion_placement::inspect(host, level, pos, next_state, LOOTR_BLOCK_ENTITY)
         && level.set_block(host, pos, previous_state, flags).ok() == Some(true)
-        && let Some(restored) = host.block_entity(level, pos)
+        && let Placement::Fresh(restored) =
+            conversion_placement::inspect(host, level, pos, previous_state, &kind)
     {
         let _ = restored.replace_data(host, data);
     }
-    installed
+    None
 }
 
 enum ActiveData {
@@ -2141,9 +2263,34 @@ mod command_tests {
                 "{key}"
             );
             assert_eq!(changed, before);
+            assert_eq!(
+                portable_conversion_data(&changed, true),
+                key == "CustomName",
+                "{key}"
+            );
         }
         data.remove(&"LootTable".into());
         assert!(validate_prepare_data(&data, dimension, &stock).is_err());
+    }
+
+    #[test]
+    fn automatic_conversion_does_not_flatten_a_structured_vanilla_title() {
+        let mut data = api::Compound::from([(
+            "LootTable".into(),
+            Tag::String("minecraft:chests/simple_dungeon".into()),
+        )]);
+        assert!(portable_conversion_data(&data, true));
+        data.insert(
+            "CustomName".into(),
+            Tag::Compound(api::Compound::from([
+                ("text".into(), Tag::String("Styled".into())),
+                ("color".into(), Tag::String("aqua".into())),
+            ])),
+        );
+        assert!(!portable_conversion_data(&data, true));
+        data.insert("CustomName".into(), Tag::String("Plain".into()));
+        assert!(portable_conversion_data(&data, true));
+        assert!(!portable_conversion_data(&data, false));
     }
 
     #[test]

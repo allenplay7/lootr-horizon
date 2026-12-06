@@ -1374,6 +1374,72 @@ const BURIED_TREASURE_SAMPLE: &[(&str, i32)] = &[
     ("minecraft:prismarine_crystals", 64),
     ("minecraft:tnt", 64),
 ];
+const SHIPWRECK_SUPPLY_SAMPLE: &[(&str, i32)] = &[
+    ("minecraft:bamboo", 64),
+    ("minecraft:carrot", 64),
+    ("minecraft:coast_armor_trim_smithing_template", 64),
+    ("minecraft:moss_block", 64),
+    ("minecraft:paper", 64),
+    ("minecraft:poisonous_potato", 64),
+    ("minecraft:potato", 64),
+    ("minecraft:pumpkin", 64),
+    ("minecraft:suspicious_stew", 1),
+];
+
+fn stew(count: i32, effects: Vec<Tag>) -> Tag {
+    Tag::compound([
+        ("id", text("minecraft:suspicious_stew")),
+        ("count", Tag::Int(count)),
+        (
+            "components",
+            Tag::compound([("minecraft:suspicious_stew_effects", Tag::List(effects))]),
+        ),
+    ])
+}
+
+fn stew_effect(id: &str, duration: i32) -> Tag {
+    Tag::compound([("id", text(id)), ("duration", Tag::Int(duration))])
+}
+
+#[test]
+fn shipwreck_supply_preserves_stacks_and_only_vanilla_single_effect_stew() {
+    let poison = stew_effect("minecraft:poison", 240);
+    for &(id, limit) in &SHIPWRECK_SUPPLY_SAMPLE[..8] {
+        let stack = plain_stack(id, limit);
+        assert_eq!(stage::portable_stack(&stack), Ok(stack), "{id}");
+        assert!(stage::portable_stack(&plain_stack(id, limit + 1)).is_err());
+    }
+    for effect in [
+        poison.clone(),
+        stew_effect("minecraft:saturation", 7),
+        stew_effect("minecraft:blindness", 100),
+        stew_effect("minecraft:weakness", 160),
+        stew_effect("minecraft:night_vision", 200),
+        stew_effect("minecraft:jump_boost", 140),
+        Tag::compound([("id", text("minecraft:night_vision"))]),
+    ] {
+        let one = stew(1, vec![effect.clone()]);
+        assert_eq!(stage::portable_stack(&one), Ok(one));
+        assert!(stage::portable_stack(&stew(2, vec![effect])).is_err());
+    }
+    for effects in [
+        vec![],
+        vec![poison.clone(), poison.clone()],
+        vec![stew_effect("minecraft:poison", 241)],
+        vec![stew_effect("minecraft:saturation", 140)],
+        vec![stew_effect("minecraft:regeneration", 160)],
+        vec![stew_effect("fixture:poison", 240)],
+        vec![Tag::compound([("id", text("minecraft:poison"))])],
+        vec![Tag::compound([
+            ("id", text("minecraft:poison")),
+            ("duration", Tag::Int(240)),
+            ("amplifier", Tag::Int(1)),
+        ])],
+    ] {
+        assert!(stage::portable_stack(&stew(1, effects)).is_err());
+    }
+    assert!(stage::portable_stack(&plain_stack("minecraft:suspicious_stew", 1)).is_err());
+}
 
 fn water_breathing_potion(count: i32) -> Tag {
     Tag::compound([
@@ -1702,6 +1768,21 @@ fn pinned_offline_datafix_checks_portable_item_shapes() {
         .map(|&(id, cap)| (id.into(), stack(id, cap)))
         .collect();
     samples.insert("buried_treasure_potion".into(), water_breathing_potion(1));
+    samples.insert(
+        "shipwreck_stew_poison".into(),
+        stew(1, vec![stew_effect("minecraft:poison", 240)]),
+    );
+    samples.insert(
+        "shipwreck_stew_saturation".into(),
+        stew(1, vec![stew_effect("minecraft:saturation", 7)]),
+    );
+    samples.insert(
+        "shipwreck_stew_default".into(),
+        stew(
+            1,
+            vec![Tag::compound([("id", text("minecraft:night_vision"))])],
+        ),
+    );
     for damage in [0, 37, 1560] {
         let Tag::Compound(mut pick) = stack("minecraft:diamond_pickaxe", 1) else {
             unreachable!()
@@ -1785,55 +1866,66 @@ fn pinned_offline_datafix_checks_portable_item_shapes() {
         "hidden_book".into(),
         java_book(levels, Some(Tag::Byte(0)), 1),
     );
-    let samples = NamedTag {
-        name: "generated_item_samples".into(),
-        tag: Tag::Compound(samples),
-    };
-    let limit = Limits {
-        max_bytes: 65536,
-        max_depth: 16,
-        ..Limits::default()
-    };
-    let bytes = write_named(&samples, limit).unwrap();
-    let mut child = Command::new(std::env::var_os("LOOTR_FIXTURE_DATAFIXER").unwrap())
-        .arg("--item-samples")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    child.stdin.take().unwrap().write_all(&bytes).unwrap();
-    let result = child.wait_with_output().unwrap();
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
-    let (fixed, used) = read_named(&result.stdout, limit).unwrap();
-    assert_eq!(used, result.stdout.len());
-    let Tag::Compound(source) = samples.tag else {
-        unreachable!()
-    };
-    for (name, item) in source {
-        let name = name.to_string_lossy();
-        let actual = fixed.tag.get(&name).unwrap();
-        if name == "unsupported_pickaxe" {
-            // The negative control proves the real upgrade ran and why copying
-            // arbitrary Java component NBT into a private slot is unsafe.
-            assert_ne!(&item, actual);
-            assert_eq!(
-                actual
-                    .get("components")
-                    .unwrap()
-                    .get("minecraft:enchantments"),
-                Some(&Tag::compound([("minecraft:sharpness", Tag::Int(1))]))
-            );
-        } else {
-            assert_eq!(
-                &stage::portable_stack(&item).unwrap(),
-                actual,
-                "sample {name}"
-            );
+    // Keep the DataFixer test executable's per-request size bound. As the
+    // known-safe item set grows, verify every sample in bounded batches.
+    let mut samples = samples.into_iter();
+    let datafixer = std::env::var_os("LOOTR_FIXTURE_DATAFIXER").unwrap();
+    loop {
+        let batch: Compound = samples.by_ref().take(64).collect();
+        if batch.is_empty() {
+            break;
+        }
+        let input = NamedTag {
+            name: "generated_item_samples".into(),
+            tag: Tag::Compound(batch),
+        };
+        let limit = Limits {
+            max_bytes: 65536,
+            max_depth: 16,
+            ..Limits::default()
+        };
+        let bytes = write_named(&input, limit).unwrap();
+        let mut child = Command::new(&datafixer)
+            .arg("--item-samples")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(&bytes).unwrap();
+        let result = child.wait_with_output().unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let (fixed, used) = read_named(&result.stdout, limit).unwrap();
+        assert_eq!(used, result.stdout.len());
+        let (Tag::Compound(source), Tag::Compound(output)) = (input.tag, fixed.tag) else {
+            panic!("DataFixer item samples must retain the compound wrapper");
+        };
+        assert_eq!(source.len(), output.len());
+        for (name, item) in source {
+            let name = name.to_string_lossy();
+            let actual = output.get(&name.as_str().into()).unwrap();
+            if name == "unsupported_pickaxe" {
+                // The negative control proves the real upgrade ran and why copying
+                // arbitrary Java component NBT into a private slot is unsafe.
+                assert_ne!(&item, actual);
+                assert_eq!(
+                    actual
+                        .get("components")
+                        .unwrap()
+                        .get("minecraft:enchantments"),
+                    Some(&Tag::compound([("minecraft:sharpness", Tag::Int(1))]))
+                );
+            } else {
+                assert_eq!(
+                    &stage::portable_stack(&item).unwrap(),
+                    actual,
+                    "sample {name}"
+                );
+            }
         }
     }
 }
@@ -1933,6 +2025,7 @@ fn upstream_java_gametest_then_lootr_overlay() {
         Ok("abandoned_mineshaft") => ("minecraft:chests/abandoned_mineshaft", MINESHAFT_SAMPLE),
         Ok("desert_pyramid") => ("minecraft:chests/desert_pyramid", DESERT_PYRAMID_SAMPLE),
         Ok("buried_treasure") => ("minecraft:chests/buried_treasure", BURIED_TREASURE_SAMPLE),
+        Ok("shipwreck_supply") => ("minecraft:chests/shipwreck_supply", SHIPWRECK_SUPPLY_SAMPLE),
         _ => panic!("fixture generator must set a supported loot table"),
     };
     let with_timers = match std::env::var("LOOTR_FIXTURE_TIMERS").as_deref() {
@@ -2316,6 +2409,12 @@ fn upstream_java_gametest_then_lootr_overlay() {
                 stack,
                 &water_breathing_potion(1),
                 "saved potion slot {slot}"
+            );
+        } else if id == "minecraft:suspicious_stew" {
+            assert_eq!(
+                stack,
+                &stew(1, vec![stew_effect("minecraft:poison", 240)]),
+                "saved shipwreck stew slot {slot}"
             );
         } else {
             assert_eq!(

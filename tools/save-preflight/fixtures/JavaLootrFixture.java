@@ -1,9 +1,11 @@
 package test.lootrfixture;
 
+import java.util.List;
 import java.util.UUID;
 import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
 import net.minecraft.class_1694;
 import net.minecraft.class_1275;
+import net.minecraft.class_1294;
 import net.minecraft.class_1799;
 import net.minecraft.class_1802;
 import net.minecraft.class_1844;
@@ -23,6 +25,7 @@ import net.minecraft.class_6302;
 import net.minecraft.class_7924;
 import net.minecraft.class_7923;
 import net.minecraft.class_8934;
+import net.minecraft.class_9298;
 import net.minecraft.class_9304;
 import net.minecraft.class_9334;
 import noobanidus.mods.lootr.common.api.LootrAPI;
@@ -62,6 +65,8 @@ public final class JavaLootrFixture implements FabricGameTest {
             case "desert_pyramid" -> new String[]{"dune_armor_trim_smithing_template", "sand", "spider_eye"};
             case "buried_treasure" -> new String[]{"cooked_cod", "cooked_salmon", "heart_of_the_sea",
                 "iron_sword", "leather_chestplate", "potion", "prismarine_crystals", "tnt"};
+            case "shipwreck_supply" -> new String[]{"bamboo", "carrot", "coast_armor_trim_smithing_template",
+                "moss_block", "paper", "poisonous_potato", "potato", "pumpkin", "suspicious_stew"};
             default -> throw new IllegalArgumentException("unknown fixture loot table");
         };
         ((class_8934)blockEntity).method_54867(class_5321.method_29179(class_7924.field_50079,
@@ -116,7 +121,7 @@ public final class JavaLootrFixture implements FabricGameTest {
                 var id = class_2960.method_60654("minecraft:" + extras[i]);
                 var item = class_7923.field_41178.method_10223(id);
                 var count = switch (extras[i]) {
-                    case "iron_pickaxe", "iron_sword", "leather_chestplate", "potion" -> 1;
+                    case "iron_pickaxe", "iron_sword", "leather_chestplate", "potion", "suspicious_stew" -> 1;
                     default -> 64;
                 };
                 var sample = extras[i].equals("potion")
@@ -124,6 +129,10 @@ public final class JavaLootrFixture implements FabricGameTest {
                     : new class_1799(item, count);
                 if (sample.method_7960() || sample.method_7914() != count) {
                     throw new IllegalStateException("unexpected source item or stack cap: " + id);
+                }
+                if (extras[i].equals("suspicious_stew")) {
+                    sample.method_57379(class_9334.field_49652, new class_9298(List.of(
+                        new class_9298.class_8751(class_1294.field_5899, 240))));
                 }
                 if (extras[i].equals("iron_pickaxe")) {
                     if (sample.method_7936() != 250) {

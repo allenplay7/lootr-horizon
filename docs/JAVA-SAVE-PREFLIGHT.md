@@ -69,9 +69,10 @@ openers are not proof of an actual open. Malformed or duplicate actual
 opener records block export. As with claim UUIDs, this does not resolve
 team identities into individual accounts.
 
-Staging accepts the plain items from the 1.21.1 `simple_dungeon`,
-`abandoned_mineshaft`, `desert_pyramid`, and `buried_treasure` loot tables,
-the standard Water Breathing potion from buried treasure, standard enchanted books, plain emeralds
+Staging accepts supported plain items from the 1.21.1 `simple_dungeon`,
+`abandoned_mineshaft`, `desert_pyramid`, `buried_treasure`, and
+`shipwreck_supply` loot tables, the standard Water Breathing potion from
+buried treasure, single-effect shipwreck stew, standard enchanted books, plain emeralds
 and diamonds, and iron and diamond pickaxes with optional damage and vanilla
 enchantments. Item-specific stack limits must agree with the Java 1.21.1 and
 26.3 defaults. Out-of-range
@@ -91,6 +92,12 @@ effect, with a count of one. Other potion variants, colors, custom effects,
 and unsupported stack patches still refuse the entire export. The buried
 treasure sword and chestplate support only their plain versions, with the
 same literal-name handling as other supported stacks.
+Shipwreck stew must contain exactly one of the six vanilla supply-table
+effects with a duration the table can roll. Non-instant effects keep their
+20-tick steps, saturation keeps its original 7–10 ticks, and an omitted
+duration retains the vanilla 160-tick default where applicable. Unknown
+effects, extra effect fields, stacks of stew, enchanted leather armor,
+and exploration maps still refuse the export.
 Supported stacks can also keep a plain anvil name in the Java
 `minecraft:custom_name` component. The same literal-only validation as the
 container title applies. Styled or translated names and unknown components
@@ -361,6 +368,25 @@ generation of a buried treasure chest or drinking a potion on Horizon.
 | 16 | Prismarine crystals | 64 |
 | 17 | TNT | 64 |
 
+Use `--fixture-table shipwreck_supply --fixture-container barrel` to save
+eight ordinary supply stacks and one suspicious stew through upstream Java
+Lootr's inventory API. The stocked claim has the following additional
+slots. The separate depleted claim, signed seed, barrel facing and
+ordinary chest's two iron ingots must also survive. This fixture does not
+generate a shipwreck or migrate an exploration map.
+
+| Slot | Item | Count |
+| --- | --- | --- |
+| 10 | Bamboo | 64 |
+| 11 | Carrot | 64 |
+| 12 | Coast armor trim smithing template | 64 |
+| 13 | Moss block | 64 |
+| 14 | Paper | 64 |
+| 15 | Poisonous potato | 64 |
+| 16 | Potato | 64 |
+| 17 | Pumpkin | 64 |
+| 18 | Suspicious stew with Poison for 240 ticks | 1 |
+
 ### Hand the checked fixture to two Horizon players
 
 Use `--export-fixture` with a **new** directory to retain the checked
@@ -411,8 +437,18 @@ after restarting, including when their private menus are empty.
    the remaining shared ingot.
 3. Save and restart again. Both Lootr menus stay empty even after reopening.
    The stocked player's inventory has one diamond pickaxe, 16 buckets, and one
-   enchanted book, plus the eight exact stacks in the mineshaft variant. The
-   ordinary chest still contains its one remaining iron ingot.
+   enchanted book, plus the exact extra stacks for the chosen fixture table.
+   The ordinary chest still contains its one remaining iron ingot.
+
+For the shipwreck supply variant, check the exact stew component
+`minecraft:suspicious_stew_effects` on the private slot before and after the
+first restart, then in the stocked player's inventory after the second
+restart. Its entry is `id:"minecraft:poison",duration:240`. After both private
+menus have been checked empty, consume the stew once in Survival. It must
+apply Poison only to the eater and leave exactly one bowl in their
+inventory. The other player's inventory, the barrel's claims and the
+ordinary chest must not change. Reopen as both players and count any loose
+items to rule out a refill or spill.
 
 The export and these expected results do not substitute for running those
 checks on two installed Horizon clients.

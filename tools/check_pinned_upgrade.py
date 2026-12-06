@@ -177,7 +177,8 @@ if __name__ == "__main__":
     parser.add_argument("--fixture-container", choices=("chest", "trapped-chest", "barrel", "shulker"),
                         default="chest", help="upstream Lootr container type to generate")
     parser.add_argument("--fixture-table",
-                        choices=("simple_dungeon", "abandoned_mineshaft", "desert_pyramid", "buried_treasure"),
+                        choices=("simple_dungeon", "abandoned_mineshaft", "desert_pyramid",
+                                 "buried_treasure", "shipwreck_supply"),
                         default="simple_dungeon", help="pending loot table and saved stack fixture")
     args = parser.parse_args()
     if (args.export_fixture or args.fixture_owners or args.fixture_timers or args.fixture_entity_refusal

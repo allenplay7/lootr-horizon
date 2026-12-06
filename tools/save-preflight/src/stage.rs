@@ -12,16 +12,19 @@ const MAX_OWNERS: usize = 4096;
 const MAX_STACKS: usize = 16384;
 const MAX_OPEN_HISTORY: usize = 4096;
 
-// Plain simple_dungeon, abandoned_mineshaft, desert_pyramid and
-// buried_treasure drops and the original fixture items. The pinned DataFixer
-// fixture checks that their saved item IDs and counts do not change.
+// Plain simple_dungeon, abandoned_mineshaft, desert_pyramid,
+// buried_treasure and shipwreck_supply drops and the original fixture items.
+// The pinned DataFixer fixture checks that their saved IDs and counts do not change.
 pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:activator_rail", 64),
+    ("minecraft:bamboo", 64),
     ("minecraft:beetroot_seeds", 64),
     ("minecraft:bone", 64),
     ("minecraft:bread", 64),
     ("minecraft:bucket", 16),
+    ("minecraft:carrot", 64),
     ("minecraft:coal", 64),
+    ("minecraft:coast_armor_trim_smithing_template", 64),
     ("minecraft:cooked_cod", 64),
     ("minecraft:cooked_salmon", 64),
     ("minecraft:detector_rail", 64),
@@ -44,12 +47,17 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:lapis_lazuli", 64),
     ("minecraft:leather_chestplate", 1),
     ("minecraft:melon_seeds", 64),
+    ("minecraft:moss_block", 64),
     ("minecraft:music_disc_13", 1),
     ("minecraft:music_disc_cat", 1),
     ("minecraft:music_disc_otherside", 1),
     ("minecraft:name_tag", 64),
+    ("minecraft:paper", 64),
+    ("minecraft:poisonous_potato", 64),
+    ("minecraft:potato", 64),
     ("minecraft:powered_rail", 64),
     ("minecraft:prismarine_crystals", 64),
+    ("minecraft:pumpkin", 64),
     ("minecraft:pumpkin_seeds", 64),
     ("minecraft:rail", 64),
     ("minecraft:redstone", 64),
@@ -66,6 +74,8 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
 const ENCHANTED_BOOK: &str = "minecraft:enchanted_book";
 const POTION: &str = "minecraft:potion";
 const POTION_CONTENTS: &str = "minecraft:potion_contents";
+const SUSPICIOUS_STEW: &str = "minecraft:suspicious_stew";
+const STEW_EFFECTS: &str = "minecraft:suspicious_stew_effects";
 const STORED_ENCHANTMENTS: &str = "minecraft:stored_enchantments";
 const CUSTOM_NAME: &str = "minecraft:custom_name";
 const DIAMOND_PICKAXE: &str = "minecraft:diamond_pickaxe";
@@ -383,7 +393,7 @@ pub(super) fn portable_stack(item: &Tag) -> Result<Tag> {
     }
     let id = string(item, "id")?;
     let count = int(item, "count")?;
-    let limit = if matches!(id.as_str(), ENCHANTED_BOOK | POTION) {
+    let limit = if matches!(id.as_str(), ENCHANTED_BOOK | POTION | SUSPICIOUS_STEW) {
         1
     } else {
         PORTABLE_STACK_LIMITS
@@ -407,6 +417,7 @@ pub(super) fn portable_stack(item: &Tag) -> Result<Tag> {
     let mut converted = match id.as_str() {
         ENCHANTED_BOOK => migrate_book_components(&patch)?,
         POTION => migrate_buried_treasure_potion(patch)?,
+        SUSPICIOUS_STEW => migrate_shipwreck_stew(patch)?,
         DIAMOND_PICKAXE => migrate_pickaxe_components(&patch, 1561)?,
         IRON_PICKAXE => migrate_pickaxe_components(&patch, 250)?,
         _ if patch.is_empty() => Compound::new(),
@@ -443,6 +454,43 @@ fn migrate_buried_treasure_potion(patch: Compound) -> Result<Compound> {
         return Err("unsupported Java potion contents".into());
     }
     // The pinned DataFixer preserves this exact vanilla component.
+    Ok(patch)
+}
+
+fn migrate_shipwreck_stew(patch: Compound) -> Result<Compound> {
+    let unsupported = "unsupported Java shipwreck stew effects";
+    let Some(Tag::List(effects)) = patch.get(&STEW_EFFECTS.into()) else {
+        return Err(unsupported.into());
+    };
+    let [effect @ Tag::Compound(fields)] = effects.as_slice() else {
+        return Err(unsupported.into());
+    };
+    if patch.len() != 1
+        || fields
+            .keys()
+            .any(|key| !matches!(key.to_string().as_deref(), Ok("id" | "duration")))
+    {
+        return Err(unsupported.into());
+    }
+    // Both codecs default an omitted duration to 160 ticks. Shipwreck
+    // loot samples an integer number of seconds for non-instant effects.
+    let duration = match effect.get("duration") {
+        None => 160,
+        Some(Tag::Int(duration)) => *duration,
+        _ => return Err(unsupported.into()),
+    };
+    let valid = match string(effect, "id")?.as_str() {
+        "minecraft:night_vision" | "minecraft:jump_boost" => (140..=200).contains(&duration),
+        "minecraft:weakness" => (120..=160).contains(&duration),
+        "minecraft:blindness" => (100..=140).contains(&duration),
+        "minecraft:poison" => (200..=400).contains(&duration),
+        // Saturation is instantaneous and saved in raw ticks.
+        "minecraft:saturation" if (7..=10).contains(&duration) => return Ok(patch),
+        _ => false,
+    };
+    if !valid || duration % 20 != 0 {
+        return Err(unsupported.into());
+    }
     Ok(patch)
 }
 

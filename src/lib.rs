@@ -470,7 +470,7 @@ impl api::BlockEntityPart for TimerPart {
         };
         let settings = self.settings.lock().unwrap().clone();
         let power_changed = settings.sync_comparator_power(&mut event.entity.nbt);
-        let visit = settings.visit_tick(&mut event.entity.nbt, now, level.dimension_id());
+        let visit = settings.visit_tick(host, &mut event.entity.nbt, now, level.dimension_id());
         // Reconcile saved public barrel state, including after a crash or a chunk unload.
         // Do not set the state while the host has temporarily taken the entity out to tick it.
         if !matches!(visit, Visit::Decayed)
@@ -1777,9 +1777,9 @@ fn active_data(
     let mut data = container.entity.data(host).ok_or(())?;
     let now = container.level.game_time(host).ok_or(())?;
     let (visit, notice) = if opening {
-        settings.visit_opening(&mut data, now, container.level.dimension_id())
+        settings.visit_opening(host, &mut data, now, container.level.dimension_id())
     } else {
-        (settings.visit(&mut data, now, None), None)
+        (settings.visit(host, &mut data, now, None), None)
     };
     match visit {
         Visit::Decayed => container

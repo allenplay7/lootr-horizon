@@ -306,8 +306,11 @@ pub fn validate_inventory_layout(data: &Compound, player: u128) -> Result<(), ()
     saved_slots(data, player).map(|_| ())
 }
 
-fn portable_claim_owners(data: &Compound) -> impl Iterator<Item = Result<u128, ()>> + '_ {
-    data.iter().filter_map(|(name, inventory)| {
+fn readable_claim_owners<'a>(
+    host: &'a dyn Host,
+    data: &'a Compound,
+) -> impl Iterator<Item = Result<u128, ()>> + 'a {
+    data.iter().filter_map(move |(name, inventory)| {
         // An invalid UTF-16 suffix cannot be a canonical UUID, but a
         // recognizable prefix still marks it as a claim we cannot interpret.
         let key = name.to_string_lossy();
@@ -317,19 +320,29 @@ fn portable_claim_owners(data: &Compound) -> impl Iterator<Item = Result<u128, (
         let Some(owner) = claim_owner(&key).filter(|owner| key == player_key(*owner)) else {
             return Some(Err(()));
         };
-        if !matches!(inventory, Tag::Compound(slots) if portable_slots(slots).is_ok()) {
+        let Tag::Compound(inventory) = inventory else {
             return Some(Err(()));
-        }
-        Some(Ok(owner))
+        };
+        Some(portable_slots(inventory).and_then(|slots| {
+            // Use the same codec as private inventory reads. A well-formed
+            // ID may not resolve after a mod is removed. Do not discard its
+            // saved slot (or anyone else's) while the current host refuses it.
+            slots
+                .into_iter()
+                .flatten()
+                .all(|saved| ItemStack::from_nbt(host, saved).is_some())
+                .then_some(owner)
+                .ok_or(())
+        }))
     })
 }
 
 /// A new background deadline needs a current confirmed claim, not just an
 /// operator-prepared holder, migrated history, or an inventory whose first
 /// menu never opened. Refuse the entire schedule on any unclear owner record.
-pub fn can_start_tick_refresh(data: &Compound) -> bool {
+pub fn can_start_tick_refresh(host: &dyn Host, data: &Compound) -> bool {
     let mut confirmed = false;
-    for owner in portable_claim_owners(data) {
+    for owner in readable_claim_owners(host, data) {
         let Ok(owner) = owner else { return false };
         // v0.4.3 wrote inventories without an open-history key. Once
         // present, only an accounted open is admissible for background refresh.
@@ -344,10 +357,10 @@ pub fn can_start_tick_refresh(data: &Compound) -> bool {
     confirmed
 }
 
-/// A timed refresh must not erase private records this build cannot read
-/// structurally. Check every owner before changing any claim or open history.
-pub fn try_refresh_inventories(data: &mut Compound) -> bool {
-    if !portable_claim_owners(data).all(|owner| owner.is_ok()) {
+/// A timed refresh must not erase private records the current host cannot
+/// read. Check all saved claims before changing any claim or open history.
+pub fn try_refresh_inventories(host: &dyn Host, data: &mut Compound) -> bool {
+    if !readable_claim_owners(host, data).all(|owner| owner.is_ok()) {
         return false;
     }
     clear_inventories(data);

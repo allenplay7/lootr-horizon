@@ -93,8 +93,9 @@ If a due refresh encounters an unrecognized private owner, slot, or stack,
 it keeps every claim and leaves the deadline overdue. This includes an
 item whose mod is missing or a component the pinned item codec refuses.
 A healthy claim remains accessible. Once the claims are readable again,
-the same refresh can complete. This does not change intentional operator
-resets or decay.
+the same refresh can complete. Timed decay, including optional vanilla
+replacement, also waits if a private claim is unreadable. Explicit operator
+resets and immediate decay still intentionally discard private claims.
 
 An opening player sees a private action-bar notice when a timer is within `timer_notify_ticks` (600 ticks by default, about 30 seconds at full tick rate). If both qualify, the nearer deadline is shown, with decay breaking ties. An expiry processed by the open action also gives private feedback. Tick-driven expiry stays silent. Set `timer_notify_ticks = 0` to silence notices without changing the timers.
 

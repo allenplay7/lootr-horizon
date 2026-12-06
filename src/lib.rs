@@ -506,7 +506,9 @@ impl api::BlockEntityPart for TimerPart {
                     level,
                     event.pos,
                     &event.entity.nbt,
-                    settings.replace_when_decayed(),
+                    DecayMode::Timed {
+                        replace: settings.replace_when_decayed(),
+                    },
                 ) == DecayOutcome::Applied
                 {
                     close_menus_at(host, &self.menus, &self.sounds, level, event.pos, None);
@@ -1156,7 +1158,7 @@ impl Hooks for Lootr {
                     );
                 }
             }
-            "decay" => match finish_decay(host, level, *pos, &data, false) {
+            "decay" => match finish_decay(host, level, *pos, &data, DecayMode::Manual) {
                 DecayOutcome::Applied => {
                     self.close_container_menus(host, container, None);
                     respond(host, format!("Removed Lootr container at {location}."));
@@ -1165,7 +1167,7 @@ impl Hooks for Lootr {
                     host,
                     "Lootr decay refused unexpected shared container data. No changes made.".into(),
                 ),
-                DecayOutcome::WriteRefused => {
+                DecayOutcome::WriteRefused | DecayOutcome::UnreadableClaims => {
                     respond(host, "The Lootr container could not be removed.".into());
                 }
             },
@@ -1869,22 +1871,111 @@ fn decay_refuses_unexpected_shared_data_before_either_world_write() {
         let mixed = private.clone();
         // FakeHost does not implement these world writes. Both routes must
         // return before invoking either one.
-        for replace in [false, true] {
+        for mode in [
+            DecayMode::Manual,
+            DecayMode::Timed { replace: false },
+            DecayMode::Timed { replace: true },
+        ] {
             assert_eq!(
-                finish_decay(&mut host, level, [0, 64, 0], &private, replace),
+                finish_decay(&mut host, level, [0, 64, 0], &private, mode),
                 DecayOutcome::UnexpectedSharedData,
-                "{key}, replace={replace}"
+                "{key}, mode={mode:?}"
             );
             assert_eq!(private, mixed);
         }
     }
 }
 
+#[cfg(test)]
+#[test]
+fn automatic_decay_preserves_both_claims_when_an_item_is_missing() {
+    use api::prelude::ItemsHost;
+    let mut host = api::testing::FakeHost::new();
+    let level = host.level.level();
+    let item = api::Identifier::parse("minecraft:emerald").unwrap();
+    host.registries.resolve_items([item.clone()]).unwrap();
+    let emerald = ItemStack::of(host.item_key(&item).unwrap());
+    let mut data = api::Compound::from([
+        (
+            storage::TABLE.into(),
+            Tag::String("minecraft:chests/simple_dungeon".into()),
+        ),
+        ("lootr_table_seed".into(), Tag::Long(-555)),
+    ]);
+    storage::set_inventory(&host, &mut data, 1, &[Some(emerald.clone())]).unwrap();
+    storage::set_inventory(&host, &mut data, 2, &[]).unwrap();
+    let settings = Settings::parse("decay_ticks=20\nrefresh_ticks=20").unwrap();
+    settings.schedule(&mut data, Timer::Decay, 100);
+    settings.schedule(&mut data, Timer::Refresh, 100);
+    let normal = data.clone();
+    let unknown = Tag::Compound(
+        [(
+            "0".into(),
+            Tag::Compound(
+                [
+                    ("id".into(), Tag::String("fixture:missing_item".into())),
+                    ("count".into(), Tag::Int(1)),
+                ]
+                .into(),
+            ),
+        )]
+        .into(),
+    );
+    data.insert(
+        "lootr_player_00000000000000000000000000000002".into(),
+        unknown,
+    );
+    assert!(storage::validate_inventory_layout(&data, 2).is_ok());
+    assert!(storage::read_inventory(&host, &data, 2).is_err());
+    let saved = data.clone();
+    assert!(matches!(
+        settings.visit(&host, &mut data, 120, None),
+        Visit::Decayed
+    ));
+    for replace in [false, true] {
+        let mode = DecayMode::Timed { replace };
+        // Neither world-write operation is available on the test double.
+        assert_eq!(
+            finish_decay(&mut host, level, [0, 64, 0], &data, mode),
+            DecayOutcome::UnreadableClaims
+        );
+        assert_eq!(data, saved);
+        assert_eq!(check_decay(&host, &normal, mode), Ok(()));
+    }
+    assert_eq!(lifecycle::deadlines(&data), (Some(120), Some(120)));
+    assert_eq!(
+        storage::read_inventory(&host, &data, 1).unwrap()[0],
+        Some(emerald)
+    );
+    assert_eq!(check_decay(&host, &data, DecayMode::Manual), Ok(()));
+}
+
+#[derive(Clone, Copy, Debug)]
+enum DecayMode {
+    Manual,
+    Timed { replace: bool },
+}
+
 #[derive(Debug, PartialEq, Eq)]
 enum DecayOutcome {
     Applied,
     UnexpectedSharedData,
+    UnreadableClaims,
     WriteRefused,
+}
+
+fn check_decay(
+    host: &dyn api::Host,
+    data: &api::Compound,
+    mode: DecayMode,
+) -> Result<(), DecayOutcome> {
+    if !may_decay(data) {
+        return Err(DecayOutcome::UnexpectedSharedData);
+    }
+    if matches!(mode, DecayMode::Timed { .. }) && !storage::claims_readable(host, data) {
+        return Err(DecayOutcome::UnreadableClaims);
+    }
+    Ok(())
 }
 
 fn finish_decay(
@@ -1892,12 +1983,12 @@ fn finish_decay(
     level: LevelRef,
     pos: [i32; 3],
     data: &api::Compound,
-    replace: bool,
+    mode: DecayMode,
 ) -> DecayOutcome {
-    if !may_decay(data) {
-        return DecayOutcome::UnexpectedSharedData;
+    if let Err(refusal) = check_decay(host, data, mode) {
+        return refusal;
     }
-    let applied = if replace {
+    let applied = if matches!(mode, DecayMode::Timed { replace: true }) {
         let replacement = (|| {
             let block = level.block(host, pos)?.id(host);
             let facing = level.block_property(host, pos, "facing")?;
@@ -2004,15 +2095,24 @@ fn active_data(
     };
     let refreshed = lifecycle::generation(&data) != previous_generation;
     match visit {
-        Visit::Decayed => (finish_decay(
+        Visit::Decayed => match finish_decay(
             host,
             container.level,
             container.pos,
             &data,
-            settings.replace_when_decayed(),
-        ) == DecayOutcome::Applied)
-            .then_some(ActiveData::Unavailable(notice))
-            .ok_or(()),
+            DecayMode::Timed {
+                replace: settings.replace_when_decayed(),
+            },
+        ) {
+            DecayOutcome::Applied => Ok(ActiveData::Unavailable(notice)),
+            DecayOutcome::UnreadableClaims => Ok(ActiveData::Ready {
+                data,
+                changed: false,
+                refreshed: false,
+                notice: None,
+            }),
+            _ => Err(()),
+        },
         Visit::Changed if !opening => {
             lootr.save_claim_data(host, container, data, refreshed)?;
             Ok(ActiveData::Unavailable(None))

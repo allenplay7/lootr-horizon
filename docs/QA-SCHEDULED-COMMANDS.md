@@ -128,6 +128,31 @@ It does not strip those fields or consume the existing deadline.
    as configured without dropping or refilling loot. Recheck after another
    restart. Do not use a real save for these controls.
 
+### Defer timed decay if a private claim cannot be read
+
+Use two disposable copies of the stocked/depleted LAN fixture. In each,
+disable refresh and keep a shared diamond in an ordinary barrel beside the
+converted holder. In the first copy leave `replace_when_decayed = false`.
+Enable it in the second copy.
+
+1. With both menus closed, change only one saved private slot's item ID to
+   an unregistered ID, as in the [refresh registry fixture](#preserve-a-claim-when-its-item-is-not-registered).
+   Confirm the synthetic ID reads back. Schedule decay and note the signed
+   seed, absolute deadline, both claims and loose-item count.
+2. Let the deadline expire. Both holders must keep their state and overdue
+   deadline. Reopen as the unaffected player. Their own claim is unchanged,
+   they receive no decay notice, and the ordinary barrel still shares the
+   diamond. No item may spill or reroll.
+3. Save, fully restart and repeat the checks with the same player identities.
+   Restore only the synthetic slot's original ID in each disposable copy.
+   The unchanged deadline must now remove the first holder and leave empty
+   ordinary storage in the replacement copy. Neither may drop private loot,
+   and both keep the shared control unchanged. Save and restart once more
+   to check that both outcomes persist.
+
+Immediate operator decay still intentionally deletes private claims and is
+not a recovery step for an unreadable claim.
+
 ## Start an eligible refresh from a loaded tick
 
 Run this on the pinned Horizon build with the [fixture data pack](../tests/fixtures/custom-loot-pack)

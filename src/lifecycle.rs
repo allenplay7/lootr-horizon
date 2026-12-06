@@ -4,8 +4,9 @@ use std::sync::Arc;
 
 pub const CONFIG_FILE: &str = "lootr-server.conf";
 pub const DEFAULT_CONFIG: &str = "# Durations in server ticks. Zero disables the timer.
-# A timer starts when the container is first opened.
+# A timer starts when the container is first opened unless opted into a tick start.
 refresh_ticks = 0
+start_refresh_while_ticking = false
 decay_ticks = 0
 # Keep global behavior unless an operator opts into a selective timer.
 refresh_all = true
@@ -39,6 +40,7 @@ const COMPARATOR_POWER: &str = "lootr_comparator_power";
 #[derive(Clone)]
 pub struct Settings {
     refresh_ticks: i64,
+    start_refresh_while_ticking: bool,
     decay_ticks: i64,
     timer_notify_ticks: i64,
     power_comparators: bool,
@@ -106,6 +108,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             refresh_ticks: 0,
+            start_refresh_while_ticking: false,
             decay_ticks: 0,
             timer_notify_ticks: 600,
             power_comparators: true,
@@ -119,6 +122,7 @@ impl Default for Settings {
 
 pub enum Visit {
     Ready,
+    Scheduled,
     Changed,
     Decayed,
 }
@@ -160,6 +164,9 @@ impl Settings {
             let value = value.trim();
             match key {
                 "refresh_ticks" => settings.refresh_ticks = i64::from(value.parse::<u32>().ok()?),
+                "start_refresh_while_ticking" => {
+                    settings.start_refresh_while_ticking = value.parse().ok()?
+                }
                 "decay_ticks" => settings.decay_ticks = i64::from(value.parse::<u32>().ok()?),
                 "timer_notify_ticks" => {
                     settings.timer_notify_ticks = i64::from(value.parse::<u32>().ok()?);
@@ -242,6 +249,22 @@ impl Settings {
             Timer::Decay => (DECAY_AT, self.decay_ticks),
         };
         (ticks > 0).then(|| set_deadline(data, field, now, ticks))
+    }
+
+    pub fn visit_tick(&self, data: &mut Compound, now: i64, dimension: &str) -> Visit {
+        let outcome = self.visit(data, now, None);
+        if !matches!(outcome, Visit::Ready)
+            || !self.start_refresh_while_ticking
+            || self.refresh_ticks == 0
+            || data.contains_key(&REFRESH_AT.into())
+            || crate::storage::table(data, crate::storage::TABLE).is_none()
+            || !self.refresh_scope.allows(dimension, data)
+            || !crate::storage::can_start_tick_refresh(data)
+        {
+            return outcome;
+        }
+        set_deadline(data, REFRESH_AT, now, self.refresh_ticks);
+        Visit::Scheduled
     }
 
     pub fn visit(&self, data: &mut Compound, now: i64, opening: Option<&str>) -> Visit {
@@ -411,6 +434,134 @@ mod tests {
 
     fn timer_holder(table: &str) -> Compound {
         Compound::from([(crate::storage::TABLE.into(), Tag::String(table.into()))])
+    }
+
+    #[test]
+    fn background_refresh_is_an_explicit_compatible_option() {
+        assert!(Settings::parse("refresh_ticks=30\nstart_refresh_while_ticking=true").is_some());
+        assert!(Settings::parse("start_refresh_while_ticking=maybe").is_none());
+        assert!(
+            Settings::parse("start_refresh_while_ticking=true\nstart_refresh_while_ticking=false")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn tick_start_preserves_two_claims_until_deadline_and_does_not_rearm_an_empty_holder() {
+        use crate::{
+            api::{prelude::ItemsHost, testing::FakeHost},
+            storage,
+        };
+        let settled = Settings::parse("refresh_ticks=20\ndecay_ticks=200").unwrap();
+        let enabled = Settings::parse(
+            "refresh_ticks=20\ndecay_ticks=200\nstart_refresh_while_ticking=true\n\
+             refresh_all=false\nrefresh_loot_tables=lootr_qa:chests/sample",
+        )
+        .unwrap();
+        let world = "minecraft:overworld";
+        let mut data = timer_holder("lootr_qa:chests/sample");
+        let mut host = FakeHost::new();
+        let item = Identifier::parse("minecraft:emerald").unwrap();
+        host.registries.resolve_items([item.clone()]).unwrap();
+        let stack = crate::api::ItemStack::of(host.item_key(&item).unwrap());
+        storage::set_inventory(&host, &mut data, 1, &[Some(stack)]).unwrap();
+        storage::set_inventory(&host, &mut data, 2, &[]).unwrap();
+        storage::prepare_open_history(&mut data, 2, true);
+        data.insert("lootr_table_seed".into(), Tag::Long(-555));
+        assert_eq!(settled.schedule(&mut data, Timer::Decay, 100), Some(300));
+        let before = data.clone();
+        assert!(matches!(
+            settled.visit_tick(&mut data, 100, world),
+            Visit::Ready
+        ));
+        assert_eq!(data, before);
+        assert!(matches!(
+            enabled.visit_tick(&mut data, 100, world),
+            Visit::Scheduled
+        ));
+        assert_eq!(deadlines(&data), (Some(120), Some(300)));
+        let mut without_deadline = data.clone();
+        assert_eq!(
+            without_deadline.remove(&REFRESH_AT.into()),
+            Some(Tag::Long(120))
+        );
+        assert_eq!(without_deadline, before, "arm only the refresh deadline");
+
+        // Simulate reloading the saved holder under a narrower selector.
+        let narrowed = Settings::parse("refresh_ticks=60\nstart_refresh_while_ticking=true\nrefresh_all=false\ndecay_ticks=200").unwrap();
+        assert!(matches!(
+            narrowed.visit_tick(&mut data, 119, world),
+            Visit::Ready
+        ));
+        assert_eq!(deadlines(&data), (Some(120), Some(300)));
+        assert!(matches!(
+            narrowed.visit_tick(&mut data, 120, world),
+            Visit::Changed
+        ));
+        assert!(!storage::has_inventory(&data, 1));
+        assert!(!storage::has_inventory(&data, 2));
+        assert_eq!(generation(&data), 1);
+        assert_eq!(data.get(&"lootr_table_seed".into()), Some(&Tag::Long(-555)));
+        assert!(matches!(
+            enabled.visit_tick(&mut data, 121, world),
+            Visit::Ready
+        ));
+        assert_eq!(deadlines(&data), (None, Some(300)));
+    }
+
+    #[test]
+    fn tick_start_refuses_unopened_unselected_pending_or_invalid_holders() {
+        use crate::{api::testing::FakeHost, storage};
+        let settings = Settings::parse(
+            "refresh_ticks=20\nstart_refresh_while_ticking=true\nrefresh_all=false\nrefresh_modids=lootr_qa",
+        ).unwrap();
+        let mut selected = timer_holder("lootr_qa:chests/sample");
+        let mut history_only = selected.clone();
+        storage::prepare_open_history(&mut history_only, 1, true);
+        let host = FakeHost::new();
+        storage::set_inventory(&host, &mut selected, 1, &[]).unwrap();
+        let mut pending = selected.clone();
+        storage::set_inventory(&host, &mut pending, 2, &[]).unwrap();
+        assert!(storage::prepare_open_history(&mut pending, 2, false));
+        let mut ambiguous = selected.clone();
+        ambiguous.insert(
+            "lootr_player_000000000000000000000000000000AB".into(),
+            Tag::Compound(Compound::new()),
+        );
+        let mut invalid_slot = selected.clone();
+        invalid_slot.insert(
+            "lootr_player_00000000000000000000000000000001".into(),
+            Tag::Compound([("27".into(), Tag::Compound(Compound::new()))].into()),
+        );
+        let mut excluded = selected.clone();
+        excluded.insert(
+            storage::TABLE.into(),
+            Tag::String("minecraft:chests/simple_dungeon".into()),
+        );
+        let mut unknown_deadline = selected.clone();
+        unknown_deadline.insert(REFRESH_AT.into(), Tag::String("future-format".into()));
+        for mut data in [
+            timer_holder("lootr_qa:chests/sample"),
+            history_only,
+            pending,
+            ambiguous,
+            invalid_slot,
+            excluded,
+            unknown_deadline,
+        ] {
+            let original = data.clone();
+            assert!(matches!(
+                settings.visit_tick(&mut data, 100, "minecraft:overworld"),
+                Visit::Ready
+            ));
+            assert_eq!(data, original);
+        }
+        // Other non-opening callers still only process already-due timers.
+        assert!(matches!(
+            settings.visit(&mut selected, 100, None),
+            Visit::Ready
+        ));
+        assert_eq!(deadlines(&selected), (None, None));
     }
 
     #[test]

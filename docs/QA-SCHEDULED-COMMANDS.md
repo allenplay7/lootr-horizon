@@ -61,3 +61,48 @@ For a separate namespace control, start a fresh disposable copy with
 tables now start refresh despite having different IDs. Setting `refresh_all`
 back to `true` restores the existing global behavior. None of these cases
 uses a structure tag or infers structure membership from a nearby start.
+
+## Start an eligible refresh from a loaded tick
+
+Run this on the pinned Horizon build with the [fixture data pack](../tests/fixtures/custom-loot-pack)
+in a new disposable LAN world. Use the same two Survival profiles throughout.
+This is the opt-in Horizon equivalent of [Lootr's provider tick starting refresh](https://github.com/LootrMinecraft/Lootr/blob/fef3d548482ce08ba43fa9acaeaac71bc842e9ed/common/src/main/java/noobanidus/mods/lootr/common/impl/DefaultLootrAPIImpl.java#L155-L193).
+
+1. With both durations zero, open one pending `lootr_qa:chests/sample` chest
+   and one `lootr_qa:chests/overflow` chest as both players. Keep the host's
+   sample emerald in the private menu and let the guest remove theirs. Prepare
+   a second unopened sample chest with `/lootr prepare <pos>`. Use different
+   signed seeds and keep a shared diamond in an ordinary vanilla barrel as a
+   control. For save-upgrade coverage, create only the two claimed holders in
+   a disposable v0.4.3 instance. Stop it and install the candidate with both
+   durations still zero, then use its `prepare` command for the unopened
+   control. Keep the original fixture profiles.
+2. Set `refresh_ticks = 240`, `refresh_all = false` and
+   `refresh_loot_tables = lootr_qa:chests/sample` while leaving
+   `start_refresh_while_ticking` at its default. Let config reload, then tick
+   the world. With nobody opening a new menu, no deadline should appear.
+3. Freeze ticking and enable `start_refresh_while_ticking = true`. Once the
+   config has reloaded, advance through the first loaded block-entity tick.
+   Check `/lootr status <pos>` without reopening either chest. Only the
+   previously claimed sample should have a refresh deadline. Its two claims
+   and any active menu should be unchanged. The unselected and unopened
+   holders should still have no deadline, as should the ordinary barrel.
+4. Save and stop the host before the deadline. Restart with the same save,
+   profiles and package, and confirm the saved deadline did not move. Open
+   the host's stocked private menu without withdrawing anything. At the
+   deadline, check that both private claims clear, the host's menu closes,
+   no items drop and the signed table seed is unchanged. Advance at least
+   another 240 ticks without opening the chest. It must not start a new timer
+   while there are no claims. The other holders and shared diamond must be
+   unchanged.
+5. Turn off the background option but leave the duration and selector on.
+   After expiry and a restart, open the selected chest as both players.
+   Verify one new emerald per player,
+   no repeated refill within a claim, and that taking one emerald does not
+   change the other player's inventory. Check that normal open-time scheduling
+   still arms a refresh. Keep all test items within this disposable save.
+
+For the active-menu checks, use a second operator or a control socket to
+drive config reload and ticks. A unit test additionally covers a staged but
+unconfirmed claim and rejects unknown saved slot and timer layouts without
+writing a deadline.

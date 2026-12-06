@@ -291,6 +291,51 @@ pub fn read_inventory(
         .collect()
 }
 
+/// Debit just the selected saved slot. The inventory is already decoded for
+/// the menu, but revalidate the target and keep its original NBT representation
+/// and every other slot intact. A depleted claim remains present.
+pub fn withdraw_slot(
+    host: &dyn Host,
+    data: &mut Compound,
+    player: u128,
+    slot: usize,
+    expected: &ItemStack,
+    taken: u32,
+) -> Result<(), ()> {
+    let remaining = expected.count().checked_sub(taken).ok_or(())?;
+    if taken == 0 {
+        return Err(());
+    }
+    let saved = saved_slots(data, player)?
+        .get(slot)
+        .copied()
+        .flatten()
+        .ok_or(())?;
+    if ItemStack::from_nbt(host, saved).as_ref() != Some(expected) {
+        return Err(());
+    }
+    let count = match saved.get(&"count".into()) {
+        Some(Tag::Byte(_)) => Tag::Byte(i8::try_from(remaining).map_err(|_| ())?),
+        Some(Tag::Short(_)) => Tag::Short(i16::try_from(remaining).map_err(|_| ())?),
+        Some(Tag::Int(_)) => Tag::Int(i32::try_from(remaining).map_err(|_| ())?),
+        Some(Tag::Long(_)) => Tag::Long(i64::from(remaining)),
+        _ => return Err(()),
+    };
+    let Some(Tag::Compound(inventory)) = data.get_mut(&player_key(player).as_str().into()) else {
+        return Err(());
+    };
+    let key = slot.to_string();
+    if remaining == 0 {
+        inventory.remove(&key.as_str().into());
+    } else {
+        let Some(Tag::Compound(stack)) = inventory.get_mut(&key.as_str().into()) else {
+            return Err(());
+        };
+        stack.insert("count".into(), count);
+    }
+    Ok(())
+}
+
 fn encode(host: &dyn Host, slots: &[Option<ItemStack>]) -> Result<Compound, ()> {
     if slots.len() > SLOTS {
         return Err(());
@@ -686,6 +731,101 @@ mod tests {
             saved.insert("count".into(), count);
             assert!(portable_saved_stack(&saved));
             assert_eq!(ItemStack::from_nbt(&host, &saved).unwrap().count(), 2);
+        }
+    }
+
+    #[test]
+    fn withdrawal_preserves_the_untouched_slots_and_raw_remainder() {
+        let mut host = FakeHost::new();
+        let emerald = Identifier::parse("minecraft:emerald").unwrap();
+        let diamond = Identifier::parse("minecraft:diamond").unwrap();
+        host.registries
+            .resolve_items([emerald.clone(), diamond.clone()])
+            .unwrap();
+        let saved_stack = |id: &Identifier, count: Tag| {
+            Compound::from([
+                ("id".into(), Tag::String(id.to_string().as_str().into())),
+                ("count".into(), count),
+                (
+                    "components".into(),
+                    Tag::compound([
+                        ("minecraft:custom_name", Tag::String("Stocked".into())),
+                        (
+                            "minecraft:custom_data",
+                            Tag::compound([("fixture", Tag::Short(25))]),
+                        ),
+                    ]),
+                ),
+            ])
+        };
+        for (before, remaining) in [
+            (Tag::Byte(4), Tag::Byte(3)),
+            (Tag::Short(4), Tag::Short(3)),
+            (Tag::Int(4), Tag::Int(3)),
+            (Tag::Long(4), Tag::Long(3)),
+        ] {
+            let selected = saved_stack(&emerald, before);
+            let expected = ItemStack::from_nbt(&host, &selected).unwrap();
+            let sibling = Tag::Compound(saved_stack(&diamond, Tag::Short(2)));
+            let other = Tag::compound([("13", sibling.clone())]);
+            let mut data = Compound::from([
+                (
+                    player_key(1).as_str().into(),
+                    Tag::compound([
+                        ("3", Tag::Compound(selected.clone())),
+                        ("5", sibling.clone()),
+                    ]),
+                ),
+                (player_key(2).as_str().into(), other.clone()),
+                (TABLE_SEED.into(), Tag::Long(-4000000000)),
+                ("lootr_refresh_at".into(), Tag::Long(200)),
+            ]);
+            let pristine = data.clone();
+
+            for (slot, source, taken) in [
+                (3, expected.clone(), 0),
+                (3, expected.clone(), 5),
+                (5, expected.clone(), 1),
+                (8, expected.clone(), 1),
+                (SLOTS, expected.clone(), 1),
+            ] {
+                assert!(withdraw_slot(&host, &mut data, 1, slot, &source, taken).is_err());
+                assert_eq!(data, pristine);
+            }
+            assert_eq!(withdraw_slot(&host, &mut data, 1, 3, &expected, 1), Ok(()));
+            let mut exact_remainder = selected;
+            exact_remainder.insert("count".into(), remaining);
+            let claim =
+                |root: &Compound, player| root.get(&player_key(player).as_str().into()).cloned();
+            assert_eq!(
+                claim(&data, 1),
+                Some(Tag::compound([
+                    ("3", Tag::Compound(exact_remainder)),
+                    ("5", sibling.clone()),
+                ]))
+            );
+            assert_eq!(claim(&data, 2), Some(other));
+            assert_eq!(
+                data.get(&TABLE_SEED.into()),
+                pristine.get(&TABLE_SEED.into())
+            );
+            assert_eq!(
+                data.get(&"lootr_refresh_at".into()),
+                pristine.get(&"lootr_refresh_at".into())
+            );
+
+            let after = read_inventory(&host, &data, 1).unwrap();
+            assert_eq!(after[3].as_ref().unwrap().count(), 3);
+            assert!(withdraw_slot(&host, &mut data, 1, 3, &expected, 1).is_err());
+            let remaining = after[3].as_ref().unwrap();
+            assert_eq!(withdraw_slot(&host, &mut data, 1, 3, remaining, 3), Ok(()));
+            assert_eq!(claim(&data, 1), Some(Tag::compound([("5", sibling)])));
+            assert_eq!(
+                withdraw_slot(&host, &mut data, 1, 5, after[5].as_ref().unwrap(), 2),
+                Ok(())
+            );
+            assert_eq!(claim(&data, 1), Some(Tag::Compound(Compound::new())));
+            assert!(has_inventory(&data, 1));
         }
     }
 

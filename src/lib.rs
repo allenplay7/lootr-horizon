@@ -1180,21 +1180,21 @@ impl Hooks for Lootr {
                 let limit = private_transfer::stack_limit(host, &stack).ok_or(())?;
                 let transfer = private_transfer::plan(&stack, amount, limit, inventory);
                 if transfer.taken == 0 {
-                    return Ok(None);
+                    return Ok(0);
                 }
-                let mut updated = slots.clone();
-                updated[slot] = stack.shrink(transfer.taken);
-                storage::set_inventory(host, &mut data, event.uuid, &updated)?;
+                storage::withdraw_slot(host, &mut data, event.uuid, slot, &stack, transfer.taken)?;
                 storage::replace(host, session.container.entity, data)?;
                 for (slot, stack) in transfer.writes {
                     player
                         .set_inventory_slot(host, slot, Some(stack))
                         .map_err(|_| ())?;
                 }
-                Ok(Some(updated))
+                Ok(transfer.taken)
             });
-            if let Ok(Some(updated)) = result {
-                slots = updated;
+            if let Ok(taken) = result
+                && taken != 0
+            {
+                slots[slot] = stack.shrink(taken);
             }
         }
         // Send the authoritative contents, including the carried stack and player inventory.

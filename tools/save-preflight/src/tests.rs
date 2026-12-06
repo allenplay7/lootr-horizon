@@ -1154,6 +1154,52 @@ fn materialized_fixture_has_independent_vanilla_files_and_no_stale_claim_data() 
 }
 
 #[test]
+fn overlay_refuses_unverified_lootr_holders_in_a_touched_destination_chunk() {
+    let holder = block("lootr:lootr_chest", ID, SEED);
+    let source = staging_world(vec![inventory(11, None)], holder.clone());
+    let scratch = Scratch::new();
+    let output = scratch.0.join("overlay");
+    let (relative, index) = region::upgraded_address("minecraft:overworld", POS).unwrap();
+    let version = horizon_core::version::DATA_VERSION;
+
+    for unexpected in [Some("lootr:personal_loot"), Some("lootr:lootr_chest"), None] {
+        let mut entities = vec![holder.clone()];
+        if let Some(kind) = unexpected {
+            let mut other = block(kind, ID + 2, SEED);
+            *other.get_mut("x").unwrap() = Tag::Int(POS[0] - 2);
+            entities.push(other);
+        }
+        let destination = upgraded_world(entities, 1230);
+        copy_java_sidecars(&source.0, &destination.0);
+        let path = destination.0.join(&relative);
+        if unexpected.is_none() {
+            let world = destination.0.canonicalize().unwrap();
+            let mut region = region::Region::open(&world, &path).unwrap();
+            let mut chunk = region.chunk_version(index, version).unwrap();
+            let Some(Tag::List(sections)) = chunk.get_mut("sections") else {
+                panic!("expected sections");
+            };
+            let Some(Tag::LongArray(data)) =
+                sections[0].get_mut("block_states").unwrap().get_mut("data")
+            else {
+                panic!("expected packed palette");
+            };
+            // Place a second Lootr state next to the target without adding a
+            // block entity or sidecar for it.
+            data[223] |= 1_i64 << 52;
+            write_region(&path, chunk);
+        }
+
+        let before = fs::read(&path).unwrap();
+        let error = build_region_overlay(&source.0, &destination.0, &output, io::sink())
+            .expect_err("a mixed or orphaned destination must not publish an overlay");
+        assert!(error.contains("unverified Lootr"), "{error}");
+        assert!(!output.exists());
+        assert_eq!(fs::read(path).unwrap(), before);
+    }
+}
+
+#[test]
 fn region_overlay_refuses_the_wrong_or_already_migrated_destination() {
     let holder = block("lootr:lootr_chest", ID, SEED);
     let source = staging_world(vec![inventory(11, None)], holder.clone());
@@ -1991,6 +2037,41 @@ fn upstream_java_gametest_then_lootr_overlay() {
             .unwrap()
     };
     let original = read(&upgraded.0);
+    // Derive an independent mixed destination from the real offline-upgraded
+    // chunk. Leave both the Java save and the valid upgrade untouched.
+    let mixed = Scratch::new();
+    fs::copy(upgraded.0.join("level.dat"), mixed.0.join("level.dat")).unwrap();
+    copy_java_sidecars(&source, &mixed.0);
+    let [x, y, z] = [pos[0], pos[1] + 16, pos[2]];
+    assert!(block_entity(&original, [x, y, z]).is_err());
+    let mut mixed_chunk = original.clone();
+    let Some(Tag::List(rows)) = mixed_chunk.get_mut("block_entities") else {
+        panic!("expected a modeled block entity list in the upgraded fixture");
+    };
+    rows.push(Tag::compound([
+        ("id", text("lootr:personal_loot")),
+        ("x", Tag::Int(x)),
+        ("y", Tag::Int(y)),
+        ("z", Tag::Int(z)),
+        ("lootr_table", text(TABLE)),
+    ]));
+    let mixed_region = mixed.0.join(&region);
+    write_region_at(
+        &mixed_region,
+        mixed_chunk,
+        [x.div_euclid(16), z.div_euclid(16)],
+    );
+    let mixed_before = fs::read(&mixed_region).unwrap();
+    let mixed_output = scratch.0.join("refused-mixed-destination");
+    assert!(
+        build_region_overlay(&source, &mixed.0, &mixed_output, io::sink())
+            .unwrap_err()
+            .contains("unverified Lootr block entity")
+    );
+    assert!(!mixed_output.exists());
+    assert_eq!(fs::read(mixed_region).unwrap(), mixed_before);
+    println!("A separate upgraded chunk with a second unverified Lootr holder was refused.");
+
     // Use the authentic generated fixture, but change a saved claim only in
     // its temporary DataFixer copy. Its region and clock are intentionally
     // untouched so this cannot pass merely because those fingerprints match.

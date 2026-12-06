@@ -26,6 +26,29 @@ pub(super) fn first_orphan(
     [cx, cz]: [i32; 2],
     entities: &BTreeSet<[i32; 3]>,
 ) -> Result<Option<[i32; 3]>> {
+    first_unmatched(chunk, [cx, cz], entities, |state| {
+        string(state, "Name").map(|name| name.starts_with("lootr:"))
+    })
+}
+
+pub(super) fn first_unmatched_upgraded(
+    chunk: &Tag,
+    chunk_pos: [i32; 2],
+    positions: &BTreeSet<[i32; 3]>,
+) -> Result<Option<[i32; 3]>> {
+    first_unmatched(chunk, chunk_pos, positions, |state| match state {
+        // The pinned state codec uses a string when there are no properties.
+        Tag::String(name) => Ok(name.to_string_lossy().starts_with("lootr:")),
+        _ => string(state, "id").map(|name| name.starts_with("lootr:")),
+    })
+}
+
+fn first_unmatched(
+    chunk: &Tag,
+    [cx, cz]: [i32; 2],
+    positions: &BTreeSet<[i32; 3]>,
+    is_lootr: impl Fn(&Tag) -> Result<bool>,
+) -> Result<Option<[i32; 3]>> {
     if chunk.get("sections").is_none() {
         return Ok(None);
     }
@@ -34,10 +57,7 @@ pub(super) fn first_orphan(
             continue; // a Java section can contain lighting but no states
         };
         let palette = list(states, "palette")?;
-        let lootr: Vec<bool> = palette
-            .iter()
-            .map(|state| string(state, "Name").map(|name| name.starts_with("lootr:")))
-            .collect::<Result<_>>()?;
+        let lootr: Vec<bool> = palette.iter().map(&is_lootr).collect::<Result<_>>()?;
         if !lootr.contains(&true) {
             continue;
         }
@@ -60,7 +80,7 @@ pub(super) fn first_orphan(
                     y + (cell >> 8) as i32,
                     z + ((cell >> 4) & 15) as i32,
                 ];
-                if !entities.contains(&pos) {
+                if !positions.contains(&pos) {
                     return Ok(Some(pos));
                 }
             }

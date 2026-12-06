@@ -1,12 +1,12 @@
 //! Build copy-only region replacements for a stopped, already upgraded fixture.
 use super::{
-    Claim, LIMIT, Result, block_state, int, io_err,
+    Claim, LIMIT, Result, block_state, int, io_err, list,
     overlay_manifest::{Manifest, base_file, claim_tree, fingerprint},
     read_nbt, region, stage, string, uuid, verify_block_entity,
 };
 use flate2::{Compression, read::MultiGzDecoder, write::ZlibEncoder};
 use horizon_core::nbt::{Limits, NamedTag, Tag, write_named};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -76,9 +76,11 @@ pub(super) fn write(
                 if string(&chunk, "Status")? != "minecraft:full" {
                     return Err("refusing a destination chunk that is not fully generated".into());
                 }
+                let mut applied = BTreeSet::new();
                 for record in records {
-                    apply(&mut chunk, record, now)?;
+                    applied.insert(apply(&mut chunk, record, now)?);
                 }
+                verify_touched_chunk(&chunk, &applied)?;
                 append_chunk(&mut copy, index, &chunk)?;
             }
             copy.sync_all().map_err(io_err)?;
@@ -165,7 +167,31 @@ fn position(tag: &Tag) -> Result<[i32; 3]> {
     Ok([int(tag, "x")?, int(tag, "y")?, int(tag, "z")?])
 }
 
-fn apply(chunk: &mut Tag, record: &Tag, now: i64) -> Result<()> {
+fn verify_touched_chunk(chunk: &Tag, applied: &BTreeSet<[i32; 3]>) -> Result<()> {
+    for row in list(chunk, "block_entities")? {
+        let kind = string(row, "id")?;
+        if kind.starts_with("lootr:")
+            || row.get("LootrId").is_some()
+            || row.get("lootr_table").is_some()
+        {
+            let pos = position(row)?;
+            if !applied.contains(&pos) {
+                return Err(format!(
+                    "unverified Lootr block entity in destination at {pos:?}"
+                ));
+            }
+        }
+    }
+    let at = [int(chunk, "xPos")?, int(chunk, "zPos")?];
+    if let Some(pos) = block_state::first_unmatched_upgraded(chunk, at, applied)? {
+        return Err(format!(
+            "unverified Lootr block state in destination at {pos:?}"
+        ));
+    }
+    Ok(())
+}
+
+fn apply(chunk: &mut Tag, record: &Tag, now: i64) -> Result<[i32; 3]> {
     let state = string(record, "state")?;
     let kind = match state.split_once('[').map(|(name, _)| name) {
         Some("lootr:lootr_chest") => "lootr:lootr_chest",
@@ -225,7 +251,7 @@ fn apply(chunk: &mut Tag, record: &Tag, now: i64) -> Result<()> {
         .find(|entity| position(entity) == Ok(pos))
         .ok_or("missing verified target block entity")?;
     *entity = Tag::Compound(payload);
-    Ok(())
+    Ok(pos)
 }
 
 fn append_chunk(file: &mut File, index: usize, chunk: &Tag) -> Result<()> {

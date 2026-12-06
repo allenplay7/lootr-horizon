@@ -140,8 +140,13 @@ barrel, the writer removes the Java-only `open` property from that
 cell and keeps its facing. It can expand a shared palette without
 rewriting any neighboring block states. The destination's
 stopped `Time` gives each remaining timer its new absolute deadline.
-An already-overlaid container, a wrong UUID or state, a non-full chunk,
-an unsupported region, or an existing output is a refusal.
+An already-overlaid target, a wrong UUID or state, a non-full chunk, an
+unsupported region, or an existing output is a refusal. Each touched
+destination chunk must also have no additional Lootr block entities or
+occupied Lootr palette cells outside the verified targets. That includes a
+previously converted neighbor and a Lootr block state missing its entity.
+This is a guard on touched chunks, not proof that arbitrary destinations
+match the source. Use the offline upgrade of the same stopped fixture.
 
 The overlay is not an installable save. It contains private claims. To check
 an unchanged stopped base without copying anything:

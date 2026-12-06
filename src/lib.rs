@@ -501,7 +501,16 @@ impl api::BlockEntityPart for TimerPart {
                 close_menus_at(host, &self.menus, &self.sounds, level, event.pos, None)
             }
             Visit::Decayed => {
-                if level.remove_block(host, event.pos, false) {
+                if finish_decay(
+                    host,
+                    level,
+                    event.pos,
+                    &event.entity.nbt,
+                    DecayMode::Timed {
+                        replace: settings.replace_when_decayed(),
+                    },
+                ) == DecayOutcome::Applied
+                {
                     close_menus_at(host, &self.menus, &self.sounds, level, event.pos, None);
                 }
                 *event.reply = api::BlockEntityTickReply::Unchanged;
@@ -1149,14 +1158,19 @@ impl Hooks for Lootr {
                     );
                 }
             }
-            "decay" => {
-                if level.remove_block(host, *pos, false) {
+            "decay" => match finish_decay(host, level, *pos, &data, DecayMode::Manual) {
+                DecayOutcome::Applied => {
                     self.close_container_menus(host, container, None);
                     respond(host, format!("Removed Lootr container at {location}."));
-                } else {
+                }
+                DecayOutcome::UnexpectedSharedData => respond(
+                    host,
+                    "Lootr decay refused unexpected shared container data. No changes made.".into(),
+                ),
+                DecayOutcome::WriteRefused | DecayOutcome::UnreadableClaims => {
                     respond(host, "The Lootr container could not be removed.".into());
                 }
-            }
+            },
             _ => return Flow::Continue,
         }
         Flow::Cancel
@@ -1763,6 +1777,246 @@ fn replacement_state(
     host.block_state_id(&format!("{target}[facing={facing}{waterlogged}]"))
 }
 
+fn decay_replacement_id(block: &str, facing: &str, waterlogged: Option<&str>) -> Option<String> {
+    let vanilla = RECOVERY_ITEMS[recovery_index(block)?];
+    let horizontal = matches!(facing, "north" | "south" | "east" | "west");
+    if matches!(block, CHEST | TRAPPED_CHEST) {
+        let waterlogged = waterlogged.filter(|value| matches!(*value, "true" | "false"))?;
+        return horizontal
+            .then(|| format!("{vanilla}[facing={facing},type=single,waterlogged={waterlogged}]"));
+    }
+    (horizontal || matches!(facing, "up" | "down")).then(|| format!("{vanilla}[facing={facing}]"))
+}
+
+fn may_decay(data: &api::Compound) -> bool {
+    // Supported private holders expose no shared slots or pending vanilla
+    // table. Never ask the host to discard, spill or roll unexpected data.
+    !data.contains_key(&"LootTable".into())
+        && !data.contains_key(&"LootTableSeed".into())
+        && data
+            .get(&"Items".into())
+            .is_none_or(|value| matches!(value, Tag::List(items) if items.is_empty()))
+}
+
+#[cfg(test)]
+#[test]
+fn timed_decay_replacement_resolves_only_supported_vanilla_states() {
+    let cases = [
+        (
+            CHEST,
+            "east",
+            Some("true"),
+            "minecraft:chest[facing=east,type=single,waterlogged=true]",
+        ),
+        (
+            TRAPPED_CHEST,
+            "west",
+            Some("false"),
+            "minecraft:trapped_chest[facing=west,type=single,waterlogged=false]",
+        ),
+        (BARREL, "up", None, "minecraft:barrel[facing=up]"),
+        (SHULKER, "down", None, "minecraft:shulker_box[facing=down]"),
+    ];
+    for (block, facing, waterlogged, expected) in cases {
+        assert_eq!(
+            decay_replacement_id(block, facing, waterlogged).as_deref(),
+            Some(expected)
+        );
+    }
+    for (block, facing, waterlogged) in [
+        ("minecraft:chest", "east", Some("true")),
+        (CHEST, "up", Some("false")),
+        (CHEST, "east", None),
+        (TRAPPED_CHEST, "west", Some("maybe")),
+        (BARREL, "open", None),
+    ] {
+        assert_eq!(decay_replacement_id(block, facing, waterlogged), None);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn decay_refuses_unexpected_shared_data_before_either_world_write() {
+    let mut host = api::testing::FakeHost::new();
+    let level = host.level.level();
+    let mut private = api::Compound::from([
+        (
+            storage::TABLE.into(),
+            Tag::String("minecraft:chests/simple_dungeon".into()),
+        ),
+        ("lootr_table_seed".into(), Tag::Long(-555)),
+        (
+            "lootr_player_00000000000000000000000000000001".into(),
+            Tag::Compound(api::Compound::new()),
+        ),
+        ("Items".into(), Tag::List(Vec::new())),
+    ]);
+    let before = private.clone();
+    assert!(may_decay(&private));
+    assert_eq!(private, before);
+    for (key, value) in [
+        (
+            "LootTable",
+            Tag::String("minecraft:chests/simple_dungeon".into()),
+        ),
+        ("LootTableSeed", Tag::Long(-555)),
+        (
+            "Items",
+            Tag::List(vec![Tag::Compound(api::Compound::new())]),
+        ),
+        ("Items", Tag::Int(0)),
+    ] {
+        private = before.clone();
+        private.insert(key.into(), value);
+        let mixed = private.clone();
+        // FakeHost does not implement these world writes. Both routes must
+        // return before invoking either one.
+        for mode in [
+            DecayMode::Manual,
+            DecayMode::Timed { replace: false },
+            DecayMode::Timed { replace: true },
+        ] {
+            assert_eq!(
+                finish_decay(&mut host, level, [0, 64, 0], &private, mode),
+                DecayOutcome::UnexpectedSharedData,
+                "{key}, mode={mode:?}"
+            );
+            assert_eq!(private, mixed);
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn automatic_decay_preserves_both_claims_when_an_item_is_missing() {
+    use api::prelude::ItemsHost;
+    let mut host = api::testing::FakeHost::new();
+    let level = host.level.level();
+    let item = api::Identifier::parse("minecraft:emerald").unwrap();
+    host.registries.resolve_items([item.clone()]).unwrap();
+    let emerald = ItemStack::of(host.item_key(&item).unwrap());
+    let mut data = api::Compound::from([
+        (
+            storage::TABLE.into(),
+            Tag::String("minecraft:chests/simple_dungeon".into()),
+        ),
+        ("lootr_table_seed".into(), Tag::Long(-555)),
+    ]);
+    storage::set_inventory(&host, &mut data, 1, &[Some(emerald.clone())]).unwrap();
+    storage::set_inventory(&host, &mut data, 2, &[]).unwrap();
+    let settings = Settings::parse("decay_ticks=20\nrefresh_ticks=20").unwrap();
+    settings.schedule(&mut data, Timer::Decay, 100);
+    settings.schedule(&mut data, Timer::Refresh, 100);
+    let normal = data.clone();
+    let unknown = Tag::Compound(
+        [(
+            "0".into(),
+            Tag::Compound(
+                [
+                    ("id".into(), Tag::String("fixture:missing_item".into())),
+                    ("count".into(), Tag::Int(1)),
+                ]
+                .into(),
+            ),
+        )]
+        .into(),
+    );
+    data.insert(
+        "lootr_player_00000000000000000000000000000002".into(),
+        unknown,
+    );
+    assert!(storage::validate_inventory_layout(&data, 2).is_ok());
+    assert!(storage::read_inventory(&host, &data, 2).is_err());
+    let saved = data.clone();
+    assert!(matches!(
+        settings.visit(&host, &mut data, 120, None),
+        Visit::Decayed
+    ));
+    for replace in [false, true] {
+        let mode = DecayMode::Timed { replace };
+        // Neither world-write operation is available on the test double.
+        assert_eq!(
+            finish_decay(&mut host, level, [0, 64, 0], &data, mode),
+            DecayOutcome::UnreadableClaims
+        );
+        assert_eq!(data, saved);
+        assert_eq!(check_decay(&host, &normal, mode), Ok(()));
+    }
+    assert_eq!(lifecycle::deadlines(&data), (Some(120), Some(120)));
+    assert_eq!(
+        storage::read_inventory(&host, &data, 1).unwrap()[0],
+        Some(emerald)
+    );
+    assert_eq!(check_decay(&host, &data, DecayMode::Manual), Ok(()));
+}
+
+#[derive(Clone, Copy, Debug)]
+enum DecayMode {
+    Manual,
+    Timed { replace: bool },
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum DecayOutcome {
+    Applied,
+    UnexpectedSharedData,
+    UnreadableClaims,
+    WriteRefused,
+}
+
+fn check_decay(
+    host: &dyn api::Host,
+    data: &api::Compound,
+    mode: DecayMode,
+) -> Result<(), DecayOutcome> {
+    if !may_decay(data) {
+        return Err(DecayOutcome::UnexpectedSharedData);
+    }
+    if matches!(mode, DecayMode::Timed { .. }) && !storage::claims_readable(host, data) {
+        return Err(DecayOutcome::UnreadableClaims);
+    }
+    Ok(())
+}
+
+fn finish_decay(
+    host: &mut dyn ServerHost,
+    level: LevelRef,
+    pos: [i32; 3],
+    data: &api::Compound,
+    mode: DecayMode,
+) -> DecayOutcome {
+    if let Err(refusal) = check_decay(host, data, mode) {
+        return refusal;
+    }
+    let applied = if matches!(mode, DecayMode::Timed { replace: true }) {
+        let replacement = (|| {
+            let block = level.block(host, pos)?.id(host);
+            let facing = level.block_property(host, pos, "facing")?;
+            let waterlogged = level.block_property(host, pos, "waterlogged");
+            let id = decay_replacement_id(&block, &facing, waterlogged.as_deref())?;
+            host.block_state_id(&id)
+        })();
+        let Some(state) = replacement else {
+            // Do not turn a refused replacement into an unexpected removal.
+            return DecayOutcome::WriteRefused;
+        };
+        let flags = BlockUpdateFlags::CLIENTS
+            | BlockUpdateFlags::NEIGHBORS
+            | BlockUpdateFlags::SKIP_BLOCK_ENTITY_SIDE_EFFECTS;
+        // One state write with no old block-entity data attached. During a
+        // block-entity tick the pinned host only restores its original placeholder,
+        // not a new vanilla entity, when the old tick returns Unchanged.
+        level.set_block(host, pos, state, flags).ok() == Some(true)
+    } else {
+        level.remove_block(host, pos, false)
+    };
+    if applied {
+        DecayOutcome::Applied
+    } else {
+        DecayOutcome::WriteRefused
+    }
+}
+
 fn convert(
     host: &mut dyn ServerHost,
     level: LevelRef,
@@ -1841,11 +2095,24 @@ fn active_data(
     };
     let refreshed = lifecycle::generation(&data) != previous_generation;
     match visit {
-        Visit::Decayed => container
-            .level
-            .remove_block(host, container.pos, false)
-            .then_some(ActiveData::Unavailable(notice))
-            .ok_or(()),
+        Visit::Decayed => match finish_decay(
+            host,
+            container.level,
+            container.pos,
+            &data,
+            DecayMode::Timed {
+                replace: settings.replace_when_decayed(),
+            },
+        ) {
+            DecayOutcome::Applied => Ok(ActiveData::Unavailable(notice)),
+            DecayOutcome::UnreadableClaims => Ok(ActiveData::Ready {
+                data,
+                changed: false,
+                refreshed: false,
+                notice: None,
+            }),
+            _ => Err(()),
+        },
         Visit::Changed if !opening => {
             lootr.save_claim_data(host, container, data, refreshed)?;
             Ok(ActiveData::Unavailable(None))

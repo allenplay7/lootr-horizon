@@ -357,10 +357,14 @@ pub fn can_start_tick_refresh(host: &dyn Host, data: &Compound) -> bool {
     confirmed
 }
 
+pub fn claims_readable(host: &dyn Host, data: &Compound) -> bool {
+    readable_claim_owners(host, data).all(|owner| owner.is_ok())
+}
+
 /// A timed refresh must not erase private records the current host cannot
 /// read. Check all saved claims before changing any claim or open history.
 pub fn try_refresh_inventories(host: &dyn Host, data: &mut Compound) -> bool {
-    if !readable_claim_owners(host, data).all(|owner| owner.is_ok()) {
+    if !claims_readable(host, data) {
         return false;
     }
     clear_inventories(data);

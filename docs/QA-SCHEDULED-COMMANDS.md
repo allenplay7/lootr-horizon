@@ -62,6 +62,97 @@ tables now start refresh despite having different IDs. Setting `refresh_all`
 back to `true` restores the existing global behavior. None of these cases
 uses a structure tag or infers structure membership from a nearby start.
 
+## Leave empty vanilla storage after timed decay
+
+Use a new disposable LAN fixture on the pinned host with
+`decay_ticks = 120`, `replace_when_decayed = true`, and refresh disabled.
+Use the one-emerald table from the fixture data pack. Keep both players
+in Survival with empty inventories and record the initial item-entity count.
+
+1. Convert four isolated pending holders: a facing, waterlogged single
+   chest, a trapped chest wired to supported dust, an upward-facing barrel
+   and a downward-facing shulker. Record each original state and signed seed.
+   Put a normal vanilla chest with a diamond nearby, away from the trapped
+   chest's redstone. Do not leave the shulker's opening face obstructed.
+2. With the clock frozen at tick T, open each as both players. Leave one
+   stocked owner and one depleted owner on each holder. Advance to T+60
+   and explicitly reschedule only the other three holders for T+180.
+   Keep the last trapped-chest menu open while the clock advances to
+   T+121, past its original deadline. Its owner should lose the private
+   menu, the wire should return to zero, and neither player's item count
+   should increase. The dust should respond normally to a later vanilla
+   trapped-chest open and close.
+3. Save and restart **before** T+180, then let those three deadlines
+   expire on the restarted host. All four replacement blocks must be vanilla
+   with their original facing. The chest is still single and waterlogged.
+   Read their saved block-entity data and require no live LootTable,
+   LootTableSeed, Lootr owner keys or Lootr deadlines. Open them as both
+   players and check zero starting items. Put one ordinary diamond in one
+   of the replacement barrels and confirm both players see that same item.
+4. Save and restart again. Verify the replacements stay vanilla and only
+   the deliberately stocked barrel contains an item. The ordinary control
+   still shares its one diamond. No emeralds, container items or unexpected
+   loose items should have spawned at any replacement.
+5. In a separate disposable control use the default `replace_when_decayed =
+   false`. A waterlogged private chest should still leave only water at
+   expiry. With replacement enabled, the immediate operator `/lootr decay`
+   command should still remove a clean target instead of replacing it.
+
+### Refuse mixed private and vanilla data before decay
+
+The pinned host [attempts to unpack pending vanilla loot during block-entity
+removal](https://github.com/Cha0sCollective/Horizon/blob/0b14f8acfd97fa2c750e42795249dcc981178ca4/crates/horizon-client/src/game/blocks/spill.rs#L844-L862).
+Lootr refuses a holder with vanilla loot metadata or unexpected shared items
+in the block-entity snapshot before calling either world-write operation.
+It does not strip those fields or consume the existing deadline.
+
+1. In separate disposable copies use a clean, previously converted,
+   waterlogged single chest with a stocked claim for one player and a
+   depleted claim for the other. Include an ordinary chest with one diamond.
+   With both menus closed, use the operator's `/data modify block` to seed a
+   synthetic `LootTable` on the Lootr holder. Read it back and record the
+   exact block state, claim NBT, signed seed, deadline, and item counts.
+   Repeat on another copy with a nonempty `Items` list. Only count a variant
+   if the synthetic data reads back from the host.
+2. Run `/lootr decay` as an operator and check the refusal. Let an existing
+   deadline expire with `replace_when_decayed = false`, then repeat in another
+   copy with it enabled. Neither mode may remove or replace the holder,
+   modify the snapshots, roll loot, or produce any loose item. If using the
+   [roll observer](https://github.com/allenplay7/lootr-horizon/blob/81f29551b8705ac9e8d79da2a0e0d17c859a8310/docs/QA-STRUCTURE-POLICY.md), verify it is armed and use a
+   separate pending vanilla chest as the positive control.
+3. Fully restart with the unsupported data and deadline still present. The
+   block must again remain unchanged after the tick and command paths. Check
+   both players' items, the two saved claims and the ordinary shared diamond.
+   Remove only the synthetic field and verify, on the corresponding copy,
+   that the unchanged overdue deadline now removes or replaces the holder
+   as configured without dropping or refilling loot. Recheck after another
+   restart. Do not use a real save for these controls.
+
+### Defer timed decay if a private claim cannot be read
+
+Use two disposable copies of the stocked/depleted LAN fixture. In each,
+disable refresh and keep a shared diamond in an ordinary barrel beside the
+converted holder. In the first copy leave `replace_when_decayed = false`.
+Enable it in the second copy.
+
+1. With both menus closed, change only one saved private slot's item ID to
+   an unregistered ID, as in the [refresh registry fixture](#preserve-a-claim-when-its-item-is-not-registered).
+   Confirm the synthetic ID reads back. Schedule decay and note the signed
+   seed, absolute deadline, both claims and loose-item count.
+2. Let the deadline expire. Both holders must keep their state and overdue
+   deadline. Reopen as the unaffected player. Their own claim is unchanged,
+   they receive no decay notice, and the ordinary barrel still shares the
+   diamond. No item may spill or reroll.
+3. Save, fully restart and repeat the checks with the same player identities.
+   Restore only the synthetic slot's original ID in each disposable copy.
+   The unchanged deadline must now remove the first holder and leave empty
+   ordinary storage in the replacement copy. Neither may drop private loot,
+   and both keep the shared control unchanged. Save and restart once more
+   to check that both outcomes persist.
+
+Immediate operator decay still intentionally deletes private claims and is
+not a recovery step for an unreadable claim.
+
 ## Start an eligible refresh from a loaded tick
 
 Run this on the pinned Horizon build with the [fixture data pack](../tests/fixtures/custom-loot-pack)

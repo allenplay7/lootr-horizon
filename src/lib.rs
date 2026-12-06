@@ -501,7 +501,14 @@ impl api::BlockEntityPart for TimerPart {
                 close_menus_at(host, &self.menus, &self.sounds, level, event.pos, None)
             }
             Visit::Decayed => {
-                if finish_timed_decay(host, level, event.pos, &event.entity.nbt, &settings) {
+                if finish_decay(
+                    host,
+                    level,
+                    event.pos,
+                    &event.entity.nbt,
+                    settings.replace_when_decayed(),
+                ) == DecayOutcome::Applied
+                {
                     close_menus_at(host, &self.menus, &self.sounds, level, event.pos, None);
                 }
                 *event.reply = api::BlockEntityTickReply::Unchanged;
@@ -1098,14 +1105,19 @@ impl Hooks for Lootr {
                     );
                 }
             }
-            "decay" => {
-                if level.remove_block(host, *pos, false) {
+            "decay" => match finish_decay(host, level, *pos, &data, false) {
+                DecayOutcome::Applied => {
                     self.close_container_menus(host, container, None);
                     respond(host, format!("Removed Lootr container at {location}."));
-                } else {
+                }
+                DecayOutcome::UnexpectedSharedData => respond(
+                    host,
+                    "Lootr decay refused unexpected shared container data. No changes made.".into(),
+                ),
+                DecayOutcome::WriteRefused => {
                     respond(host, "The Lootr container could not be removed.".into());
                 }
-            }
+            },
             _ => return Flow::Continue,
         }
         Flow::Cancel
@@ -1719,9 +1731,9 @@ fn decay_replacement_id(block: &str, facing: &str, waterlogged: Option<&str>) ->
     (horizontal || matches!(facing, "up" | "down")).then(|| format!("{vanilla}[facing={facing}]"))
 }
 
-fn may_replace_decayed(data: &api::Compound) -> bool {
+fn may_decay(data: &api::Compound) -> bool {
     // Supported private holders expose no shared slots or pending vanilla
-    // table. Never let replacement spill or roll unexpected shared data.
+    // table. Never ask the host to discard, spill or roll unexpected data.
     !data.contains_key(&"LootTable".into())
         && !data.contains_key(&"LootTableSeed".into())
         && data
@@ -1767,7 +1779,9 @@ fn timed_decay_replacement_resolves_only_supported_vanilla_states() {
 
 #[cfg(test)]
 #[test]
-fn timed_decay_replacement_never_accepts_unexpected_shared_contents() {
+fn decay_refuses_unexpected_shared_data_before_either_world_write() {
+    let mut host = api::testing::FakeHost::new();
+    let level = host.level.level();
     let mut private = api::Compound::from([
         (
             storage::TABLE.into(),
@@ -1781,7 +1795,7 @@ fn timed_decay_replacement_never_accepts_unexpected_shared_contents() {
         ("Items".into(), Tag::List(Vec::new())),
     ]);
     let before = private.clone();
-    assert!(may_replace_decayed(&private));
+    assert!(may_decay(&private));
     assert_eq!(private, before);
     for (key, value) in [
         (
@@ -1797,41 +1811,64 @@ fn timed_decay_replacement_never_accepts_unexpected_shared_contents() {
     ] {
         private = before.clone();
         private.insert(key.into(), value);
-        assert!(!may_replace_decayed(&private), "{key}");
+        let mixed = private.clone();
+        // FakeHost does not implement these world writes. Both routes must
+        // return before invoking either one.
+        for replace in [false, true] {
+            assert_eq!(
+                finish_decay(&mut host, level, [0, 64, 0], &private, replace),
+                DecayOutcome::UnexpectedSharedData,
+                "{key}, replace={replace}"
+            );
+            assert_eq!(private, mixed);
+        }
     }
 }
 
-fn finish_timed_decay(
+#[derive(Debug, PartialEq, Eq)]
+enum DecayOutcome {
+    Applied,
+    UnexpectedSharedData,
+    WriteRefused,
+}
+
+fn finish_decay(
     host: &mut dyn ServerHost,
     level: LevelRef,
     pos: [i32; 3],
     data: &api::Compound,
-    settings: &Settings,
-) -> bool {
-    if !settings.replace_when_decayed() {
-        return level.remove_block(host, pos, false);
+    replace: bool,
+) -> DecayOutcome {
+    if !may_decay(data) {
+        return DecayOutcome::UnexpectedSharedData;
     }
-    if !may_replace_decayed(data) {
-        return false;
-    }
-    let replacement = (|| {
-        let block = level.block(host, pos)?.id(host);
-        let facing = level.block_property(host, pos, "facing")?;
-        let waterlogged = level.block_property(host, pos, "waterlogged");
-        let id = decay_replacement_id(&block, &facing, waterlogged.as_deref())?;
-        host.block_state_id(&id)
-    })();
-    let Some(state) = replacement else {
-        // Do not turn a refused replacement into an unexpected removal.
-        return false;
+    let applied = if replace {
+        let replacement = (|| {
+            let block = level.block(host, pos)?.id(host);
+            let facing = level.block_property(host, pos, "facing")?;
+            let waterlogged = level.block_property(host, pos, "waterlogged");
+            let id = decay_replacement_id(&block, &facing, waterlogged.as_deref())?;
+            host.block_state_id(&id)
+        })();
+        let Some(state) = replacement else {
+            // Do not turn a refused replacement into an unexpected removal.
+            return DecayOutcome::WriteRefused;
+        };
+        let flags = BlockUpdateFlags::CLIENTS
+            | BlockUpdateFlags::NEIGHBORS
+            | BlockUpdateFlags::SKIP_BLOCK_ENTITY_SIDE_EFFECTS;
+        // One state write with no old block-entity data attached. During a
+        // block-entity tick the pinned host only restores its original placeholder,
+        // not a new vanilla entity, when the old tick returns Unchanged.
+        level.set_block(host, pos, state, flags).ok() == Some(true)
+    } else {
+        level.remove_block(host, pos, false)
     };
-    let flags = BlockUpdateFlags::CLIENTS
-        | BlockUpdateFlags::NEIGHBORS
-        | BlockUpdateFlags::SKIP_BLOCK_ENTITY_SIDE_EFFECTS;
-    // One state write with no old block-entity data attached. During a
-    // block-entity tick the pinned host only restores its original placeholder,
-    // not a new vanilla entity, when the old tick returns Unchanged.
-    level.set_block(host, pos, state, flags).ok() == Some(true)
+    if applied {
+        DecayOutcome::Applied
+    } else {
+        DecayOutcome::WriteRefused
+    }
 }
 
 fn convert(
@@ -1908,7 +1945,13 @@ fn active_data(
         (settings.visit(&mut data, now, None), None)
     };
     match visit {
-        Visit::Decayed => finish_timed_decay(host, container.level, container.pos, &data, settings)
+        Visit::Decayed => (finish_decay(
+            host,
+            container.level,
+            container.pos,
+            &data,
+            settings.replace_when_decayed(),
+        ) == DecayOutcome::Applied)
             .then_some(ActiveData::Unavailable(notice))
             .ok_or(()),
         Visit::Changed if !opening => {

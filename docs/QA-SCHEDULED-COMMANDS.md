@@ -96,8 +96,34 @@ in Survival with empty inventories and record the initial item-entity count.
 5. In a separate disposable control use the default `replace_when_decayed =
    false`. A waterlogged private chest should still leave only water at
    expiry. With replacement enabled, the immediate operator `/lootr decay`
-   command should still remove instead of replacing the target. In another
-   disposable replacement case, insert a synthetic pending `LootTable` in
-   the mod block entity before expiry. The candidate must refuse the
-   replacement until that unsupported field is removed. Do not open or
-   move a real save to exercise this negative control.
+   command should still remove a clean target instead of replacing it.
+
+### Refuse mixed private and vanilla data before decay
+
+The pinned host [attempts to unpack pending vanilla loot during block-entity
+removal](https://github.com/Cha0sCollective/Horizon/blob/0b14f8acfd97fa2c750e42795249dcc981178ca4/crates/horizon-client/src/game/blocks/spill.rs#L844-L862).
+Lootr refuses a holder with vanilla loot metadata or unexpected shared items
+in the block-entity snapshot before calling either world-write operation.
+It does not strip those fields or consume the existing deadline.
+
+1. In separate disposable copies use a clean, previously converted,
+   waterlogged single chest with a stocked claim for one player and a
+   depleted claim for the other. Include an ordinary chest with one diamond.
+   With both menus closed, use the operator's `/data modify block` to seed a
+   synthetic `LootTable` on the Lootr holder. Read it back and record the
+   exact block state, claim NBT, signed seed, deadline, and item counts.
+   Repeat on another copy with a nonempty `Items` list. Only count a variant
+   if the synthetic data reads back from the host.
+2. Run `/lootr decay` as an operator and check the refusal. Let an existing
+   deadline expire with `replace_when_decayed = false`, then repeat in another
+   copy with it enabled. Neither mode may remove or replace the holder,
+   modify the snapshots, roll loot, or produce any loose item. If using the
+   [roll observer](https://github.com/allenplay7/lootr-horizon/blob/81f29551b8705ac9e8d79da2a0e0d17c859a8310/docs/QA-STRUCTURE-POLICY.md), verify it is armed and use a
+   separate pending vanilla chest as the positive control.
+3. Fully restart with the unsupported data and deadline still present. The
+   block must again remain unchanged after the tick and command paths. Check
+   both players' items, the two saved claims and the ordinary shared diamond.
+   Remove only the synthetic field and verify, on the corresponding copy,
+   that the unchanged overdue deadline now removes or replaces the holder
+   as configured without dropping or refilling loot. Recheck after another
+   restart. Do not use a real save for these controls.

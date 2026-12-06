@@ -257,3 +257,60 @@ Use a fresh disposable LAN world and two distinct player identities. Use the cus
 4. Reset one synthetic UUID with `reset-uuid` and confirm it disappears from the listing, with no change to either real fixture player. A pending vanilla chest must not convert or roll when targeted by `openers`.
 
 This is a list of currently saved claims, including unopened rolls saved when a menu could not be opened. It does not expose the Java implementation's historical opener set or use a profile cache. Results reflect the save when each page is requested. Concurrent resets or refreshes can change later pages.
+## Reset one owner inside a bounded loaded area
+
+Java Lootr has a world-wide `clear` command. Horizon's port stores claims in
+individual block entities, so the following commands never scan offline
+regions or reset everyone in a container:
+
+```text
+/lootr preview-reset-area <from> <to> <uuid>
+/lootr reset-area-uuid <from> <to> <uuid>
+```
+
+Both require permission level 2 and a full UUID, in canonical or compact
+form. The corners are inclusive and can be given in either order. The area
+must be loaded in the command's dimension and must contain at most 4,096
+positions and at most 32 matching saved claims. A malformed UUID, unreadable
+target, unrecognized private slot layout, unsupported stack record, ambiguous
+saved owner key, or excess size refuses the batch without changing any claims.
+The preview reports counts, not identifiers or items. The apply command
+rescans and commits the selected NBT resets before closing that owner's
+affected window. It never clears another owner's claim or resets timers.
+A removed claim can intentionally roll again on that owner's next open.
+
+Test with two loaded Lootr containers, a third Lootr container just outside
+the box, and an ordinary stocked chest inside it. Have the guest take their
+own one-item loot from all three, then keep their window open on one of the
+two inside. Keep the host's untouched private claims in all three. Verify a
+guest cannot preview or apply, even when requesting their own UUID, and that
+the operator's preview leaves both menus and all saved claims unchanged.
+Apply as operator and verify the guest's inside window closes, the host's
+window and claims stay intact, and only the guest's two inside claims are
+absent. The outside claim stays spent and the ordinary chest stays shared.
+Save and restart before any reclaim. Confirm exactly one fresh claim when
+explicitly reopening a reset target, with no repeat refill, other claim
+changes or loose items.
+
+Repeat with a new disposable copy and use the
+[unrecognized-slot setup](QA-PRIVATE-OVERFLOW.md#refuse-an-unrecognized-slot-without-changing-the-save)
+to add slot 27 to the selected player's claim in the second container.
+Both preview and apply must refuse the entire batch. Confirm the first
+claim, the malformed second claim, and the other player's claims and window
+are unchanged. Save and restart before checking their saved data again.
+After removing just the synthetic slot, repeat the valid reset and check
+the same inventory, shared chest and no-drop controls.
+Run the same refusal once more with slot 27 absent and the explicit count
+removed from an otherwise valid slot in the second target.
+
+On a separate disposable copy, leave the first selected claim valid and use
+the [owner spelling fixture](QA-PRIVATE-OVERFLOW.md#refuse-two-spellings-of-the-same-saved-owner)
+on the later target. First test with only the mixed-case key, then with
+both mixed-case and canonical keys. For both shapes, invoke preview and apply
+as operator. Each must report the later coordinates and make no change, not
+skip the ambiguous claim and reset the earlier target. Verify the two saved
+holders and the other player's live menu and ordinary shared chest are
+unchanged. After a full host restart, repeat the refusal with the duplicate
+keys still present. Restore only the canonical spelling and verify the
+normal two-target reset, one intentional refill per reset target, and no
+loose or duplicated items.

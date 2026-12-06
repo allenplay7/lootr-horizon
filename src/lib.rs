@@ -2436,6 +2436,47 @@ mod command_tests {
     }
 
     #[test]
+    fn bulk_reset_refuses_a_later_owner_alias_without_changing_the_plan_for_other_owners() {
+        let area = InspectArea::new([0, 64, 0], [1, 64, 0]).unwrap();
+        let first = [0, 64, 0];
+        let second = [1, 64, 0];
+        let owner = 0xabcd_u128;
+        let other = 0xabce_u128;
+        let canonical = format!("lootr_player_{owner:032x}");
+        let other_key = format!("lootr_player_{other:032x}");
+        let alias = format!("lootr_player_{owner:032X}");
+        let spent = Tag::Compound(api::Compound::new());
+        let mut containers = [
+            api::Compound::from([(canonical.as_str().into(), spent.clone())]),
+            api::Compound::from([
+                (alias.as_str().into(), spent.clone()),
+                (other_key.as_str().into(), spent.clone()),
+            ]),
+        ];
+        let plan = |containers: &[api::Compound; 2], uuid| {
+            reset_plan(&area, |pos| {
+                storage::resettable_claim(&containers[pos[0] as usize], uuid)
+                    .map(|matches| matches.then_some(pos))
+            })
+        };
+        // Alias-only used to be skipped, allowing a partial owner reset.
+        assert_eq!(
+            plan(&containers, owner),
+            Err(ResetPlanError::Unreadable(second))
+        );
+        // A canonical entry beside the alias must not make the holder safe.
+        containers[1].insert(canonical.as_str().into(), spent.clone());
+        assert_eq!(
+            plan(&containers, owner),
+            Err(ResetPlanError::Unreadable(second))
+        );
+        assert_eq!(plan(&containers, other), Ok(vec![second]));
+        assert_eq!(containers[0].get(&canonical.as_str().into()), Some(&spent));
+        assert_eq!(containers[1].remove(&alias.as_str().into()), Some(spent));
+        assert_eq!(plan(&containers, owner), Ok(vec![first, second]));
+    }
+
+    #[test]
     fn area_bounds_are_inclusive_reversible_and_safe_at_coordinate_limits() {
         let mut visited = Vec::new();
         InspectArea::new([0, 65, 1], [-1, 64, 0])

@@ -272,8 +272,8 @@ Both require permission level 2 and a full UUID, in canonical or compact
 form. The corners are inclusive and can be given in either order. The area
 must be loaded in the command's dimension and must contain at most 4,096
 positions and at most 32 matching saved claims. A malformed UUID, unreadable
-target, unrecognized private slot layout, unsupported stack record, or excess size refuses the batch
-without changing any claims.
+target, unrecognized private slot layout, unsupported stack record, ambiguous
+saved owner key, or excess size refuses the batch without changing any claims.
 The preview reports counts, not identifiers or items. The apply command
 rescans and commits the selected NBT resets before closing that owner's
 affected window. It never clears another owner's claim or resets timers.
@@ -302,3 +302,15 @@ After removing just the synthetic slot, repeat the valid reset and check
 the same inventory, shared chest and no-drop controls.
 Run the same refusal once more with slot 27 absent and the explicit count
 removed from an otherwise valid slot in the second target.
+
+On a separate disposable copy, leave the first selected claim valid and use
+the [owner spelling fixture](QA-PRIVATE-OVERFLOW.md#refuse-two-spellings-of-the-same-saved-owner)
+on the later target. First test with only the mixed-case key, then with
+both mixed-case and canonical keys. For both shapes, invoke preview and apply
+as operator. Each must report the later coordinates and make no change, not
+skip the ambiguous claim and reset the earlier target. Verify the two saved
+holders and the other player's live menu and ordinary shared chest are
+unchanged. After a full host restart, repeat the refusal with the duplicate
+keys still present. Restore only the canonical spelling and verify the
+normal two-target reset, one intentional refill per reset target, and no
+loose or duplicated items.

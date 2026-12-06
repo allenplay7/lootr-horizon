@@ -62,7 +62,7 @@ timer_notify_ticks = 600
 power_comparators = true
 ```
 
-An enabled timer starts when the container is opened and saves its deadline with the container. Loaded Lootr block entities check their deadlines each server tick; an unloaded one catches up when its chunk loads. Refresh clears the container's old personal inventories so everyone can roll again and closes any open loot menus. Its next deadline starts on the next open. Decay removes the container without dropping its private loot and takes precedence if both timers expire. Changing a duration applies to subsequently scheduled deadlines. A value of zero disables its timer.
+An enabled timer normally starts when the container is opened and saves its deadline with the container. By default, loaded Lootr blocks process deadlines each server tick, and an unloaded holder catches up when its chunk loads. Refresh clears the old personal inventories so everyone can roll again and closes any open loot menus. Decay removes the container without dropping its private loot and takes precedence when both timers can expire on the same action. Changing a duration applies to subsequently scheduled deadlines. A value of zero disables its timer.
 
 To restrict new automatic timers, set `refresh_all = false` or `decay_all = false`.
 With the global setting off, any match in that timer's `*_dimensions`,
@@ -92,6 +92,13 @@ with a positive `decay_ticks` and a matching decay selector. It is also
 off by default. Arming a deadline never closes a menu or discards loot.
 An existing saved deadline, including one in an unrecognized format,
 is not overwritten by either tick-start option.
+
+`perform_refresh_while_ticking` and `perform_decay_while_ticking` also
+work independently, and both default to true. Set one to false to defer
+its expiry until a player next opens or clicks the holder's private menu.
+This leaves the original deadline intact and does not disable arming.
+Re-enabling tick expiry lets an existing overdue deadline run on the
+next loaded tick.
 
 If a due refresh encounters an unrecognized private owner, slot, or stack,
 it keeps every claim and leaves the deadline overdue. This includes an

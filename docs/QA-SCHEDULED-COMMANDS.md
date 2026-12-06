@@ -236,6 +236,35 @@ An unregistered item or mixed shared data present before arming should
 leave the holder with no new tick-start deadline. A holder that becomes
 unreadable after arming must keep its existing deadline until repaired.
 
+## Defer expiry until a player interacts
+
+Start a new disposable LAN world with two Survival players, two converted
+sample barrels with separate claims, and an ordinary barrel with one shared
+diamond. Keep one stocked and one depleted claim in each Lootr barrel.
+Set both durations positive and both `*_all` selectors false, with empty
+selector lists. Turn off `perform_refresh_while_ticking` and
+`perform_decay_while_ticking`. Use the manual schedule commands to put
+only a refresh deadline on one barrel and only a decay deadline on the other.
+
+1. Let both deadlines pass without reopening or clicking either private
+   menu. If a player left a window open, it must stay open and its inventory
+   must stay unchanged. Record both overdue absolute deadlines and signed
+   seeds. Restart and confirm both saved deadlines, both claims at each
+   barrel and the shared diamond stayed unchanged.
+2. In one disposable copy after restart, open the refresh holder. This
+   should execute the overdue refresh once, give its private completion
+   notice, and offer each owner one independent new emerald. Reopening
+   an exhausted new claim must not refill it. Record the loose-item count.
+   Open the other holder to exercise decay. It should not open a private
+   menu, and no private items should spill. Repeat with timed replacement
+   enabled to check the empty ordinary replacement.
+3. In a separate copy before any private action, re-enable tick refresh
+   only. It should process the saved refresh on the next loaded tick while
+   the other holder stays overdue. Re-enable tick decay and verify it then
+   processes the original deadline. No reschedule is needed. Ordinary
+   shared storage and item counts must remain correct across another
+   full restart.
+
 ## Preserve unknown claim layouts at refresh expiry
 
 Use a new disposable LAN world on the pinned host. Disable decay and the

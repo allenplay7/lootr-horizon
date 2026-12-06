@@ -7,8 +7,10 @@ pub const DEFAULT_CONFIG: &str = "# Durations in server ticks. Zero disables the
 # A timer starts when the container is first opened unless opted into a tick start.
 refresh_ticks = 0
 start_refresh_while_ticking = false
+perform_refresh_while_ticking = true
 decay_ticks = 0
 start_decay_while_ticking = false
+perform_decay_while_ticking = true
 replace_when_decayed = false
 # Keep global behavior unless an operator opts into a selective timer.
 refresh_all = true
@@ -43,8 +45,10 @@ const COMPARATOR_POWER: &str = "lootr_comparator_power";
 pub struct Settings {
     refresh_ticks: i64,
     start_refresh_while_ticking: bool,
+    perform_refresh_while_ticking: bool,
     decay_ticks: i64,
     start_decay_while_ticking: bool,
+    perform_decay_while_ticking: bool,
     replace_when_decayed: bool,
     timer_notify_ticks: i64,
     power_comparators: bool,
@@ -113,8 +117,10 @@ impl Default for Settings {
         Self {
             refresh_ticks: 0,
             start_refresh_while_ticking: false,
+            perform_refresh_while_ticking: true,
             decay_ticks: 0,
             start_decay_while_ticking: false,
+            perform_decay_while_ticking: true,
             replace_when_decayed: false,
             timer_notify_ticks: 600,
             power_comparators: true,
@@ -131,6 +137,11 @@ pub enum Visit {
     Scheduled,
     Changed,
     Decayed,
+}
+
+enum TimerVisit {
+    LoadedTick,
+    PlayerAction,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -173,9 +184,15 @@ impl Settings {
                 "start_refresh_while_ticking" => {
                     settings.start_refresh_while_ticking = value.parse().ok()?
                 }
+                "perform_refresh_while_ticking" => {
+                    settings.perform_refresh_while_ticking = value.parse().ok()?
+                }
                 "decay_ticks" => settings.decay_ticks = i64::from(value.parse::<u32>().ok()?),
                 "start_decay_while_ticking" => {
                     settings.start_decay_while_ticking = value.parse().ok()?
+                }
+                "perform_decay_while_ticking" => {
+                    settings.perform_decay_while_ticking = value.parse().ok()?
                 }
                 "replace_when_decayed" => settings.replace_when_decayed = value.parse().ok()?,
                 "timer_notify_ticks" => {
@@ -272,7 +289,7 @@ impl Settings {
         now: i64,
         dimension: &str,
     ) -> Visit {
-        let outcome = self.visit(host, data, now, None);
+        let outcome = self.visit_with_origin(host, data, now, None, TimerVisit::LoadedTick);
         if !matches!(outcome, Visit::Ready) {
             return outcome;
         }
@@ -307,13 +324,29 @@ impl Settings {
         now: i64,
         opening: Option<&str>,
     ) -> Visit {
+        self.visit_with_origin(host, data, now, opening, TimerVisit::PlayerAction)
+    }
+
+    fn visit_with_origin(
+        &self,
+        host: &dyn Host,
+        data: &mut Compound,
+        now: i64,
+        opening: Option<&str>,
+        origin: TimerVisit,
+    ) -> Visit {
+        let player_action = matches!(origin, TimerVisit::PlayerAction);
         let decay_at = read_tick(data, DECAY_AT);
-        if self.decay_ticks > 0 && decay_at.is_some_and(|at| now >= at) {
+        if (player_action || self.perform_decay_while_ticking)
+            && self.decay_ticks > 0
+            && decay_at.is_some_and(|at| now >= at)
+        {
             return Visit::Decayed;
         }
 
         let refresh_at = read_tick(data, REFRESH_AT);
-        let refreshed = self.refresh_ticks > 0
+        let refreshed = (player_action || self.perform_refresh_while_ticking)
+            && self.refresh_ticks > 0
             && refresh_at.is_some_and(|at| now >= at)
             && crate::storage::try_refresh_inventories(host, data);
         let mut changed = refreshed;
@@ -500,6 +533,110 @@ mod tests {
 
     fn timer_holder(table: &str) -> Compound {
         Compound::from([(crate::storage::TABLE.into(), Tag::String(table.into()))])
+    }
+
+    #[test]
+    fn tick_expiry_options_defer_independently_without_consuming_saved_deadlines() {
+        use crate::storage;
+        let host = FakeHost::new();
+        let world = "minecraft:overworld";
+        let legacy = Settings::parse("decay_ticks=20\nrefresh_ticks=20").unwrap();
+        let paused = Settings::parse(
+            "decay_ticks=20\nrefresh_ticks=20\nperform_decay_while_ticking=false\nperform_refresh_while_ticking=false",
+        ).unwrap();
+        let mut saved = timer_holder("lootr_qa:chests/sample");
+        storage::set_inventory(&host, &mut saved, 1, &[]).unwrap();
+        storage::set_inventory(&host, &mut saved, 2, &[]).unwrap();
+        saved.insert("lootr_table_seed".into(), Tag::Long(-555));
+        legacy.schedule(&mut saved, Timer::Refresh, 100);
+        legacy.schedule(&mut saved, Timer::Decay, 100);
+
+        let mut data = saved.clone();
+        assert!(matches!(
+            paused.visit_tick(&host, &mut data, 120, world),
+            Visit::Ready
+        ));
+        assert_eq!(data, saved);
+        assert!(matches!(
+            paused.visit_tick(&host, &mut data, 150, world),
+            Visit::Ready
+        ));
+        assert_eq!(data, saved);
+        assert!(matches!(
+            legacy.visit_tick(&host, &mut data, 150, world),
+            Visit::Decayed
+        ));
+        assert_eq!(data, saved, "default decay still takes priority");
+
+        let refresh_only =
+            Settings::parse("decay_ticks=20\nrefresh_ticks=20\nperform_decay_while_ticking=false")
+                .unwrap();
+        assert!(matches!(
+            refresh_only.visit_tick(&host, &mut data, 150, world),
+            Visit::Changed
+        ));
+        assert_eq!(deadlines(&data), (None, Some(120)));
+        assert_eq!(generation(&data), 1);
+        assert!(!storage::has_inventory(&data, 1));
+        assert!(!storage::has_inventory(&data, 2));
+        assert_eq!(data.get(&"lootr_table_seed".into()), Some(&Tag::Long(-555)));
+
+        let mut data = saved;
+        let (visit, notice) = paused.visit_opening(&host, &mut data, 150, world);
+        assert!(matches!(visit, Visit::Decayed));
+        assert_eq!(notice, Some(TimerNotice::Complete(Timer::Decay)));
+        assert_eq!(deadlines(&data), (Some(120), Some(120)));
+        data.remove(&DECAY_AT.into());
+        let before = data.clone();
+        assert!(matches!(
+            paused.visit_tick(&host, &mut data, 150, world),
+            Visit::Ready
+        ));
+        assert_eq!(data, before);
+        let mut opened = before;
+        let (visit, notice) = paused.visit_opening(&host, &mut opened, 150, world);
+        assert!(matches!(visit, Visit::Changed));
+        assert_eq!(notice, Some(TimerNotice::Complete(Timer::Refresh)));
+        assert_eq!(deadlines(&opened), (Some(170), Some(170)));
+        assert_eq!(generation(&opened), 1);
+        assert!(matches!(
+            paused.visit(&host, &mut data, 150, None),
+            Visit::Changed
+        ));
+        assert_eq!(
+            deadlines(&data),
+            (None, None),
+            "a private slot interaction still processes expiry"
+        );
+    }
+
+    #[test]
+    fn deferring_tick_expiry_does_not_disable_tick_start() {
+        let host = FakeHost::new();
+        let world = "minecraft:overworld";
+        let settings = Settings::parse(
+            "refresh_ticks=20\ndecay_ticks=40\nstart_refresh_while_ticking=true\nstart_decay_while_ticking=true\nperform_refresh_while_ticking=false\nperform_decay_while_ticking=false",
+        ).unwrap();
+        let mut data = timer_holder("lootr_qa:chests/sample");
+        crate::storage::set_inventory(&host, &mut data, 1, &[]).unwrap();
+        assert!(matches!(
+            settings.visit_tick(&host, &mut data, 100, world),
+            Visit::Scheduled
+        ));
+        assert_eq!(deadlines(&data), (Some(120), Some(140)));
+        let saved = data.clone();
+        assert!(matches!(
+            settings.visit_tick(&host, &mut data, 141, world),
+            Visit::Ready
+        ));
+        assert_eq!(data, saved);
+        for flag in [
+            "perform_refresh_while_ticking",
+            "perform_decay_while_ticking",
+        ] {
+            assert!(Settings::parse(&format!("{flag}=maybe")).is_none());
+            assert!(Settings::parse(&format!("{flag}=true\n{flag}=false")).is_none());
+        }
     }
 
     #[test]

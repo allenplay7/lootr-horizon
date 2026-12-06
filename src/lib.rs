@@ -503,6 +503,8 @@ impl Hooks for Lootr {
             api::Command::op("lootr inspect-claim <pos:block_pos> <uuid:word>", 2),
             api::Command::op("lootr openers <pos:block_pos>", 2),
             api::Command::op("lootr openers <pos:block_pos> <after:word>", 2),
+            api::Command::op("lootr opener-history <pos:block_pos>", 2),
+            api::Command::op("lootr opener-history <pos:block_pos> <after:word>", 2),
             api::Command::op("lootr prepare <pos:block_pos>", 2),
             api::Command::op("lootr inspect-area <from:block_pos> <to:block_pos>", 2),
             api::Command::op("lootr prepare-area <from:block_pos> <to:block_pos>", 2),
@@ -660,7 +662,7 @@ impl Hooks for Lootr {
                     ),
                 );
             }
-            "openers" => {
+            "openers" | "opener-history" => {
                 let after = match event.command.argument("after") {
                     None => None,
                     Some(api::CommandArgumentValue::String(input)) => {
@@ -672,28 +674,10 @@ impl Hooks for Lootr {
                     }
                     _ => return Flow::Cancel,
                 };
-                let page = storage::claim_page(&data, after);
-                respond(
-                    host,
-                    format!(
-                        "Lootr {location}: {} saved claims, {} shown.",
-                        page.total,
-                        page.owners.len()
-                    ),
-                );
-                for owner in &page.owners {
-                    respond(host, format!("Claim owner UUID: {owner:032x}"));
-                }
-                if page.has_more
-                    && let Some(owner) = page.owners.last()
+                for line in
+                    opener_listing(&data, &location, *pos, after, action == "opener-history")
                 {
-                    respond(
-                        host,
-                        format!(
-                            "Next page: /lootr openers {} {} {} {owner:032x}",
-                            pos[0], pos[1], pos[2]
-                        ),
-                    );
+                    respond(host, line);
                 }
             }
             "reset-all" => {
@@ -1017,6 +1001,48 @@ fn claim_status(data: &api::Compound, uuid: u128) -> &'static str {
     } else {
         "That UUID does not have a saved Lootr claim."
     }
+}
+
+fn opener_listing(
+    data: &api::Compound,
+    location: &str,
+    [x, y, z]: [i32; 3],
+    after: Option<u128>,
+    history: bool,
+) -> Vec<String> {
+    let (page, count_label, uuid_label, command) = if history {
+        (
+            storage::history_page(data, after),
+            "recorded openers",
+            "Recorded opener UUID",
+            "opener-history",
+        )
+    } else {
+        (
+            storage::claim_page(data, after),
+            "saved claims",
+            "Claim owner UUID",
+            "openers",
+        )
+    };
+    let mut lines = vec![format!(
+        "Lootr {location}: {} {count_label}, {} shown.",
+        page.total,
+        page.owners.len()
+    )];
+    lines.extend(
+        page.owners
+            .iter()
+            .map(|owner| format!("{uuid_label}: {owner:032x}")),
+    );
+    if page.has_more
+        && let Some(owner) = page.owners.last()
+    {
+        lines.push(format!(
+            "Next page: /lootr {command} {x} {y} {z} {owner:032x}"
+        ));
+    }
+    lines
 }
 
 fn parse_player_uuid(input: &str) -> Option<u128> {
@@ -1766,7 +1792,7 @@ mod command_tests {
                 commands: &mut commands,
             },
         );
-        assert_eq!(commands.len(), 15);
+        assert_eq!(commands.len(), 17);
         for command in &commands {
             let public = matches!(
                 command.usage.as_str(),
@@ -1797,6 +1823,8 @@ mod command_tests {
         for usage in [
             "lootr openers <pos:block_pos>",
             "lootr openers <pos:block_pos> <after:word>",
+            "lootr opener-history <pos:block_pos>",
+            "lootr opener-history <pos:block_pos> <after:word>",
         ] {
             assert!(commands.iter().any(|command| command.usage == usage));
         }
@@ -1895,6 +1923,8 @@ mod command_tests {
                 ("inspect-claim", vec![pos.clone(), uuid.clone()]),
                 ("openers", vec![pos.clone()]),
                 ("openers", vec![pos.clone(), after.clone()]),
+                ("opener-history", vec![pos.clone()]),
+                ("opener-history", vec![pos.clone(), after.clone()]),
                 ("reset-uuid", vec![pos.clone(), uuid.clone()]),
                 ("reset-player", vec![pos.clone(), target.clone()]),
                 ("reset-all", vec![pos.clone()]),
@@ -1928,6 +1958,45 @@ mod command_tests {
             }
         }
         assert!(host.messages.broadcast_lines().is_empty());
+    }
+
+    #[test]
+    fn opener_listing_keeps_the_existing_claim_command_and_pages_history_separately() {
+        let host = FakeHost::new();
+        let mut data = api::Compound::new();
+        for owner in (1..=9).rev() {
+            assert!(storage::prepare_open_history(&mut data, owner, true));
+        }
+        assert!(storage::prepare_open_history(&mut data, 10, false));
+        storage::set_inventory(&host, &mut data, 11, &[]).unwrap();
+        let saved = data.clone();
+        let pos = [3, 64, -2];
+        let location = "minecraft:overworld 3 64 -2";
+        assert_eq!(
+            opener_listing(&data, location, pos, None, false),
+            [
+                format!("Lootr {location}: 1 saved claims, 1 shown."),
+                format!("Claim owner UUID: {:032x}", 11),
+            ]
+        );
+        let history = opener_listing(&data, location, pos, None, true);
+        assert_eq!(
+            history[0],
+            format!("Lootr {location}: 9 recorded openers, 8 shown.")
+        );
+        assert_eq!(history[1], format!("Recorded opener UUID: {:032x}", 1));
+        assert_eq!(
+            history.last().unwrap(),
+            &format!("Next page: /lootr opener-history 3 64 -2 {:032x}", 8)
+        );
+        assert_eq!(
+            opener_listing(&data, location, pos, Some(8), true),
+            [
+                format!("Lootr {location}: 9 recorded openers, 1 shown."),
+                format!("Recorded opener UUID: {:032x}", 9),
+            ]
+        );
+        assert_eq!(data, saved);
     }
 
     #[test]

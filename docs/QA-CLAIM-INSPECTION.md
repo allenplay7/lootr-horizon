@@ -240,3 +240,45 @@ Use a fresh disposable LAN world and two distinct player identities. Use the cus
 4. Reset one synthetic UUID with `reset-uuid` and confirm it disappears from the listing, with no change to either real fixture player. A pending vanilla chest must not convert or roll when targeted by `openers`.
 
 This is a list of currently saved claims, including unopened rolls saved when a menu could not be opened. It does not expose the Java implementation's historical opener set or use a profile cache. Results reflect the save when each page is requested. Concurrent resets or refreshes can change later pages.
+
+
+## Distinguish open history from current claims
+
+This check requires the first-open accounting draft and two distinct LAN
+players. Use a disposable instance on the pinned host with timers disabled,
+a converted chest with a one-emerald table and a nearby ordinary barrel
+containing one shared diamond. Never edit a normal save. Use a stopped copy
+of a v0.4.3 fixture for the upgrade case.
+
+1. Both players open the new private chest once. Leave the operator's
+   emerald in place and have the guest withdraw exactly one. Only the
+   level-2 operator should receive the output of
+   `/lootr opener-history <pos>`. It should list both UUIDs, including the
+   depleted guest, without names or item information. The guest must
+   receive neither the operator's output nor their own listing when
+   invoking either command form at level 0 or 1.
+2. In another disposable checkout, use `/data merge block` on a copied
+   holder to add more than eight synthetic
+   `lootr_opened_<32 lowercase hex digits>` keys with value `1b`.
+   Add one pending value `0b`, a wrong-type value `1`, a mixed-case key
+   and a legacy `lootr_player_` compound with no matching history key.
+   Across the history pages, every canonical `1b` UUID should appear once
+   in ascending order and none of the four controls should appear.
+   `openers` still lists current claim compounds rather than history.
+   A malformed cursor should list neither. Compare raw NBT and item
+   counts before and after inspection to confirm it writes nothing.
+3. On the unmodified first fixture, run `reset-uuid` for the depleted
+   guest. Before any further private opening, restart the whole host and
+   compare both lists. The guest's current claim is absent and their
+   history record remains. The operator's private slot and the ordinary
+   barrel still contain their one item each. No extra items should appear.
+   Then let the guest open and withdraw their one intentionally reset
+   reward. Reopening cannot refill it or increase the historical count.
+4. On the v0.4.3 copy, a pre-existing claim without a history key appears
+   only in `openers` until that claim is accounted for by an ordinary
+   open. Reopen the spent guest's claim without resetting it. It stays
+   empty, records the guest without new first-open advancement credit,
+   and remains that way after another full restart.
+
+A listed UUID means only that the saved marker is accounted for. The port
+does not infer previously erased history or look up player names.

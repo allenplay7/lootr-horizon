@@ -26,6 +26,7 @@ These commands require operator level 2 and use the command's execution dimensio
 /lootr status <pos>
 /lootr inspect-claim <pos> <player-uuid>
 /lootr openers <pos> [after-uuid]
+/lootr opener-history <pos> [after-uuid]
 /lootr prepare <pos>
 /lootr inspect-area <from> <to>
 /lootr prepare-area <from> <to>
@@ -42,6 +43,8 @@ These commands require operator level 2 and use the command's execution dimensio
 `inspect-claim` reports only whether the specified UUID has a saved claim. It works for offline players and accepts the same UUID forms as `reset-uuid`. A fully looted claim still counts as saved. Inspection does not show any items, open a menu, reroll loot, or change the save. See the [operator permission fixture](docs/QA-CLAIM-INSPECTION.md).
 
 `openers` lists up to eight current saved claim UUIDs, including offline players and spent claims, to the invoking operator only. Follow the suggested next-page command for more. The list shows no player names, item stacks or historical credit, and makes no changes. See the [disposable LAN check](docs/QA-CLAIM-INSPECTION.md#list-current-claims-without-reading-private-items).
+
+`opener-history` lists the saved first-open records separately, with the same operator permission and pagination. It does not list pending opens or infer a history from current inventory slots. A reset can remove a current claim while leaving its first-open record. On an older save, a legacy claim might not have a record until the port accounts for it during a normal open, reset or refresh. Previously removed claims cannot be reconstructed. See the [history check](docs/QA-CLAIM-INSPECTION.md#distinguish-open-history-from-current-claims).
 
 `prepare` converts one unopened vanilla single chest, trapped chest, barrel, or uncoloured shulker box that already has a pending loot table. It respects the same conversion filters, preserves the table and signed seed, and does not roll loot, create claims or timers, or open a menu. It refuses paired chests, ordinary storage, locks, custom data, and existing Lootr blocks. It is not Java Lootr's reference-inventory conversion.
 

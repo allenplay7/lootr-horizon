@@ -70,7 +70,8 @@ opener records block export. As with claim UUIDs, this does not resolve
 team identities into individual accounts.
 
 Staging accepts the plain items from the 1.21.1 `simple_dungeon`,
-`abandoned_mineshaft`, and `desert_pyramid` loot tables, standard enchanted books, plain emeralds
+`abandoned_mineshaft`, `desert_pyramid`, and `buried_treasure` loot tables,
+the standard Water Breathing potion from buried treasure, standard enchanted books, plain emeralds
 and diamonds, and iron and diamond pickaxes with optional damage and vanilla
 enchantments. Item-specific stack limits must agree with the Java 1.21.1 and
 26.3 defaults. Out-of-range
@@ -85,6 +86,11 @@ it keeps damage below each tool’s durability (250 and 1561), checks
 enchantment IDs and levels against the two vanilla registries, and preserves
 hidden applied enchantments separately from a book's stored enchantments. It refuses fortune with silk touch, other tool
 types, and additional pickaxe components such as repair cost.
+The potion must contain exactly the verified vanilla Water Breathing
+effect, with a count of one. Other potion variants, colors, custom effects,
+and unsupported stack patches still refuse the entire export. The buried
+treasure sword and chestplate support only their plain versions, with the
+same literal-name handling as other supported stacks.
 Supported stacks can also keep a plain anvil name in the Java
 `minecraft:custom_name` component. The same literal-only validation as the
 container title applies. Styled or translated names and unknown components
@@ -337,6 +343,23 @@ in the ordinary chest. The fixture uses Java's private inventory API
 and checks the source stack limits. It does not generate a pyramid or
 test live loot rolls. Unsupported component patches and over-limit
 counts still refuse the entire export.
+
+Use `--fixture-table buried_treasure` to write the newly supported plain
+treasure stacks and the standard potion through the Lootr API. The fixture
+checks the same signed seed, isolated stocked and depleted claims, unchanged
+ordinary chest, and unchanged input saves. This checks saved data, not
+generation of a buried treasure chest or drinking a potion on Horizon.
+
+| Slot | Item | Count |
+| --- | --- | --- |
+| 10 | Cooked cod | 64 |
+| 11 | Cooked salmon | 64 |
+| 12 | Heart of the Sea | 64 |
+| 13 | Plain iron sword | 1 |
+| 14 | Plain leather chestplate | 1 |
+| 15 | Standard Potion of Water Breathing | 1 |
+| 16 | Prismarine crystals | 64 |
+| 17 | TNT | 64 |
 
 ### Hand the checked fixture to two Horizon players
 

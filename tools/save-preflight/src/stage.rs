@@ -12,9 +12,9 @@ const MAX_OWNERS: usize = 4096;
 const MAX_STACKS: usize = 16384;
 const MAX_OPEN_HISTORY: usize = 4096;
 
-// Plain simple_dungeon, abandoned_mineshaft and desert_pyramid drops and the
-// original fixture items. The pinned DataFixer fixture checks that their
-// saved item IDs and counts do not change.
+// Plain simple_dungeon, abandoned_mineshaft, desert_pyramid and
+// buried_treasure drops and the original fixture items. The pinned DataFixer
+// fixture checks that their saved item IDs and counts do not change.
 pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:activator_rail", 64),
     ("minecraft:beetroot_seeds", 64),
@@ -22,6 +22,8 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:bread", 64),
     ("minecraft:bucket", 16),
     ("minecraft:coal", 64),
+    ("minecraft:cooked_cod", 64),
+    ("minecraft:cooked_salmon", 64),
     ("minecraft:detector_rail", 64),
     ("minecraft:diamond", 64),
     ("minecraft:diamond_horse_armor", 1),
@@ -34,16 +36,20 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:golden_apple", 64),
     ("minecraft:golden_horse_armor", 1),
     ("minecraft:gunpowder", 64),
+    ("minecraft:heart_of_the_sea", 64),
     ("minecraft:iron_horse_armor", 1),
     ("minecraft:iron_ingot", 64),
     ("minecraft:iron_pickaxe", 1),
+    ("minecraft:iron_sword", 1),
     ("minecraft:lapis_lazuli", 64),
+    ("minecraft:leather_chestplate", 1),
     ("minecraft:melon_seeds", 64),
     ("minecraft:music_disc_13", 1),
     ("minecraft:music_disc_cat", 1),
     ("minecraft:music_disc_otherside", 1),
     ("minecraft:name_tag", 64),
     ("minecraft:powered_rail", 64),
+    ("minecraft:prismarine_crystals", 64),
     ("minecraft:pumpkin_seeds", 64),
     ("minecraft:rail", 64),
     ("minecraft:redstone", 64),
@@ -52,11 +58,14 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:sand", 64),
     ("minecraft:spider_eye", 64),
     ("minecraft:string", 64),
+    ("minecraft:tnt", 64),
     ("minecraft:torch", 64),
     ("minecraft:wheat", 64),
 ];
 
 const ENCHANTED_BOOK: &str = "minecraft:enchanted_book";
+const POTION: &str = "minecraft:potion";
+const POTION_CONTENTS: &str = "minecraft:potion_contents";
 const STORED_ENCHANTMENTS: &str = "minecraft:stored_enchantments";
 const CUSTOM_NAME: &str = "minecraft:custom_name";
 const DIAMOND_PICKAXE: &str = "minecraft:diamond_pickaxe";
@@ -374,7 +383,7 @@ pub(super) fn portable_stack(item: &Tag) -> Result<Tag> {
     }
     let id = string(item, "id")?;
     let count = int(item, "count")?;
-    let limit = if id == ENCHANTED_BOOK {
+    let limit = if matches!(id.as_str(), ENCHANTED_BOOK | POTION) {
         1
     } else {
         PORTABLE_STACK_LIMITS
@@ -397,6 +406,7 @@ pub(super) fn portable_stack(item: &Tag) -> Result<Tag> {
     let name = patch.remove(&CUSTOM_NAME.into());
     let mut converted = match id.as_str() {
         ENCHANTED_BOOK => migrate_book_components(&patch)?,
+        POTION => migrate_buried_treasure_potion(patch)?,
         DIAMOND_PICKAXE => migrate_pickaxe_components(&patch, 1561)?,
         IRON_PICKAXE => migrate_pickaxe_components(&patch, 250)?,
         _ if patch.is_empty() => Compound::new(),
@@ -417,6 +427,23 @@ pub(super) fn portable_stack(item: &Tag) -> Result<Tag> {
         stack.insert("components".into(), Tag::Compound(converted));
     }
     Ok(Tag::Compound(stack))
+}
+
+fn migrate_buried_treasure_potion(patch: Compound) -> Result<Compound> {
+    let Some(Tag::Compound(contents)) = patch.get(&POTION_CONTENTS.into()) else {
+        return Err("expected a vanilla buried-treasure potion".into());
+    };
+    if patch.len() != 1
+        || contents.len() != 1
+        || !matches!(
+            contents.get(&"potion".into()),
+            Some(Tag::String(id)) if id == &"minecraft:water_breathing".into()
+        )
+    {
+        return Err("unsupported Java potion contents".into());
+    }
+    // The pinned DataFixer preserves this exact vanilla component.
+    Ok(patch)
 }
 
 fn migrate_book_components(patch: &Compound) -> Result<Compound> {

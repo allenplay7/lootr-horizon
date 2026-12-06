@@ -1364,6 +1364,64 @@ const DESERT_PYRAMID_SAMPLE: &[(&str, i32)] = &[
     ("minecraft:sand", 64),
     ("minecraft:spider_eye", 64),
 ];
+const BURIED_TREASURE_SAMPLE: &[(&str, i32)] = &[
+    ("minecraft:cooked_cod", 64),
+    ("minecraft:cooked_salmon", 64),
+    ("minecraft:heart_of_the_sea", 64),
+    ("minecraft:iron_sword", 1),
+    ("minecraft:leather_chestplate", 1),
+    ("minecraft:potion", 1),
+    ("minecraft:prismarine_crystals", 64),
+    ("minecraft:tnt", 64),
+];
+
+fn water_breathing_potion(count: i32) -> Tag {
+    Tag::compound([
+        ("id", text("minecraft:potion")),
+        ("count", Tag::Int(count)),
+        (
+            "components",
+            Tag::compound([(
+                "minecraft:potion_contents",
+                Tag::compound([("potion", text("minecraft:water_breathing"))]),
+            )]),
+        ),
+    ])
+}
+
+#[test]
+fn buried_treasure_potion_accepts_only_the_verified_vanilla_contents() {
+    let valid = water_breathing_potion(1);
+    assert_eq!(stage::portable_stack(&valid), Ok(valid.clone()));
+    assert!(stage::portable_stack(&water_breathing_potion(2)).is_err());
+    assert!(stage::portable_stack(&plain_stack("minecraft:potion", 1)).is_err());
+    for (field, value) in [
+        ("potion", text("minecraft:long_water_breathing")),
+        ("potion", text("fixture:water_breathing")),
+        ("custom_color", Tag::Int(0x123456)),
+        (
+            "custom_effects",
+            Tag::List(vec![Tag::Compound(Compound::new())]),
+        ),
+    ] {
+        let mut against = valid.clone();
+        let Some(Tag::Compound(contents)) = against
+            .get_mut("components")
+            .unwrap()
+            .get_mut("minecraft:potion_contents")
+        else {
+            unreachable!()
+        };
+        contents.insert(field.into(), value);
+        assert!(stage::portable_stack(&against).is_err(), "{field}");
+    }
+    let mut extra_patch = valid;
+    let Some(Tag::Compound(patch)) = extra_patch.get_mut("components") else {
+        unreachable!()
+    };
+    patch.insert("minecraft:max_stack_size".into(), Tag::Int(16));
+    assert!(stage::portable_stack(&extra_patch).is_err());
+}
 
 #[test]
 fn desert_pyramid_stacks_preserve_items_and_refuse_unsupported_patches() {
@@ -1643,6 +1701,7 @@ fn pinned_offline_datafix_checks_portable_item_shapes() {
         .iter()
         .map(|&(id, cap)| (id.into(), stack(id, cap)))
         .collect();
+    samples.insert("buried_treasure_potion".into(), water_breathing_potion(1));
     for damage in [0, 37, 1560] {
         let Tag::Compound(mut pick) = stack("minecraft:diamond_pickaxe", 1) else {
             unreachable!()
@@ -1873,6 +1932,7 @@ fn upstream_java_gametest_then_lootr_overlay() {
         Ok("simple_dungeon") => (TABLE, &[][..]),
         Ok("abandoned_mineshaft") => ("minecraft:chests/abandoned_mineshaft", MINESHAFT_SAMPLE),
         Ok("desert_pyramid") => ("minecraft:chests/desert_pyramid", DESERT_PYRAMID_SAMPLE),
+        Ok("buried_treasure") => ("minecraft:chests/buried_treasure", BURIED_TREASURE_SAMPLE),
         _ => panic!("fixture generator must set a supported loot table"),
     };
     let with_timers = match std::env::var("LOOTR_FIXTURE_TIMERS").as_deref() {
@@ -2250,6 +2310,12 @@ fn upstream_java_gametest_then_lootr_overlay() {
                     ),
                 ]),
                 "saved iron pickaxe at mineshaft slot {slot}"
+            );
+        } else if id == "minecraft:potion" {
+            assert_eq!(
+                stack,
+                &water_breathing_potion(1),
+                "saved potion slot {slot}"
             );
         } else {
             assert_eq!(

@@ -6,6 +6,8 @@ import net.minecraft.class_1694;
 import net.minecraft.class_1275;
 import net.minecraft.class_1799;
 import net.minecraft.class_1802;
+import net.minecraft.class_1844;
+import net.minecraft.class_1847;
 import net.minecraft.class_1890;
 import net.minecraft.class_1893;
 import net.minecraft.class_2246;
@@ -58,6 +60,8 @@ public final class JavaLootrFixture implements FabricGameTest {
             case "abandoned_mineshaft" -> new String[]{"activator_rail", "detector_rail",
                 "glow_berries", "iron_pickaxe", "lapis_lazuli", "powered_rail", "rail", "torch"};
             case "desert_pyramid" -> new String[]{"dune_armor_trim_smithing_template", "sand", "spider_eye"};
+            case "buried_treasure" -> new String[]{"cooked_cod", "cooked_salmon", "heart_of_the_sea",
+                "iron_sword", "leather_chestplate", "potion", "prismarine_crystals", "tnt"};
             default -> throw new IllegalArgumentException("unknown fixture loot table");
         };
         ((class_8934)blockEntity).method_54867(class_5321.method_29179(class_7924.field_50079,
@@ -111,22 +115,27 @@ public final class JavaLootrFixture implements FabricGameTest {
             for (int i = 0; i < extras.length; i++) {
                 var id = class_2960.method_60654("minecraft:" + extras[i]);
                 var item = class_7923.field_41178.method_10223(id);
-                var count = extras[i].equals("iron_pickaxe") ? 1 : 64;
-                var plain = new class_1799(item, count);
-                if (plain.method_7960() || plain.method_7914() != count) {
+                var count = switch (extras[i]) {
+                    case "iron_pickaxe", "iron_sword", "leather_chestplate", "potion" -> 1;
+                    default -> 64;
+                };
+                var sample = extras[i].equals("potion")
+                    ? class_1844.method_57400(item, class_1847.field_8994)
+                    : new class_1799(item, count);
+                if (sample.method_7960() || sample.method_7914() != count) {
                     throw new IllegalStateException("unexpected source item or stack cap: " + id);
                 }
                 if (extras[i].equals("iron_pickaxe")) {
-                    if (plain.method_7936() != 250) {
+                    if (sample.method_7936() != 250) {
                         throw new IllegalStateException("unexpected source iron pickaxe durability");
                     }
-                    plain.method_7974(249);
-                    plain.method_57379(class_9334.field_49631, class_2561.method_43470("Rail survey — Δ"));
+                    sample.method_7974(249);
+                    sample.method_57379(class_9334.field_49631, class_2561.method_43470("Rail survey — Δ"));
                     var wornEnchantments = new class_9304.class_9305(class_9304.field_49385);
                     wornEnchantments.method_57547(efficiency, 2);
-                    class_1890.method_57530(plain, wornEnchantments.method_57549().method_58449(false));
+                    class_1890.method_57530(sample, wornEnchantments.method_57549().method_58449(false));
                 }
-                inventory.method_5447(10 + i, plain);
+                inventory.method_5447(10 + i, sample);
             }
         });
         var saved = test.method_36052(pos);

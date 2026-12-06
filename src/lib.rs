@@ -25,6 +25,7 @@ const CHEST: &str = "lootr:lootr_chest";
 const TRAPPED_CHEST: &str = "lootr:lootr_trapped_chest";
 const BARREL: &str = "lootr:lootr_barrel";
 const SHULKER: &str = "lootr:lootr_shulker";
+const LOOTR_BLOCK_ENTITY: &str = "lootr:personal_loot";
 const RECOVERY_ITEMS: [&str; 4] = [
     "minecraft:chest",
     "minecraft:trapped_chest",
@@ -532,7 +533,7 @@ impl Hooks for Lootr {
         advancements::register(registrar);
         claim_feedback::register(registrar, context);
         let kind = registrar
-            .block_entity_type("lootr:personal_loot")
+            .block_entity_type(LOOTR_BLOCK_ENTITY)
             .blocks(&[CHEST, TRAPPED_CHEST, BARREL, SHULKER])
             .build();
         registrar
@@ -1424,6 +1425,153 @@ fn replacement_state(
     host.block_state_id(&format!("{target}[facing={facing}{waterlogged}]"))
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum Placement<E> {
+    Fresh(E),
+    Missing,
+    Superseded,
+}
+
+fn classify_placement<E>(
+    state_matches: bool,
+    expected_kind: &str,
+    occupant: Option<(E, Option<&str>, Option<&api::Compound>)>,
+) -> Placement<E> {
+    if !state_matches {
+        return Placement::Superseded;
+    }
+    let Some((entity, kind, data)) = occupant else {
+        return Placement::Missing;
+    };
+    // Accept only factory defaults. A callback may have installed a new
+    // table, an existing claim or data belonging to another mod in this cell.
+    let fresh = data.is_some_and(|data| {
+        data.iter()
+            .all(|(field, value)| match field.to_string_lossy().as_str() {
+                "Items" => matches!(value, Tag::List(items) if items.is_empty()),
+                "components" => matches!(value, Tag::Compound(parts) if parts.is_empty()),
+                "keepPacked" => matches!(value, Tag::Byte(0)),
+                _ => false,
+            })
+    });
+    if kind == Some(expected_kind) && fresh {
+        Placement::Fresh(entity)
+    } else {
+        Placement::Superseded
+    }
+}
+
+fn conversion_placement(
+    host: &dyn api::Host,
+    level: LevelRef,
+    pos: [i32; 3],
+    state: api::BlockState,
+    kind: &str,
+) -> Placement<BlockEntityRef> {
+    let state_matches = level.block_state(host, pos) == Some(state);
+    let entity = state_matches
+        .then(|| host.block_entity(level, pos))
+        .flatten();
+    let actual_kind = entity
+        .and_then(|entity| entity.kind(host))
+        .map(|key| key.id(host));
+    let data = entity.and_then(|entity| entity.data(host));
+    classify_placement(
+        state_matches,
+        kind,
+        entity.map(|entity| (entity, actual_kind.as_deref(), data.as_ref())),
+    )
+}
+
+#[cfg(test)]
+#[test]
+fn conversion_handoff_refuses_superseded_state_and_nonpristine_holders() {
+    let empty = api::Compound::new();
+    let vanilla_defaults = api::Compound::from([
+        ("Items".into(), Tag::List(Vec::new())),
+        ("components".into(), Tag::Compound(api::Compound::new())),
+    ]);
+    let incumbent = api::Compound::from([
+        (
+            storage::TABLE.into(),
+            Tag::String("lootr_qa:chests/sample".into()),
+        ),
+        (
+            "lootr_player_00000000000000000000000000000001".into(),
+            Tag::Compound(api::Compound::new()),
+        ),
+    ]);
+    let ordinary_stock = api::Compound::from([(
+        "Items".into(),
+        Tag::List(vec![Tag::Compound(api::Compound::new())]),
+    )]);
+    let original_kind = "minecraft:chest";
+
+    assert_eq!(
+        classify_placement(
+            true,
+            LOOTR_BLOCK_ENTITY,
+            Some((1, Some(LOOTR_BLOCK_ENTITY), Some(&empty)))
+        ),
+        Placement::Fresh(1)
+    );
+    assert_eq!(
+        classify_placement(
+            true,
+            original_kind,
+            Some((2, Some(original_kind), Some(&vanilla_defaults)))
+        ),
+        Placement::Fresh(2)
+    );
+    assert_eq!(
+        classify_placement::<u64>(true, LOOTR_BLOCK_ENTITY, None),
+        Placement::Missing
+    );
+    assert_eq!(
+        classify_placement::<u64>(false, LOOTR_BLOCK_ENTITY, None),
+        Placement::Superseded
+    );
+    for (state_matches, expected, observed, data) in [
+        (
+            false,
+            LOOTR_BLOCK_ENTITY,
+            Some(LOOTR_BLOCK_ENTITY),
+            Some(&empty),
+        ),
+        (
+            true,
+            LOOTR_BLOCK_ENTITY,
+            Some("fixture:foreign"),
+            Some(&empty),
+        ),
+        (
+            true,
+            LOOTR_BLOCK_ENTITY,
+            Some(LOOTR_BLOCK_ENTITY),
+            Some(&incumbent),
+        ),
+        (true, LOOTR_BLOCK_ENTITY, None, Some(&empty)),
+        (true, LOOTR_BLOCK_ENTITY, Some(LOOTR_BLOCK_ENTITY), None),
+        (
+            false,
+            original_kind,
+            Some(original_kind),
+            Some(&vanilla_defaults),
+        ),
+        (
+            true,
+            original_kind,
+            Some(original_kind),
+            Some(&ordinary_stock),
+        ),
+    ] {
+        assert_eq!(
+            classify_placement(state_matches, expected, Some((3, observed, data))),
+            Placement::Superseded
+        );
+    }
+}
+
 fn convert(
     host: &mut dyn ServerHost,
     level: LevelRef,
@@ -1441,6 +1589,7 @@ fn convert(
         return None;
     }
     let previous_state = level.block_state(host, pos)?;
+    let original_kind = original.kind(host).map(|key| key.id(host));
     // Lootr turns each eligible half into a single chest. Neighbor shape updates
     // separate the other half without replacing its pending table or inventory.
     let next_state = replacement_state(host, level, pos, target)?;
@@ -1463,16 +1612,27 @@ fn convert(
             .ok_or(())
     })
     .ok()?;
-    let installed = host.block_entity(level, pos).filter(|entity| {
-        storage::initialize(host, *entity, &table, title.as_deref(), &data).is_ok()
-    });
-    if installed.is_none()
+    let placed = conversion_placement(host, level, pos, next_state, LOOTR_BLOCK_ENTITY);
+    match placed {
+        Placement::Fresh(entity)
+            if storage::initialize(host, entity, &table, title.as_deref(), &data).is_ok() =>
+        {
+            return Some(entity);
+        }
+        Placement::Superseded => return None,
+        _ => {}
+    }
+    // Block updates run before set_block returns and are not journaled by
+    // the NBT transaction. Never blindly restore over a different occupant.
+    if let Some(kind) = original_kind
+        && placed == conversion_placement(host, level, pos, next_state, LOOTR_BLOCK_ENTITY)
         && level.set_block(host, pos, previous_state, flags).ok() == Some(true)
-        && let Some(restored) = host.block_entity(level, pos)
+        && let Placement::Fresh(restored) =
+            conversion_placement(host, level, pos, previous_state, &kind)
     {
         let _ = restored.replace_data(host, data);
     }
-    installed
+    None
 }
 
 enum ActiveData {

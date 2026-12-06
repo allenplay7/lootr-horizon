@@ -6,6 +6,18 @@ on:
   pull_request:
 
 jobs:
+  windows-trapped-fixture:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test the trapped-chest driver and Windows loopback ownership
+        run: python -m unittest discover -s tools -p test_check_trapped_multiplayer.py
+      - name: Test the operator fixture driver on Windows
+        run: python -m unittest discover -s tools -p "test_check_operator_*.py"
+
   check:
     runs-on: ubuntu-latest
     steps:
@@ -24,3 +36,16 @@ jobs:
         run: cargo +1.99.1 test --locked
       - name: Check WebAssembly
         run: cargo +1.99.1 check --locked --target wasm32-unknown-unknown
+
+  release-verifier:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test the published asset verifier
+        run: python -m unittest discover -s tools -p test_check_published_release.py

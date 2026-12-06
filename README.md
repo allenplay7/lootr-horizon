@@ -125,4 +125,27 @@ the release notes explicitly include the WebAssembly variant.
 Compare the SHA-256 of each downloaded `.hmod` with its own sidecar before installing. On Windows,
 `Get-FileHash -Algorithm SHA256 <path-to-hmod>` prints the digest. When both downloaded files are
 in the same directory on Linux, use `sha256sum -c <filename>.hmod.sha256`.
+
+### Verify assets after publication
+
+Record the checksums from the verified build **before** uploading. From the
+release source checkout, run the following after publication and retain the
+JSON result with the release evidence. This example verifies the published
+v0.4.3 native package against its previously verified digest.
+
+```powershell
+python tools/check_published_release.py --version 0.4.3 --native-sha256 c4ce4e96af28cf4277c63d86d5aedc3e9aa73dc88949802f4cee71a9d51c8a02 --download
+```
+
+Substitute the new version and its own recorded digest for a new release.
+If the release also ships WebAssembly, add `--wasm-sha256` with that
+variant's pre-upload digest. The verifier retrieves each package and its
+own checksum file independently and checks both against the recorded
+build. It also checks the release version and intended Horizon pin in the
+archive. To verify an already downloaded pair instead, replace
+`--download` with `--directory C:\Fixtures\DownloadedRelease`.
+Use a fresh download for post-publication evidence, not files from
+`dist`. This verifies published bytes but does not install a package or
+replace the live Windows fixture.
+
 [License and notices](NOTICE.md)

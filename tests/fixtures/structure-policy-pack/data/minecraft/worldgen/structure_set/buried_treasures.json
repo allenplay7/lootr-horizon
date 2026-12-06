@@ -1,0 +1,20 @@
+{
+  "placement": {
+    "type": "minecraft:random_spread",
+    "frequency": 1.0,
+    "locate_offset": [
+      9,
+      0,
+      9
+    ],
+    "salt": 0,
+    "separation": 7,
+    "spacing": 8
+  },
+  "structures": [
+    {
+      "structure": "minecraft:buried_treasure",
+      "weight": 1
+    }
+  ]
+}

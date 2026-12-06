@@ -316,4 +316,28 @@ mod tests {
         evidence.observe(true, control, UpdatePacket, &Compound::new());
         assert!(evidence.report(visible).starts_with("FAIL"));
     }
+
+    #[test]
+    fn replacement_control_at_the_same_position_needs_its_own_chunk_and_update() {
+        let (mut evidence, control, target, unrelated) = fixture();
+        let replacement = Site {
+            entity: unrelated.entity,
+            ..control
+        };
+        let old_visible = Some((control.entity, target.entity));
+        let new_visible = Some((replacement.entity, target.entity));
+
+        evidence.observe(true, control, Chunk, &canary());
+        evidence.after_chunk(old_visible);
+        evidence.observe(true, control, UpdatePacket, &canary());
+        assert!(evidence.report(old_visible).starts_with("PASS"));
+
+        evidence.observe(true, replacement, Chunk, &canary());
+        evidence.after_chunk(new_visible);
+        evidence.observe(true, control, UpdatePacket, &canary());
+        assert!(evidence.report(new_visible).starts_with("INCONCLUSIVE"));
+
+        evidence.observe(true, replacement, UpdatePacket, &canary());
+        assert!(evidence.report(new_visible).starts_with("PASS"));
+    }
 }

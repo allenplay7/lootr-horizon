@@ -115,3 +115,19 @@ both tested routes are active instead of assuming silence means isolation.
    not all network packet types or every third-party integration. Repeat for
    each Lootr block type. Disconnecting or explicitly resetting the probe
    clears any previous evidence.
+
+## Verified scope
+
+The installed disposable Linux LAN fixture on Horizon 26.3 at `0b14f8a`
+passed against the published v0.4.3 download and again against an unpublished
+stacked gameplay candidate. Both actual players retained their own claim
+contents after restart. The guest took four emeralds in total across the four
+container types and did not recover any by reopening spent claims. The
+ordinary one-diamond chest remained usable by hoppers. Both accepted control
+tag routes were observed and no nonempty target tags were accepted. These are
+positive and negative controls for this fixture, not a general guarantee about
+private menu packets, raw server NBT, or third-party mods.
+
+Linux and Windows CI exercise the standalone probe's Rust checks and the
+WebAssembly source target. They do not install Horizon or run a world. The
+installed Windows multiplayer and restart run remains outstanding.

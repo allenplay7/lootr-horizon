@@ -6,6 +6,19 @@ on:
   pull_request:
 
 jobs:
+  release-verifier:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test the published asset verifier
+        run: python -m unittest discover -s tools -p test_check_published_release.py
+
   check:
     runs-on: ubuntu-latest
     steps:
@@ -14,8 +27,6 @@ jobs:
         run: rustup toolchain install 1.99.1 --profile minimal --component rustfmt --component clippy --target wasm32-unknown-unknown
       - name: Install pinned Horizon SDK
         run: python3 tools/sdk.py
-      - name: Check independent storage probe
-        run: python3 tools/storage_probe.py
       - name: Check format
         run: rustfmt +1.99.1 --check --edition 2024 src/lib.rs
       - name: Check lints

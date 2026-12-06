@@ -99,8 +99,12 @@ Shipwreck stew must contain exactly one of the six vanilla supply-table
 effects with a duration the table can roll. Non-instant effects keep their
 20-tick steps, saturation keeps its original 7–10 ticks, and an omitted
 duration retains the vanilla 160-tick default where applicable. Unknown
-effects, extra effect fields, stacks of stew, enchanted leather armor,
-and exploration maps still refuse the export.
+effects, extra effect fields, and stacks of stew still refuse the export.
+Undamaged, undyed leather armor may carry one compatible vanilla
+`on_random_loot` enchantment at a valid level. The exporter preserves the
+level and hidden-tooltip setting. It refuses multiple enchantments, dye,
+damage, trims, and unsupported component patches instead of discarding
+them. Exploration maps are not covered.
 Supported stacks can also keep a plain anvil name in the Java
 `minecraft:custom_name` component. The same literal-only validation as the
 container title applies. Styled or translated names and unknown components
@@ -372,9 +376,10 @@ generation of a buried treasure chest or drinking a potion on Horizon.
 | 17 | TNT | 64 |
 
 Use `--fixture-table shipwreck_supply --fixture-container barrel` to save
-eight ordinary supply stacks and one suspicious stew through upstream Java
-Lootr's inventory API. The stocked claim has the following additional
-slots. The separate depleted claim, signed seed, barrel facing and
+eight ordinary supply stacks, one suspicious stew, and four enchanted
+leather pieces through upstream Java Lootr's inventory API. The stocked
+claim has the following additional slots. The separate depleted claim,
+signed seed, barrel facing and
 ordinary chest's two iron ingots must also survive. This fixture does not
 generate a shipwreck or migrate an exploration map.
 
@@ -389,6 +394,10 @@ generate a shipwreck or migrate an exploration map.
 | 16 | Potato | 64 |
 | 17 | Pumpkin | 64 |
 | 18 | Suspicious stew with Poison for 240 ticks | 1 |
+| 19 | Leather helmet with Aqua Affinity I | 1 |
+| 20 | Leather chestplate with Thorns III and its enchantments hidden | 1 |
+| 21 | Leather leggings with Projectile Protection IV | 1 |
+| 22 | Leather boots with Feather Falling IV | 1 |
 
 ### Hand the checked fixture to two Horizon players
 
@@ -443,7 +452,12 @@ after restarting, including when their private menus are empty.
    enchanted book, plus the exact extra stacks for the chosen fixture table.
    The ordinary chest still contains its one remaining iron ingot.
 
-For the shipwreck supply variant, check the exact stew component
+For the shipwreck supply variant, check all four armor enchantments,
+including the chestplate's hidden tooltip, before and after restarting.
+After both players' private menus have been checked empty, have the
+stocked owner equip each piece once and check that the owner has exactly
+one of each and that none appears in the other player's inventory.
+Check the exact stew component
 `minecraft:suspicious_stew_effects` on the private slot before and after the
 first restart, then in the stocked player's inventory after the second
 restart. Its entry is `id:"minecraft:poison",duration:240`. After both private

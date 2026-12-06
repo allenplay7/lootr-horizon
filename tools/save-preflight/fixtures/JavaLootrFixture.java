@@ -66,7 +66,8 @@ public final class JavaLootrFixture implements FabricGameTest {
             case "buried_treasure" -> new String[]{"cooked_cod", "cooked_salmon", "heart_of_the_sea",
                 "iron_sword", "leather_chestplate", "potion", "prismarine_crystals", "tnt"};
             case "shipwreck_supply" -> new String[]{"bamboo", "carrot", "coast_armor_trim_smithing_template",
-                "moss_block", "paper", "poisonous_potato", "potato", "pumpkin", "suspicious_stew"};
+                "moss_block", "paper", "poisonous_potato", "potato", "pumpkin", "suspicious_stew",
+                "leather_helmet", "leather_chestplate", "leather_leggings", "leather_boots"};
             default -> throw new IllegalArgumentException("unknown fixture loot table");
         };
         ((class_8934)blockEntity).method_54867(class_5321.method_29179(class_7924.field_50079,
@@ -121,7 +122,8 @@ public final class JavaLootrFixture implements FabricGameTest {
                 var id = class_2960.method_60654("minecraft:" + extras[i]);
                 var item = class_7923.field_41178.method_10223(id);
                 var count = switch (extras[i]) {
-                    case "iron_pickaxe", "iron_sword", "leather_chestplate", "potion", "suspicious_stew" -> 1;
+                    case "iron_pickaxe", "iron_sword", "leather_helmet", "leather_chestplate",
+                         "leather_leggings", "leather_boots", "potion", "suspicious_stew" -> 1;
                     default -> 64;
                 };
                 var sample = extras[i].equals("potion")
@@ -133,6 +135,26 @@ public final class JavaLootrFixture implements FabricGameTest {
                 if (extras[i].equals("suspicious_stew")) {
                     sample.method_57379(class_9334.field_49652, new class_9298(List.of(
                         new class_9298.class_8751(class_1294.field_5899, 240))));
+                }
+                if (table.equals("shipwreck_supply") && extras[i].startsWith("leather_")) {
+                    var name = switch (extras[i]) {
+                        case "leather_helmet" -> "aqua_affinity";
+                        case "leather_chestplate" -> "thorns";
+                        case "leather_leggings" -> "projectile_protection";
+                        case "leather_boots" -> "feather_falling";
+                        default -> throw new IllegalArgumentException("not a supported fixture armor item");
+                    };
+                    var level = switch (name) {
+                        case "aqua_affinity" -> 1;
+                        case "thorns" -> 3;
+                        default -> 4;
+                    };
+                    var enchantment = test.method_35943().method_30349().method_46762(class_7924.field_41265)
+                        .method_46747(class_5321.method_29179(class_7924.field_41265,
+                            class_2960.method_60654("minecraft:" + name)));
+                    var armor = new class_9304.class_9305(class_9304.field_49385);
+                    armor.method_57547(enchantment, level);
+                    class_1890.method_57530(sample, armor.method_57549().method_58449(!name.equals("thorns")));
                 }
                 if (extras[i].equals("iron_pickaxe")) {
                     if (sample.method_7936() != 250) {

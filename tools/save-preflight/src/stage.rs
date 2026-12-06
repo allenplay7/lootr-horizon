@@ -45,7 +45,10 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:iron_pickaxe", 1),
     ("minecraft:iron_sword", 1),
     ("minecraft:lapis_lazuli", 64),
+    ("minecraft:leather_boots", 1),
     ("minecraft:leather_chestplate", 1),
+    ("minecraft:leather_helmet", 1),
+    ("minecraft:leather_leggings", 1),
     ("minecraft:melon_seeds", 64),
     ("minecraft:moss_block", 64),
     ("minecraft:music_disc_13", 1),
@@ -420,6 +423,10 @@ pub(super) fn portable_stack(item: &Tag) -> Result<Tag> {
         SUSPICIOUS_STEW => migrate_shipwreck_stew(patch)?,
         DIAMOND_PICKAXE => migrate_pickaxe_components(&patch, 1561)?,
         IRON_PICKAXE => migrate_pickaxe_components(&patch, 250)?,
+        "minecraft:leather_boots"
+        | "minecraft:leather_chestplate"
+        | "minecraft:leather_helmet"
+        | "minecraft:leather_leggings" => migrate_shipwreck_leather(&id, &patch)?,
         _ if patch.is_empty() => Compound::new(),
         _ => return Err("item components need host data-fixing".into()),
     };
@@ -502,6 +509,39 @@ fn migrate_book_components(patch: &Compound) -> Result<Compound> {
         return Err("unsupported Java enchanted-book fields".into());
     }
     migrate_enchantments(stored, STORED_ENCHANTMENTS, BOOK_ENCHANTMENT_LIMITS)
+}
+
+fn migrate_shipwreck_leather(id: &str, patch: &Compound) -> Result<Compound> {
+    if patch.is_empty() {
+        return Ok(Compound::new());
+    }
+    let unsupported = "unsupported Java shipwreck leather enchantment";
+    let Some(applied) = patch.get(&APPLIED_ENCHANTMENTS.into()) else {
+        return Err(unsupported.into());
+    };
+    let Some(Tag::Compound(levels)) = applied.get("levels") else {
+        return Err(unsupported.into());
+    };
+    if patch.len() != 1 || levels.len() != 1 {
+        return Err(unsupported.into());
+    }
+    let (key, _) = levels.iter().next().ok_or(unsupported)?;
+    let key = key.to_string().map_err(|_| unsupported)?;
+    let enchantment = key.strip_prefix("minecraft:").ok_or(unsupported)?;
+    // Minecraft Java 1.21.1's shipwreck supply table rolls exactly one
+    // enchantment from #minecraft:on_random_loot, restricted to the item.
+    let max = match enchantment {
+        "protection" | "fire_protection" | "blast_protection" | "projectile_protection" => 4,
+        "unbreaking" | "thorns" => 3,
+        "binding_curse" | "vanishing_curse" | "mending" => 1,
+        "aqua_affinity" if id == "minecraft:leather_helmet" => 1,
+        "respiration" if id == "minecraft:leather_helmet" => 3,
+        "feather_falling" if id == "minecraft:leather_boots" => 4,
+        "depth_strider" if id == "minecraft:leather_boots" => 3,
+        "frost_walker" if id == "minecraft:leather_boots" => 2,
+        _ => return Err(unsupported.into()),
+    };
+    migrate_enchantments(applied, APPLIED_ENCHANTMENTS, &[(enchantment, max)])
 }
 
 fn migrate_pickaxe_components(patch: &Compound, durability: i32) -> Result<Compound> {

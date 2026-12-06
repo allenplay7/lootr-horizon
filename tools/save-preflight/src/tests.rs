@@ -1432,7 +1432,157 @@ const SHIPWRECK_SUPPLY_SAMPLE: &[(&str, i32)] = &[
     ("minecraft:potato", 64),
     ("minecraft:pumpkin", 64),
     ("minecraft:suspicious_stew", 1),
+    ("minecraft:leather_helmet", 1),
+    ("minecraft:leather_chestplate", 1),
+    ("minecraft:leather_leggings", 1),
+    ("minecraft:leather_boots", 1),
 ];
+
+const SHIPWRECK_ARMOR_ENCHANTS: &[(&str, &str, i32, bool)] = &[
+    (
+        "minecraft:leather_helmet",
+        "minecraft:aqua_affinity",
+        1,
+        false,
+    ),
+    ("minecraft:leather_chestplate", "minecraft:thorns", 3, true),
+    (
+        "minecraft:leather_leggings",
+        "minecraft:projectile_protection",
+        4,
+        false,
+    ),
+    (
+        "minecraft:leather_boots",
+        "minecraft:feather_falling",
+        4,
+        false,
+    ),
+];
+
+fn java_leather(id: &str, enchantments: &[(&str, i32)], hidden: bool) -> Tag {
+    Tag::compound([
+        ("id", text(id)),
+        ("count", Tag::Int(1)),
+        (
+            "components",
+            Tag::compound([(
+                "minecraft:enchantments",
+                Tag::compound([
+                    (
+                        "levels",
+                        Tag::Compound(
+                            enchantments
+                                .iter()
+                                .map(|&(key, level)| (key.into(), Tag::Int(level)))
+                                .collect(),
+                        ),
+                    ),
+                    ("show_in_tooltip", Tag::Byte(i8::from(!hidden))),
+                ]),
+            )]),
+        ),
+    ])
+}
+
+fn horizon_leather(id: &str, enchantment: &str, level: i32, hidden: bool) -> Tag {
+    let mut stack = plain_stack(id, 1);
+    let mut parts = Compound::from([(
+        "minecraft:enchantments".into(),
+        Tag::compound([(enchantment, Tag::Int(level))]),
+    )]);
+    if hidden {
+        parts.insert(
+            "minecraft:tooltip_display".into(),
+            Tag::compound([
+                ("hide_tooltip", Tag::Byte(0)),
+                (
+                    "hidden_components",
+                    Tag::List(vec![text("minecraft:enchantments")]),
+                ),
+            ]),
+        );
+    }
+    let Tag::Compound(fields) = &mut stack else {
+        unreachable!();
+    };
+    fields.insert("components".into(), Tag::Compound(parts));
+    stack
+}
+
+#[test]
+fn shipwreck_leather_preserves_compatible_single_enchantments_only() {
+    for (id, enchantment, level, hidden) in [
+        (
+            "minecraft:leather_helmet",
+            "minecraft:aqua_affinity",
+            1,
+            false,
+        ),
+        ("minecraft:leather_chestplate", "minecraft:thorns", 3, true),
+        (
+            "minecraft:leather_leggings",
+            "minecraft:projectile_protection",
+            4,
+            false,
+        ),
+        (
+            "minecraft:leather_boots",
+            "minecraft:feather_falling",
+            4,
+            false,
+        ),
+        (
+            "minecraft:leather_boots",
+            "minecraft:frost_walker",
+            2,
+            false,
+        ),
+        (
+            "minecraft:leather_leggings",
+            "minecraft:binding_curse",
+            1,
+            false,
+        ),
+    ] {
+        let plain = plain_stack(id, 1);
+        assert_eq!(stage::portable_stack(&plain), Ok(plain));
+        let valid = java_leather(id, &[(enchantment, level)], hidden);
+        assert_eq!(
+            stage::portable_stack(&valid),
+            Ok(horizon_leather(id, enchantment, level, hidden)),
+            "{id}: {enchantment}"
+        );
+        let mut stacked = valid.clone();
+        *stacked.get_mut("count").unwrap() = Tag::Int(2);
+        assert!(stage::portable_stack(&stacked).is_err());
+    }
+    let chestplate = "minecraft:leather_chestplate";
+    for enchantments in [
+        &[("minecraft:feather_falling", 1)][..],
+        &[("minecraft:respiration", 1)],
+        &[("minecraft:thorns", 4)],
+        &[("fixture:thorns", 1)],
+        &[("minecraft:sharpness", 1)],
+        &[("minecraft:thorns", 1), ("minecraft:protection", 1)],
+    ] {
+        assert!(stage::portable_stack(&java_leather(chestplate, enchantments, false)).is_err());
+    }
+    assert!(
+        stage::portable_stack(&java_leather(
+            "minecraft:leather_boots",
+            &[("minecraft:soul_speed", 1)],
+            false
+        ))
+        .is_err()
+    );
+    let mut altered = java_leather(chestplate, &[("minecraft:thorns", 1)], false);
+    let Some(Tag::Compound(components)) = altered.get_mut("components") else {
+        unreachable!();
+    };
+    components.insert("minecraft:dyed_color".into(), Tag::Int(0x336699));
+    assert!(stage::portable_stack(&altered).is_err());
+}
 
 fn stew(count: i32, effects: Vec<Tag>) -> Tag {
     Tag::compound([
@@ -1815,6 +1965,12 @@ fn pinned_offline_datafix_checks_portable_item_shapes() {
         .iter()
         .map(|&(id, cap)| (id.into(), stack(id, cap)))
         .collect();
+    for &(id, enchantment, level, hidden) in SHIPWRECK_ARMOR_ENCHANTS {
+        samples.insert(
+            format!("shipwreck_{id}").as_str().into(),
+            java_leather(id, &[(enchantment, level)], hidden),
+        );
+    }
     samples.insert("buried_treasure_potion".into(), water_breathing_potion(1));
     samples.insert(
         "shipwreck_stew_poison".into(),
@@ -2491,6 +2647,20 @@ fn upstream_java_gametest_then_lootr_overlay() {
                 stack,
                 &stew(1, vec![stew_effect("minecraft:poison", 240)]),
                 "saved shipwreck stew slot {slot}"
+            );
+        } else if let Some(&(_, enchantment, level, hidden)) = (table
+            == "minecraft:chests/shipwreck_supply")
+            .then(|| {
+                SHIPWRECK_ARMOR_ENCHANTS
+                    .iter()
+                    .find(|(item, ..)| *item == id)
+            })
+            .flatten()
+        {
+            assert_eq!(
+                stack,
+                &horizon_leather(id, enchantment, level, hidden),
+                "saved shipwreck armor at slot {slot}"
             );
         } else {
             assert_eq!(

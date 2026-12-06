@@ -166,6 +166,16 @@ mod tests {
     }
 
     #[test]
+    fn matching_count_cannot_hide_an_extra_stack_or_wrong_item_namespace() {
+        let emerald = ("minecraft:emerald", 1);
+        let empty_diamond = ("minecraft:diamond", 0);
+        assert!(!one_emerald([emerald, empty_diamond]));
+        assert!(!one_emerald([empty_diamond, emerald]));
+        assert!(!one_emerald([("lootr_qa:emerald", 1)]));
+        assert!(!one_emerald([("minecraft:emerald", 0)]));
+    }
+
+    #[test]
     fn refuses_lower_permissions_without_accessing_world_phase() {
         for level in [0, 1] {
             assert!(!may_probe(level, || panic!(

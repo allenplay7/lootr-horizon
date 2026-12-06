@@ -58,10 +58,41 @@ A level-zero guest must be refused.
    with the player. The sherds remain unchanged, and the SDK probe still does
    not find a modeled block entity. Remove the rolled pot and confirm it
    spills one emerald. The separate ordinary pot keeps its one diamond.
+4. Place a fresh pending pot without a hopper at `8 100 4`. Verify the
+   table and seed with `/data get block`, without using or brushing it. Keep
+   the other player out of pickup range and break the pot directly. Collect
+   and count the emerald separately from the rolled-and-broken control in
+   step 3. The fresh pot must roll and drop exactly one shared emerald under
+   vanilla removal. Removing or reopening the same position again must not
+   add an emerald. The ordinary pot remains a separate one-diamond control.
 
-This fixture does not implement private loot. A brush implementation needs
-an authoritative pre-stroke or custom brushable path with the player, face,
-hand and progress before unpack and replacement. A pot implementation needs
-a typed pending snapshot and a way to atomically replace it without unpacking
-or spilling the original. The shared completion callback and ordinary hopper
-insertion do not provide either handoff.
+## Observed on the pinned host
+
+On native Linux Horizon 26.3 at `0b14f8a`, the guest saw the host's first
+dusted stage. One rolled emerald survived a process restart in the block,
+and the finishing callbacks matched each actor before vanilla replaced the
+block. Ordinary sand yielded nothing on a subsequent brush attempt. Neither
+pending nor ordinary pots exposed modeled block entities or public slots,
+but the ordinary pot accepted the hopper's diamond and kept it across the
+restart. The two pending pot cases (use then remove, and direct removal)
+each yielded one shared emerald. These are vanilla and diagnostic checks,
+not private loot delivery. Hosted Linux and Windows CI check the standalone
+probe only. The installed Windows world rerun is still pending.
+
+## What needs to change
+
+The [pinned brush path](https://github.com/Cha0sCollective/Horizon/blob/0b14f8acfd97fa2c750e42795249dcc981178ca4/crates/horizon-client/src/game/blocks/brush.rs#L145-L264)
+stores progress by block position, unpacks before incrementing, and exposes
+the final drop list only when the block is about to be replaced. A private
+brush implementation needs an authoritative pre-stroke or custom brushable
+path with player, face, hand and progress, with control of shared unpack and
+replacement so subsequent players can still finish independently.
+
+Horizon [stores the pot outside generic entity and storage discovery](https://github.com/Cha0sCollective/Horizon/blob/0b14f8acfd97fa2c750e42795249dcc981178ca4/crates/horizon-client/src/game/blocks/machines/mod.rs#L405-L425).
+The [saved-pot removal path](https://github.com/Cha0sCollective/Horizon/blob/0b14f8acfd97fa2c750e42795249dcc981178ca4/crates/horizon-client/src/game/blocks/spill.rs#L1056-L1078)
+can skip its drop side effects, but skipping drops alone does not expose or
+preserve the original table, seed, and sherds. A private pot needs a typed
+pending snapshot and an atomic way to consume that snapshot into private
+state without unpacking or spilling it. Ordinary pots must retain their
+normal hopper and destruction behavior. [Upstream's private pot interaction paths](https://github.com/LootrMinecraft/Lootr/blob/fef3d548482ce08ba43fa9acaeaac71bc842e9ed/common/src/main/java/noobanidus/mods/lootr/common/block/LootrDecoratedPotBlock.java#L48-L112)
+include attack, use, and player-owned projectiles.

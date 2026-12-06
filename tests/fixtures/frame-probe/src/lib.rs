@@ -175,6 +175,10 @@ mod tests {
         assert_eq!((codec.decode)(&tag), Ok(2));
         assert!((codec.encode)(&0).is_err());
         assert!((codec.decode)(&api::Compound::new()).is_err());
+        // The persisted per-entity map is independent of the runtime handle.
+        let mut reloaded = api::Attachments::from_nbt(store.to_nbt());
+        let new_handle = api::Holder::Entity(100);
+        assert_eq!(advance(&mut reloaded, new_handle), Ok((2, 3)));
         MARKER.set(&mut store, holder, i32::MAX).unwrap();
         assert!(advance(&mut store, holder).is_err());
         assert_eq!(MARKER.get_existing(&mut store, holder), Ok(Some(i32::MAX)));

@@ -63,3 +63,20 @@ and generation-marker spawns would unblock safe automatic conversion. The
 production representation also needs to keep a source item out of the shared
 visible and droppable slot, make delivery authoritative and once per owner,
 and expose only an owner-scoped view. A durable marker by itself is insufficient.
+
+## Observed on the pinned host
+
+On the pinned Linux Horizon 26.3 authority (`0b14f8a`), the real template and
+ordinary summon produced matching facing, rotation and single-elytra snapshots.
+Their join events reported no source and only distinguished fresh joins from
+loads after restart. A separate host and guest received their own marker replies.
+After restarting, the marked frame's counter resumed and both frames retained
+their vanilla item and rotation. Removing each support produced one shared
+frame and one shared elytra, with no gains to either player. This verified the
+ordinary controls and the equivalent template, not private delivery or a
+naturally generated End City ship.
+
+The pinned host [builds the End City ship frame from a data marker](https://github.com/Cha0sCollective/Horizon/blob/0b14f8acfd97fa2c750e42795249dcc981178ca4/crates/horizon-world/src/worldgen/structure/end_city.rs#L429-L463).
+That separate path is why a template-entity-only extension would be insufficient.
+Linux and Windows CI build and test the fixture and generate its template. They
+do not install the probe or run the world. The installed Windows rerun is pending.

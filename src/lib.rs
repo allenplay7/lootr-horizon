@@ -329,6 +329,12 @@ impl Hooks for Lootr {
     ) {
         event.commands.extend([
             api::Command::op("lootr status <pos:block_pos>", 2),
+            api::Command::op("lootr inspect-claim <pos:block_pos> <uuid:word>", 2),
+            api::Command::op("lootr openers <pos:block_pos>", 2),
+            api::Command::op("lootr openers <pos:block_pos> <after:word>", 2),
+            api::Command::op("lootr prepare <pos:block_pos>", 2),
+            api::Command::op("lootr inspect-area <from:block_pos> <to:block_pos>", 2),
+            api::Command::op("lootr prepare-area <from:block_pos> <to:block_pos>", 2),
             api::Command::op("lootr reset-all <pos:block_pos>", 2),
             api::Command::op("lootr reset-player <pos:block_pos> <player:player>", 2),
             api::Command::op("lootr reset-uuid <pos:block_pos> <uuid:word>", 2),
@@ -356,10 +362,6 @@ impl Hooks for Lootr {
             respond(host, "Lootr commands require operator level 2.".into());
             return Flow::Cancel;
         }
-        let Some(api::CommandArgumentValue::BlockPos(pos)) = event.command.argument("pos") else {
-            respond(host, "A block position is required.".into());
-            return Flow::Cancel;
-        };
         let dimension = host.dimension().to_owned();
         let Some(level) = host.level(&dimension) else {
             respond(host, "The command dimension is not loaded.".into());
@@ -369,14 +371,70 @@ impl Hooks for Lootr {
             respond(host, "The command dimension is unavailable.".into());
             return Flow::Cancel;
         }
+        if matches!(action.as_str(), "inspect-area" | "prepare-area") {
+            let argument = |name| match event.command.argument(name) {
+                Some(api::CommandArgumentValue::BlockPos(pos)) => Some(*pos),
+                _ => None,
+            };
+            let (Some(from), Some(to)) = (argument("from"), argument("to")) else {
+                respond(host, "Two block positions are required.".into());
+                return Flow::Cancel;
+            };
+            let Some(area) = InspectArea::new(from, to) else {
+                let name = if action == "inspect-area" {
+                    "Inspect-area"
+                } else {
+                    "Prepare-area"
+                };
+                respond(
+                    host,
+                    format!("{name} is limited to {AREA_BLOCK_LIMIT} block positions."),
+                );
+                return Flow::Cancel;
+            };
+            let settings = self.settings.lock().unwrap().clone();
+            let report = area.inspect(|pos| inspect_prepare_at(host, level, pos, &settings));
+            let result = if action == "inspect-area" {
+                report.summary(&dimension)
+            } else {
+                report
+                    .prepare(|pos| {
+                        if !level.is_loaded(host, pos) {
+                            return Err("The candidate block became unavailable.");
+                        }
+                        let block = level
+                            .block(host, pos)
+                            .ok_or("The candidate block became unavailable.")?
+                            .id(host);
+                        prepare_conversion(host, level, pos, &block, &settings)
+                    })
+                    .summary(&dimension, &report)
+            };
+            respond(host, result);
+            return Flow::Cancel;
+        }
+        let Some(api::CommandArgumentValue::BlockPos(pos)) = event.command.argument("pos") else {
+            respond(host, "A block position is required.".into());
+            return Flow::Cancel;
+        };
         let Some(block) = level.block(host, *pos) else {
             respond(host, "The target block is not loaded.".into());
             return Flow::Cancel;
         };
-        if !matches!(
-            block.id(host).as_str(),
-            CHEST | TRAPPED_CHEST | BARREL | SHULKER
-        ) {
+        let block = block.id(host);
+        if action == "prepare" {
+            let settings = self.settings.lock().unwrap().clone();
+            let message = match prepare_conversion(host, level, *pos, &block, &settings) {
+                Ok(()) => format!(
+                    "Prepared Lootr at {dimension} {} {} {}. No claim was created.",
+                    pos[0], pos[1], pos[2]
+                ),
+                Err(reason) => reason.into(),
+            };
+            respond(host, message);
+            return Flow::Cancel;
+        }
+        if !matches!(block.as_str(), CHEST | TRAPPED_CHEST | BARREL | SHULKER) {
             respond(
                 host,
                 "The target is not a converted Lootr container.".into(),
@@ -410,6 +468,42 @@ impl Hooks for Lootr {
                     ),
                 );
             }
+            "openers" => {
+                let after = match event.command.argument("after") {
+                    None => None,
+                    Some(api::CommandArgumentValue::String(input)) => {
+                        let Some(uuid) = parse_player_uuid(input) else {
+                            respond(host, "Enter a valid opener cursor UUID.".into());
+                            return Flow::Cancel;
+                        };
+                        Some(uuid)
+                    }
+                    _ => return Flow::Cancel,
+                };
+                let page = storage::claim_page(&data, after);
+                respond(
+                    host,
+                    format!(
+                        "Lootr {location}: {} saved claims, {} shown.",
+                        page.total,
+                        page.owners.len()
+                    ),
+                );
+                for owner in &page.owners {
+                    respond(host, format!("Claim owner UUID: {owner:032x}"));
+                }
+                if page.has_more
+                    && let Some(owner) = page.owners.last()
+                {
+                    respond(
+                        host,
+                        format!(
+                            "Next page: /lootr openers {} {} {} {owner:032x}",
+                            pos[0], pos[1], pos[2]
+                        ),
+                    );
+                }
+            }
             "reset-all" => {
                 storage::clear_inventories(&mut data);
                 lifecycle::advance_generation(&mut data);
@@ -420,7 +514,7 @@ impl Hooks for Lootr {
                     respond(host, "The Lootr reset could not be saved.".into());
                 }
             }
-            "reset-player" | "reset-uuid" => {
+            "inspect-claim" | "reset-player" | "reset-uuid" => {
                 let uuid = if action == "reset-player" {
                     let Some(api::CommandArgumentValue::Player(player)) =
                         event.command.argument("player")
@@ -442,7 +536,9 @@ impl Hooks for Lootr {
                     };
                     uuid
                 };
-                if !storage::remove_inventory(&mut data, uuid) {
+                if action == "inspect-claim" {
+                    respond(host, claim_status(&data, uuid).into());
+                } else if !storage::remove_inventory(&mut data, uuid) {
                     respond(host, "That player has not claimed this container.".into());
                 } else if storage::replace(host, entity, data).is_ok() {
                     self.close_container_menus(host, container, Some(uuid));
@@ -704,6 +800,16 @@ fn center(pos: [i32; 3]) -> [f64; 3] {
     pos.map(|coordinate| f64::from(coordinate) + 0.5)
 }
 
+// Inspect the saved marker only. A depleted claim still exists, and inspection
+// must never decode its contents, roll an inventory, or open a menu as its owner.
+fn claim_status(data: &api::Compound, uuid: u128) -> &'static str {
+    if storage::has_inventory(data, uuid) {
+        "That UUID has a saved Lootr claim."
+    } else {
+        "That UUID does not have a saved Lootr claim."
+    }
+}
+
 fn parse_player_uuid(input: &str) -> Option<u128> {
     let bytes = input.as_bytes();
     if bytes.len() == 36
@@ -728,6 +834,284 @@ fn parse_player_uuid(input: &str) -> Option<u128> {
     u128::from_str_radix(&hex, 16).ok()
 }
 
+/// Operator pre-conversion is deliberately narrower than automatic conversion:
+/// it must not touch the neighbor of a paired chest or discard custom data.
+fn prepare_target(block: &str, pairing: Option<&str>) -> Result<&'static str, &'static str> {
+    match block {
+        "minecraft:chest" | "minecraft:trapped_chest" if pairing != Some("single") => {
+            Err("Prepare requires an unpaired chest.")
+        }
+        "minecraft:chest"
+        | "minecraft:trapped_chest"
+        | "minecraft:barrel"
+        | "minecraft:shulker_box" => replacement(block).ok_or("No Lootr replacement is available."),
+        _ => Err("Prepare requires a supported vanilla container, not an existing Lootr block."),
+    }
+}
+
+fn validate_prepare_data(
+    data: &api::Compound,
+    dimension: &str,
+    settings: &Settings,
+) -> Result<(), &'static str> {
+    for (field, value) in data {
+        let safe = match field.to_string_lossy().as_str() {
+            "LootTable" => matches!(value, Tag::String(_)),
+            "LootTableSeed" => matches!(value, Tag::Long(_)),
+            "Items" => matches!(value, Tag::List(items) if items.is_empty()),
+            "components" => matches!(value, Tag::Compound(parts) if parts.is_empty()),
+            "keepPacked" => matches!(value, Tag::Byte(0)),
+            // Do not re-create custom names, locks, mod data or arbitrary
+            // contents on a different block type during an operator command.
+            _ => false,
+        };
+        if !safe {
+            return Err(
+                "Prepare will not replace shared items, custom data, or malformed metadata.",
+            );
+        }
+    }
+    let table = storage::table(data, "LootTable")
+        .ok_or("Prepare requires a valid, unopened vanilla loot table.")?;
+    settings
+        .allows_conversion(dimension, &table)
+        .then_some(())
+        .ok_or("Lootr conversion filters exclude this container.")
+}
+
+fn prepare_conversion(
+    host: &mut dyn ServerHost,
+    level: LevelRef,
+    pos: [i32; 3],
+    block: &str,
+    settings: &Settings,
+) -> Result<(), &'static str> {
+    if !level.is_loaded(host, pos) {
+        return Err("Prepare requires a loaded block.");
+    }
+    let target = check_prepare_candidate(host, level, pos, block, settings)?;
+    // Reuse the existing pending-table conversion. No call to open or roll
+    // loot, no pending menu, and no timer or owner claim is created here.
+    convert(host, level, pos, target, settings)
+        .map(|_| ())
+        .ok_or("Lootr could not prepare the target block.")
+}
+
+fn check_prepare_candidate(
+    host: &dyn ServerHost,
+    level: LevelRef,
+    pos: [i32; 3],
+    block: &str,
+    settings: &Settings,
+) -> Result<&'static str, &'static str> {
+    let target = prepare_target(block, level.block_property(host, pos, "type").as_deref())?;
+    let entity = host
+        .block_entity(level, pos)
+        .ok_or("The target block entity is unavailable.")?;
+    let data = entity
+        .data(host)
+        .ok_or("The target block data could not be read.")?;
+    validate_prepare_data(&data, level.dimension_id(), settings)?;
+    replacement_state(host, level, pos, target).ok_or("The replacement state is unavailable.")?;
+    Ok(target)
+}
+
+const AREA_BLOCK_LIMIT: i128 = 4096;
+const AREA_PREVIEW_LIMIT: usize = 8;
+const AREA_PREPARE_LIMIT: usize = 32;
+
+struct InspectArea {
+    min: [i32; 3],
+    max: [i32; 3],
+}
+
+enum AreaCell {
+    Ready,
+    NotReady,
+    Converted,
+    Other,
+    Unavailable,
+}
+
+#[derive(Default)]
+struct InspectReport {
+    ready: usize,
+    not_ready: usize,
+    converted: usize,
+    other: usize,
+    unavailable: usize,
+    candidates: Vec<[i32; 3]>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum PrepareReport {
+    Unavailable,
+    TooMany,
+    Complete(usize),
+    Stopped {
+        prepared: usize,
+        at: [i32; 3],
+        reason: &'static str,
+    },
+}
+
+impl InspectArea {
+    fn new(from: [i32; 3], to: [i32; 3]) -> Option<Self> {
+        let min = std::array::from_fn(|i| from[i].min(to[i]));
+        let max = std::array::from_fn(|i| from[i].max(to[i]));
+        // Full signed-coordinate widths fit individually and as a volume in i128.
+        let positions: i128 = (0..3)
+            .map(|i| i128::from(max[i]) - i128::from(min[i]) + 1)
+            .product();
+        (positions <= AREA_BLOCK_LIMIT).then_some(Self { min, max })
+    }
+
+    fn inspect(&self, mut inspect: impl FnMut([i32; 3]) -> AreaCell) -> InspectReport {
+        let mut report = InspectReport::default();
+        for x in self.min[0]..=self.max[0] {
+            for y in self.min[1]..=self.max[1] {
+                for z in self.min[2]..=self.max[2] {
+                    let pos = [x, y, z];
+                    match inspect(pos) {
+                        AreaCell::Ready => {
+                            report.ready += 1;
+                            if report.candidates.len() < AREA_PREPARE_LIMIT {
+                                report.candidates.push(pos);
+                            }
+                        }
+                        AreaCell::NotReady => report.not_ready += 1,
+                        AreaCell::Converted => report.converted += 1,
+                        AreaCell::Other => report.other += 1,
+                        AreaCell::Unavailable => report.unavailable += 1,
+                    }
+                }
+            }
+        }
+        report
+    }
+}
+
+impl InspectReport {
+    fn summary(&self, dimension: &str) -> String {
+        let mut out = format!(
+            "Lootr area in {dimension}: {} ready, {} ineligible vanilla containers, {} already Lootr, {} other, {} unavailable. No blocks changed.",
+            self.ready, self.not_ready, self.converted, self.other, self.unavailable
+        );
+        if !self.candidates.is_empty() {
+            let points = self
+                .candidates
+                .iter()
+                .take(AREA_PREVIEW_LIMIT)
+                .map(|[x, y, z]| format!("{x} {y} {z}"))
+                .collect::<Vec<_>>();
+            out.push_str(&format!(" Prepare candidates: {}.", points.join(" | ")));
+            if self.ready > AREA_PREVIEW_LIMIT {
+                out.push_str(" Only the first eight are listed.");
+            }
+        }
+        out
+    }
+
+    fn prepare(
+        &self,
+        mut apply: impl FnMut([i32; 3]) -> Result<(), &'static str>,
+    ) -> PrepareReport {
+        if self.unavailable != 0 {
+            return PrepareReport::Unavailable;
+        }
+        if self.ready > AREA_PREPARE_LIMIT {
+            return PrepareReport::TooMany;
+        }
+        // This is a sequence of individually revalidated prepares, not a
+        // transaction over block states. Stop at the first write refusal.
+        for (prepared, &at) in self.candidates.iter().enumerate() {
+            if let Err(reason) = apply(at) {
+                return PrepareReport::Stopped {
+                    prepared,
+                    at,
+                    reason,
+                };
+            }
+        }
+        PrepareReport::Complete(self.candidates.len())
+    }
+}
+
+impl PrepareReport {
+    fn summary(self, dimension: &str, plan: &InspectReport) -> String {
+        match self {
+            Self::Unavailable => format!(
+                "Prepare-area requires all positions to be available. {} unavailable. No blocks changed.",
+                plan.unavailable
+            ),
+            Self::TooMany => format!(
+                "Prepare-area is limited to {AREA_PREPARE_LIMIT} ready containers. {} ready. No blocks changed.",
+                plan.ready
+            ),
+            Self::Complete(count) => format!(
+                "Prepared {count} Lootr containers in {dimension}. Skipped {} ineligible vanilla containers, {} already Lootr and {} other. No claims were created.",
+                plan.not_ready, plan.converted, plan.other
+            ),
+            Self::Stopped {
+                prepared,
+                at: [x, y, z],
+                reason,
+            } => format!(
+                "Prepare-area stopped at {dimension} {x} {y} {z} after preparing {prepared} of {} candidates. {reason} Later targets were not attempted. Use inspect-area to check the current state.",
+                plan.ready
+            ),
+        }
+    }
+}
+
+fn inspect_prepare_at(
+    host: &dyn ServerHost,
+    level: LevelRef,
+    pos: [i32; 3],
+    settings: &Settings,
+) -> AreaCell {
+    // Do not fetch a block or its NBT when its chunk or Y is unavailable.
+    if !level.is_loaded(host, pos) {
+        return AreaCell::Unavailable;
+    }
+    let Some(block) = level.block(host, pos) else {
+        return AreaCell::Unavailable;
+    };
+    let block = block.id(host);
+    match block.as_str() {
+        CHEST | TRAPPED_CHEST | BARREL | SHULKER => AreaCell::Converted,
+        "minecraft:chest"
+        | "minecraft:trapped_chest"
+        | "minecraft:barrel"
+        | "minecraft:shulker_box" => {
+            if check_prepare_candidate(host, level, pos, &block, settings).is_ok() {
+                AreaCell::Ready
+            } else {
+                AreaCell::NotReady
+            }
+        }
+        _ => AreaCell::Other,
+    }
+}
+
+fn replacement_state(
+    host: &dyn ServerHost,
+    level: LevelRef,
+    pos: [i32; 3],
+    target: &str,
+) -> Option<api::BlockState> {
+    let facing = level.block_property(host, pos, "facing")?;
+    let waterlogged = if matches!(target, CHEST | TRAPPED_CHEST) {
+        format!(
+            ",type=single,waterlogged={}",
+            level.block_property(host, pos, "waterlogged")?
+        )
+    } else {
+        String::new()
+    };
+    host.block_state_id(&format!("{target}[facing={facing}{waterlogged}]"))
+}
+
 fn convert(
     host: &mut dyn ServerHost,
     level: LevelRef,
@@ -747,19 +1131,10 @@ fn convert(
     {
         return None;
     }
-    let facing = level.block_property(host, pos, "facing")?;
     let previous_state = level.block_state(host, pos)?;
     // Lootr turns each eligible half into a single chest. Neighbor shape updates
     // separate the other half without replacing its pending table or inventory.
-    let waterlogged = if matches!(target, CHEST | TRAPPED_CHEST) {
-        format!(
-            ",type=single,waterlogged={}",
-            level.block_property(host, pos, "waterlogged")?
-        )
-    } else {
-        String::new()
-    };
-    let next_state = host.block_state_id(&format!("{target}[facing={facing}{waterlogged}]"))?;
+    let next_state = replacement_state(host, level, pos, target)?;
     let title = original.name(host);
     let flags = BlockUpdateFlags::CLIENTS
         | BlockUpdateFlags::NEIGHBORS
@@ -857,7 +1232,7 @@ fn open(
 #[cfg(test)]
 mod command_tests {
     use super::*;
-    use api::testing::FakeHost;
+    use api::{prelude::PlayersHost, testing::FakeHost};
 
     #[test]
     fn operator_commands_are_registered_at_level_two() {
@@ -869,7 +1244,7 @@ mod command_tests {
                 commands: &mut commands,
             },
         );
-        assert_eq!(commands.len(), 7);
+        assert_eq!(commands.len(), 13);
         assert!(commands.iter().all(|command| command.level == 2));
         assert!(
             commands.iter().any(
@@ -881,13 +1256,320 @@ mod command_tests {
                 .iter()
                 .any(|command| command.usage == "lootr reset-uuid <pos:block_pos> <uuid:word>")
         );
-        for action in ["schedule-refresh", "schedule-decay", "decay"] {
+        assert!(
+            commands
+                .iter()
+                .any(|command| command.usage == "lootr inspect-claim <pos:block_pos> <uuid:word>")
+        );
+        for action in ["inspect-area", "prepare-area"] {
+            assert!(commands.iter().any(|command| {
+                command.usage == format!("lootr {action} <from:block_pos> <to:block_pos>")
+            }));
+        }
+        for usage in [
+            "lootr openers <pos:block_pos>",
+            "lootr openers <pos:block_pos> <after:word>",
+        ] {
+            assert!(commands.iter().any(|command| command.usage == usage));
+        }
+        for action in ["prepare", "schedule-refresh", "schedule-decay", "decay"] {
             assert!(
                 commands
                     .iter()
                     .any(|command| command.usage == format!("lootr {action} <pos:block_pos>"))
             );
         }
+    }
+
+    #[test]
+    fn every_lootr_command_refuses_non_operators_before_world_lookup() {
+        let mut host = FakeHost::new();
+        let dimension = host.level.level().dimension();
+        host.join(2, 2);
+        host.join(1, 1);
+        let player = host.player(2).unwrap();
+        let owner = host.player(1).unwrap();
+        let uuid = api::CommandArgument::new(
+            "uuid".into(),
+            api::CommandArgumentValue::String(format!("{:032x}", owner.uuid())),
+        );
+        let target =
+            api::CommandArgument::new("player".into(), api::CommandArgumentValue::Player(owner));
+        let pos = api::CommandArgument::new(
+            "pos".into(),
+            api::CommandArgumentValue::BlockPos([1, 64, 1]),
+        );
+        let after = api::CommandArgument::new(
+            "after".into(),
+            api::CommandArgumentValue::String(format!("{:032x}", owner.uuid())),
+        );
+        let from = api::CommandArgument::new(
+            "from".into(),
+            api::CommandArgumentValue::BlockPos([0, 64, 0]),
+        );
+        let to =
+            api::CommandArgument::new("to".into(), api::CommandArgumentValue::BlockPos([1, 64, 1]));
+        let lootr = Lootr::default();
+
+        for permission in [api::PermissionLevel::All, api::PermissionLevel::Moderators] {
+            for (action, arguments) in [
+                ("status", vec![pos.clone()]),
+                ("inspect-claim", vec![pos.clone(), uuid.clone()]),
+                ("openers", vec![pos.clone()]),
+                ("openers", vec![pos.clone(), after.clone()]),
+                ("reset-uuid", vec![pos.clone(), uuid.clone()]),
+                ("reset-player", vec![pos.clone(), target.clone()]),
+                ("reset-all", vec![pos.clone()]),
+                ("prepare", vec![pos.clone()]),
+                ("inspect-area", vec![from.clone(), to.clone()]),
+                ("prepare-area", vec![from.clone(), to.clone()]),
+                ("schedule-refresh", vec![pos.clone()]),
+                ("schedule-decay", vec![pos.clone()]),
+                ("decay", vec![pos.clone()]),
+            ] {
+                let command = api::CommandInvocation::new(
+                    vec!["lootr".into(), action.into()],
+                    arguments,
+                    dimension,
+                    [0.0, 64.0, 0.0],
+                );
+                let result = lootr.run_mod_command(
+                    &mut host,
+                    &mut api::RunModCommandEvent {
+                        source: &api::CommandSource::Player { player, permission },
+                        command: &command,
+                        cancelled: false,
+                    },
+                );
+                assert!(matches!(result, Flow::Cancel));
+                assert_eq!(
+                    host.commands.feedback.pop(),
+                    Some(Text::literal("Lootr commands require operator level 2.")),
+                    "{action}"
+                );
+            }
+        }
+        assert!(host.messages.broadcast_lines().is_empty());
+    }
+
+    #[test]
+    fn area_bounds_are_inclusive_reversible_and_safe_at_coordinate_limits() {
+        let mut visited = Vec::new();
+        InspectArea::new([0, 65, 1], [-1, 64, 0])
+            .unwrap()
+            .inspect(|pos| {
+                visited.push(pos);
+                AreaCell::Other
+            });
+        assert_eq!(visited.len(), 8);
+        assert_eq!(visited[0], [-1, 64, 0]);
+        assert_eq!(visited[7], [0, 65, 1]);
+        assert!(InspectArea::new([0, 0, 0], [15, 15, 15]).is_some());
+        assert!(InspectArea::new([0, 0, 0], [15, 16, 15]).is_none());
+        assert!(InspectArea::new([i32::MIN; 3], [i32::MAX; 3]).is_none());
+        for corner in [[i32::MIN; 3], [i32::MAX; 3]] {
+            let result = InspectArea::new(corner, corner).unwrap().inspect(|pos| {
+                assert_eq!(pos, corner);
+                AreaCell::Unavailable
+            });
+            assert_eq!(result.unavailable, 1);
+        }
+    }
+
+    #[test]
+    fn area_preview_only_lists_ready_cells_and_caps_output() {
+        let report = InspectArea::new([0, 64, 0], [14, 64, 0])
+            .unwrap()
+            .inspect(|pos| match pos[0] {
+                0 => AreaCell::NotReady,
+                1 => AreaCell::Converted,
+                2 => AreaCell::Other,
+                3 => AreaCell::Unavailable,
+                _ => AreaCell::Ready,
+            });
+        assert_eq!(
+            (
+                report.ready,
+                report.not_ready,
+                report.converted,
+                report.other,
+                report.unavailable
+            ),
+            (11, 1, 1, 1, 1)
+        );
+        assert_eq!(
+            report.candidates,
+            (4..15).map(|x| [x, 64, 0]).collect::<Vec<_>>()
+        );
+        let summary = report.summary("minecraft:overworld");
+        assert!(summary.contains("1 unavailable. No blocks changed."));
+        assert!(summary.contains("Only the first eight are listed."));
+        assert!(!summary.contains("12 64 0"));
+    }
+
+    #[test]
+    fn applying_a_batch_does_not_write_when_any_position_is_unavailable_or_the_plan_is_too_large() {
+        let partial = InspectArea::new([0, 64, 0], [4, 64, 0])
+            .unwrap()
+            .inspect(|[x, _, _]| {
+                if x == 3 {
+                    AreaCell::Unavailable
+                } else {
+                    AreaCell::Ready
+                }
+            });
+        let never = |_| panic!("refused preflight must not attempt a write");
+        assert_eq!(partial.prepare(never), PrepareReport::Unavailable);
+        let big = InspectArea::new([0, 64, 0], [32, 64, 0])
+            .unwrap()
+            .inspect(|_| AreaCell::Ready);
+        assert_eq!(big.ready, 33);
+        assert_eq!(big.candidates.len(), AREA_PREPARE_LIMIT);
+        assert_eq!(big.prepare(never), PrepareReport::TooMany);
+    }
+
+    #[test]
+    fn apply_visits_only_ready_cells_in_order_and_leaves_later_cells_untouched_after_refusal() {
+        let plan = InspectArea::new([6, 64, 0], [0, 64, 0])
+            .unwrap()
+            .inspect(|[x, _, _]| match x {
+                1 => AreaCell::NotReady,
+                3 => AreaCell::Converted,
+                5 => AreaCell::Other,
+                _ => AreaCell::Ready,
+            });
+        let mut writes = Vec::new();
+        let result = plan.prepare(|pos| {
+            writes.push(pos);
+            if pos[0] == 4 {
+                Err("Candidate changed.")
+            } else {
+                Ok(())
+            }
+        });
+        assert_eq!(writes, [[0, 64, 0], [2, 64, 0], [4, 64, 0]]);
+        assert_eq!(
+            result,
+            PrepareReport::Stopped {
+                prepared: 2,
+                at: [4, 64, 0],
+                reason: "Candidate changed."
+            }
+        );
+        assert!(
+            result
+                .summary("minecraft:overworld", &plan)
+                .contains("2 of 4 candidates")
+        );
+        assert_eq!(plan.prepare(|_| Ok(())), PrepareReport::Complete(4));
+        let empty = InspectArea::new([0, 64, 0], [0, 64, 0])
+            .unwrap()
+            .inspect(|_| AreaCell::Converted);
+        assert_eq!(
+            empty.prepare(|_| panic!("nothing pending")),
+            PrepareReport::Complete(0)
+        );
+    }
+
+    #[test]
+    fn claim_status_is_read_only_and_distinguishes_an_empty_claim_from_absence() {
+        let mut data = api::Compound::new();
+        let host = FakeHost::new();
+        storage::set_inventory(&host, &mut data, 1, &[]).unwrap();
+        // A saved marker can be inspected without decoding any private slots.
+        data.insert(
+            "lootr_player_00000000000000000000000000000002".into(),
+            Tag::Int(7),
+        );
+        let before = data.clone();
+
+        for uuid in [1, 2] {
+            assert_eq!(
+                claim_status(&data, uuid),
+                "That UUID has a saved Lootr claim."
+            );
+        }
+        assert_eq!(
+            claim_status(&data, 3),
+            "That UUID does not have a saved Lootr claim."
+        );
+        assert_eq!(data, before);
+    }
+
+    #[test]
+    fn prepare_only_targets_single_plain_vanilla_containers() {
+        for (source, pairing, target) in [
+            ("minecraft:chest", Some("single"), CHEST),
+            ("minecraft:trapped_chest", Some("single"), TRAPPED_CHEST),
+            ("minecraft:barrel", None, BARREL),
+            ("minecraft:shulker_box", None, SHULKER),
+        ] {
+            assert_eq!(prepare_target(source, pairing), Ok(target));
+        }
+        for (source, pairing) in [
+            ("minecraft:chest", Some("left")),
+            ("minecraft:trapped_chest", Some("right")),
+            ("minecraft:chest", None),
+            ("minecraft:red_shulker_box", None),
+            ("minecraft:hopper", None),
+            (CHEST, Some("single")),
+        ] {
+            assert!(prepare_target(source, pairing).is_err(), "{source}");
+        }
+    }
+
+    #[test]
+    fn prepare_requires_pending_table_and_refuses_shared_or_unpreserved_data() {
+        let table = "lootr_qa:chests/sample";
+        let dimension = "minecraft:overworld";
+        let stock = Settings::default();
+        let mut data = api::Compound::from([
+            ("LootTable".into(), Tag::String(table.into())),
+            ("LootTableSeed".into(), Tag::Long(-1234567890123)),
+            ("Items".into(), Tag::List(vec![])),
+            ("components".into(), Tag::Compound(api::Compound::new())),
+            ("keepPacked".into(), Tag::Byte(0)),
+        ]);
+        assert_eq!(validate_prepare_data(&data, dimension, &stock), Ok(()));
+        let filtered = Settings::parse(&format!("loot_table_blacklist = {table}")).unwrap();
+        assert!(validate_prepare_data(&data, dimension, &filtered).is_err());
+        let disabled = Settings::parse("disable_conversion = true").unwrap();
+        assert!(validate_prepare_data(&data, dimension, &disabled).is_err());
+
+        for (key, value) in [
+            (
+                "Items",
+                Tag::List(vec![Tag::Compound(api::Compound::new())]),
+            ),
+            ("Items", Tag::Int(0)),
+            ("lock", Tag::Compound(api::Compound::new())),
+            ("Lock", Tag::String("key".into())),
+            ("CustomName", Tag::String("Keep this".into())),
+            ("LootTableSeed", Tag::Int(-99)),
+            ("keepPacked", Tag::Byte(1)),
+            (
+                "components",
+                Tag::Compound(api::Compound::from([(
+                    "minecraft:custom_data".into(),
+                    Tag::Compound(api::Compound::new()),
+                )])),
+            ),
+            (
+                "lootr_player_00000000000000000000000000000001",
+                Tag::Compound(api::Compound::new()),
+            ),
+        ] {
+            let mut changed = data.clone();
+            changed.insert(key.into(), value);
+            let before = changed.clone();
+            assert!(
+                validate_prepare_data(&changed, dimension, &stock).is_err(),
+                "{key}"
+            );
+            assert_eq!(changed, before);
+        }
+        data.remove(&"LootTable".into());
+        assert!(validate_prepare_data(&data, dimension, &stock).is_err());
     }
 
     #[test]

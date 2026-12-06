@@ -304,6 +304,54 @@ fn staging_world(inventories: Vec<Tag>, entity: Tag) -> Scratch {
     world
 }
 
+fn extend_owner_record(owner: &mut Tag) {
+    let Tag::Compound(fields) = owner else {
+        unreachable!();
+    };
+    // Even with a valid UUID and known chest, a field at the owner layer
+    // may contain claims that this exporter does not know how to represent.
+    assert!(
+        fields
+            .insert("alternateInventory".into(), text("private test sentinel"))
+            .is_none()
+    );
+}
+
+fn assert_extended_owner_refused(source: &Path, dest: &Path) {
+    let bytes = |path: &Path| {
+        let mut files = BTreeMap::new();
+        fixture_files(path, path, &mut files);
+        files
+    };
+    let source_before = bytes(source);
+    let dest_before = bytes(dest);
+    let scratch = Scratch::new();
+    let bundle = scratch.0.join("refused.lootr-stage");
+    let overlay = scratch.0.join("refused-overlay");
+    let mut report = Vec::new();
+    assert!(!audit(source, &mut report).unwrap());
+    assert!(!stage_claims(source, &bundle, &mut report).unwrap());
+    assert!(!build_region_overlay(source, dest, &overlay, &mut report).unwrap());
+    let report = String::from_utf8(report).unwrap();
+    assert!(report.contains("unsupported private owner record"));
+    assert!(!report.contains("private test sentinel"));
+    assert!(!report.contains("alternateInventory"));
+    assert!(!bundle.exists() && !overlay.exists());
+    assert_eq!(bytes(source), source_before);
+    assert_eq!(bytes(dest), dest_before);
+}
+
+#[test]
+fn unknown_owner_record_never_produces_a_partial_export() {
+    let holder = block("lootr:lootr_chest", ID, SEED);
+    let mut stocked = inventory(22, Some(vec![item(7)]));
+    extend_owner_record(&mut stocked);
+    let world = staging_world(vec![inventory(11, None), stocked], holder.clone());
+    let dest = upgraded_world(vec![holder], 1230);
+    copy_java_sidecars(&world.0, &dest.0);
+    assert_extended_owner_refused(&world.0, &dest.0);
+}
+
 fn entity_chunk(position: [i32; 2], rows: Vec<Tag>) -> Tag {
     Tag::compound([
         ("DataVersion", Tag::Int(VERSION)),
@@ -2156,6 +2204,39 @@ fn upstream_java_gametest_then_lootr_overlay() {
     assert_eq!(completed, Ok(true), "{}", String::from_utf8_lossy(&report));
     assert_eq!(overlay_manifest::verify(&upgraded.0, &output), Ok(1));
 
+    let (source_region, source_index) = region::address(dimension, pos).unwrap();
+    let mut orphan_chunk = region::Region::open(&source, &source.join(&source_region))
+        .unwrap()
+        .chunk_version(source_index, VERSION)
+        .unwrap();
+    let holder_id = uuid(block_entity(&orphan_chunk, pos).unwrap().get("LootrId")).unwrap();
+    let sidecar = PathBuf::from(format!("data/lootr/{}.dat", uuid_key(holder_id)));
+    let mut extended = read_nbt(MultiGzDecoder::new(before[&sidecar].as_slice())).unwrap();
+    let Some(Tag::List(owners)) = extended
+        .get_mut("data")
+        .and_then(|data| data.get_mut("inventories"))
+    else {
+        panic!("expected a Java Lootr owner list");
+    };
+    assert_eq!(owners.len(), 2);
+    extend_owner_record(&mut owners[1]);
+    let extended_source = Scratch::new();
+    let extended_dest = Scratch::new();
+    for (copy, original) in [(&extended_source.0, &before), (&extended_dest.0, &fixed)] {
+        for (name, bytes) in original {
+            let file = copy.join(name);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, bytes).unwrap();
+        }
+        // Identical altered sidecars prove the owner-schema check refused
+        // the overlay, not just the source/upgrade fingerprint check.
+        gzip(&copy.join(&sidecar), extended.clone());
+    }
+    assert_extended_owner_refused(&extended_source.0, &extended_dest.0);
+    println!(
+        "A separate Java-written two-owner fixture with an extra owner field blocked both exports."
+    );
+
     // Leave the real source and checked destination alone. In a scratch
     // copy, use Java-written packed terrain from the genuine holder's chunk
     // but omit the block-entity list in an extra nested dimension region.
@@ -2165,11 +2246,6 @@ fn upstream_java_gametest_then_lootr_overlay() {
         fs::create_dir_all(dest.parent().unwrap()).unwrap();
         fs::write(dest, bytes).unwrap();
     }
-    let (source_region, source_index) = region::address(dimension, pos).unwrap();
-    let mut orphan_chunk = region::Region::open(&source, &source.join(&source_region))
-        .unwrap()
-        .chunk_version(source_index, VERSION)
-        .unwrap();
     let Tag::Compound(fields) = &mut orphan_chunk else {
         unreachable!()
     };

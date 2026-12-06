@@ -29,6 +29,9 @@ inventory contents.
   section palette selects the same kind of Lootr block at that exact
   position. A private inventory with no remaining stacks still counts as
   an existing claim.
+- The owner record itself must use upstream Lootr's `uuid` and `chest`
+  fields only. An extension beside those fields is refused before any
+  staging or overlay write. The report does not print the field or its value.
 - `BLOCKED` means the input is missing, malformed, already has a Horizon
   Lootr payload, or uses an unsupported format. Do not discard such a
   container or re-create its loot from the table.
@@ -487,6 +490,12 @@ extra nested region containing the original Java chunk's packed states but
 omits its block-entity list. The otherwise identical copy must refuse both
 outputs even though the real Overworld claim still matches. The test checks
 the exact orphaned location and that no input bytes changed.
+
+The normal GameTest also checks a separate copy of the authentic two-owner
+sidecar with one unsupported owner field added. Both the Java and upgraded
+copies carry identical sidecars, so the owner schema check must refuse
+before either export. The unmodified fixture still migrates, and none
+of the input copies is changed by either test.
 
 ### Optional upstream timer fixture
 

@@ -128,6 +128,18 @@ fn inspect_inventories(data: &Tag) -> Result<[usize; 3]> {
     let mut owners = BTreeSet::new();
     let (mut empty, mut stacks) = (0, 0);
     for row in list(data, "inventories")? {
+        // The pinned LootrSavedData writer records only the owner UUID and
+        // its chest here. An extension at this layer could carry other
+        // private items or ownership semantics and must never be stripped.
+        let Tag::Compound(fields) = row else {
+            return Err("unsupported private owner record".into());
+        };
+        if fields
+            .keys()
+            .any(|key| !matches!(key.to_string().as_deref(), Ok("uuid" | "chest")))
+        {
+            return Err("unsupported private owner record".into());
+        }
         if !owners.insert(uuid(row.get("uuid"))?) {
             return Err("duplicate private claim UUID".into());
         }

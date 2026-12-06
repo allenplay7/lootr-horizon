@@ -9,3 +9,182 @@ Use the package under test on the pinned Horizon build in a **new disposable wor
 5. On a filled ordinary chest, both commands should reject the target and leave its stored items alone. Restart with both durations set to zero. On a newly converted chest the schedule commands should report that they are disabled, with no stored deadline or change to its claim. The existing `/lootr decay <pos>` should still remove that chest immediately.
 
 In integrated single-player, use the control socket to submit commands while the menu is open. On a dedicated test server, a second operator or the console can issue those commands instead.
+
+## Select which containers start timers
+
+The selectors apply to **new automatic deadlines** on private open.
+Both `refresh_all` and `decay_all` default to `true` to preserve behavior
+on existing Horizon configurations. With `false`, a matching dimension,
+exact table ID, or table namespace is enough. Empty lists match nothing.
+The tick duration must still be positive. Pending deadlines are not removed
+or rewritten by changing the selectors. Explicit operator schedule commands
+continue to work on any converted holder with the relevant duration enabled.
+
+Use the `lootr_qa` data pack and two Survival players in a new disposable
+pinned Horizon instance. Copy this configuration into that instance only:
+
+```ini
+refresh_ticks = 60
+refresh_all = false
+refresh_loot_tables = lootr_qa:chests/sample
+decay_ticks = 120
+decay_all = false
+decay_dimensions = minecraft:the_nether
+```
+
+1. In the Overworld, place a pending chest with `lootr_qa:chests/sample`
+   and one with `lootr_qa:chests/overflow`. Put the overflow table in a
+   Nether chest too. Use different signed seeds and keep one ordinary
+   vanilla barrel stocked with a diamond as the shared-storage control.
+   Before opening, all three pending chests must have no Lootr timers.
+2. Freeze world time at the fixture points. Open each as both players and
+   record `/lootr status <pos>` and the signed seed. Only the Overworld sample
+   starts a refresh. Only the Nether overflow chest starts a decay. The
+   Overworld overflow chest still converts, but has no automatic deadline.
+   Both players should see independent loot, never each other's withdrawals.
+3. Stop the host before any deadline. Narrow the refresh selector by clearing
+   `refresh_loot_tables` and restart with the same fixture, profiles and
+   remaining settings. Check that the existing refresh and decay deadlines
+   match the previous values. Advance time past both deadlines. The original
+   selected claims refresh once and remain separate. Opening that chest
+   again does not start a second automatic timer under the narrowed policy.
+   The Nether chest disappears and drops no private items. The unselected
+   Overworld overflow chest and ordinary barrel stay unchanged.
+4. Schedule a refresh explicitly on the unselected Overworld overflow chest.
+   It should get one deadline without changing either claim or ordinary
+   storage. After expiry, stop and restart before reopening those claims.
+   Check one new claim per owner, no repeated refill within one claim, no
+   unexpected loose items, and the same one shared diamond.
+
+For a separate namespace control, start a fresh disposable copy with
+`refresh_loot_tables` empty and `refresh_modids = lootr_qa`. Both Overworld
+tables now start refresh despite having different IDs. Setting `refresh_all`
+back to `true` restores the existing global behavior. None of these cases
+uses a structure tag or infers structure membership from a nearby start.
+
+## Start an eligible refresh from a loaded tick
+
+Run this on the pinned Horizon build with the [fixture data pack](../tests/fixtures/custom-loot-pack)
+in a new disposable LAN world. Use the same two Survival profiles throughout.
+This is the opt-in Horizon equivalent of [Lootr's provider tick starting refresh](https://github.com/LootrMinecraft/Lootr/blob/fef3d548482ce08ba43fa9acaeaac71bc842e9ed/common/src/main/java/noobanidus/mods/lootr/common/impl/DefaultLootrAPIImpl.java#L155-L193).
+
+1. With both durations zero, open one pending `lootr_qa:chests/sample` chest
+   and one `lootr_qa:chests/overflow` chest as both players. Keep the host's
+   sample emerald in the private menu and let the guest remove theirs. Prepare
+   a second unopened sample chest with `/lootr prepare <pos>`. Use different
+   signed seeds and keep a shared diamond in an ordinary vanilla barrel as a
+   control. For save-upgrade coverage, create only the two claimed holders in
+   a disposable v0.4.3 instance. Stop it and install the candidate with both
+   durations still zero, then use its `prepare` command for the unopened
+   control. Keep the original fixture profiles.
+2. Set `refresh_ticks = 240`, `refresh_all = false` and
+   `refresh_loot_tables = lootr_qa:chests/sample` while leaving
+   `start_refresh_while_ticking` at its default. Let config reload, then tick
+   the world. With nobody opening a new menu, no deadline should appear.
+3. Freeze ticking and enable `start_refresh_while_ticking = true`. Once the
+   config has reloaded, advance through the first loaded block-entity tick.
+   Check `/lootr status <pos>` without reopening either chest. Only the
+   previously claimed sample should have a refresh deadline. Its two claims
+   and any active menu should be unchanged. The unselected and unopened
+   holders should still have no deadline, as should the ordinary barrel.
+4. Save and stop the host before the deadline. Restart with the same save,
+   profiles and package, and confirm the saved deadline did not move. Open
+   the host's stocked private menu without withdrawing anything. At the
+   deadline, check that both private claims clear, the host's menu closes,
+   no items drop and the signed table seed is unchanged. Advance at least
+   another 240 ticks without opening the chest. It must not start a new timer
+   while there are no claims. The other holders and shared diamond must be
+   unchanged.
+5. Turn off the background option but leave the duration and selector on.
+   After expiry and a restart, open the selected chest as both players.
+   Verify one new emerald per player,
+   no repeated refill within a claim, and that taking one emerald does not
+   change the other player's inventory. Check that normal open-time scheduling
+   still arms a refresh. Keep all test items within this disposable save.
+
+For the active-menu checks, use a second operator or a control socket to
+drive config reload and ticks. A unit test additionally covers a staged but
+unconfirmed claim and rejects unknown saved slot and timer layouts without
+writing a deadline.
+
+## Preserve unknown claim layouts at refresh expiry
+
+Use a new disposable LAN world on the pinned host. Disable decay and the
+background start option. Keep refresh enabled with a long enough deadline
+to prepare the fixture, then freeze ticking. Use the one-emerald sample
+table above. Let the host keep a stocked private claim and let the guest
+spend theirs. Keep a diamond in an ordinary vanilla barrel as a shared
+control. Never introduce synthetic data into a real save.
+
+1. With both private menus closed, copy their saved NBT and the signed seed.
+   Use the [unknown slot](QA-PRIVATE-OVERFLOW.md#refuse-an-unrecognized-slot-without-changing-the-save)
+   setup on just the host's claim. Confirm the synthetic data reads back.
+   Set a deadline with `/lootr schedule-refresh <pos>`. Record it and the
+   number of loose items. In a separate copy, repeat using the
+   [ambiguous owner spelling](QA-PRIVATE-OVERFLOW.md#refuse-two-spellings-of-the-same-saved-owner)
+   setup instead.
+2. Reopen the guest's spent claim and keep that menu open through expiry.
+   The menu must stay open and depleted. Both saved claims, the original
+   deadline, the generation and the seed must stay unchanged. Reopen as the
+   guest after expiry and check they get neither a new item nor a refresh
+   completion notice. The host's unreadable claim must not open or reroll.
+3. Save and fully restart with the data still present and the deadline
+   overdue. Repeat both private open checks and confirm the shared barrel
+   and loose item count are unchanged.
+4. Remove only the synthetic slot or restore only the canonical spelling in
+   the disposable fixture. Advance a tick without rescheduling. The same
+   deadline must now clear both claims once, close the guest's active menu,
+   and preserve the table, seed and shared barrel without dropping anything.
+   Stop and restart before reclaiming. Both players should receive exactly
+   one new emerald on the next open, independently. Repeat opens must not
+   refill either spent claim.
+
+### Preserve a claim when its item is not registered
+
+Use a separate copy of the LAN fixture. With both menus closed, use the
+operator's block-data command to replace only the stocked fixture slot's
+`id` with `"fixture:old_relic"`, an item ID not registered in the test
+instance. Keep its count and the original emerald slot snapshot. For example,
+after substituting the fixture holder's position, owner key and slot:
+
+```text
+/data modify block <pos> lootr_player_<owner>."<slot>".id set value "fixture:old_relic"
+```
+
+Run the same expiry and restart checks above. Require the synthetic ID to
+read back unchanged after the overdue tick and process restart. The guest
+must keep their spent claim and receive no completion notice. The ordinary
+diamond stays shared. Restore only the original ID in this disposable save,
+without moving the deadline, and verify both claims refresh once with no
+loose items or repeated refill. A Rust regression additionally models
+restoring the item's registry entry at process start without editing the
+saved slot. It also covers a registered item whose damage component cannot
+be decoded.
+
+### Expire a refresh from a player action while another menu is open
+
+Use a new disposable LAN world with two Survival profiles, the one-emerald
+sample table, a Lootr trapped chest wired to adjacent dust, and an ordinary
+barrel holding a shared diamond. Enable refresh with a long delay and
+disable decay. Create both claims, leave the host's emerald in its private
+slot, and let the guest spend theirs. Record the signed seed and item counts.
+
+1. Open both menus so the dust reads 2. In the frozen disposable world,
+   set only `lootr_refresh_at` to a past game tick using an operator control
+   socket or console. Read back that the deadline is overdue **and the
+   old claims are still there**. If either claim has already expired, the
+   block-entity tick got there first and this is not an interaction test.
+2. Click a private slot in the host's stale menu before ticking resumes.
+   The expired inventory must not transfer its item. Both old menus close,
+   both claims clear, and the dust returns to zero. The shared diamond and
+   loose item count stay unchanged.
+3. In a fresh copy, leave just the host's menu open when setting the
+   overdue deadline. Have the guest open the chest to process expiry.
+   The host's old window closes, the guest's **new** private window remains
+   open, and the dust settles at 1. The guest sees one fresh emerald but
+   none from the previous claim. Closing the guest's window drops power
+   to zero.
+4. Save and fully restart before claiming again as the host. Verify both
+   owners can take one item from the new generation, with no further
+   refill on repeated opens, and that the ordinary barrel and signed
+   seed are unchanged.

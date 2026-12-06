@@ -1,12 +1,22 @@
-use crate::api::{Compound, Identifier, Tag};
+use crate::api::{Compound, Host, Identifier, Tag};
 use std::collections::HashSet;
 use std::sync::Arc;
 
 pub const CONFIG_FILE: &str = "lootr-server.conf";
 pub const DEFAULT_CONFIG: &str = "# Durations in server ticks. Zero disables the timer.
-# A timer starts when the container is first opened.
+# A timer starts when the container is first opened unless opted into a tick start.
 refresh_ticks = 0
+start_refresh_while_ticking = false
 decay_ticks = 0
+# Keep global behavior unless an operator opts into a selective timer.
+refresh_all = true
+refresh_dimensions =
+refresh_loot_tables =
+refresh_modids =
+decay_all = true
+decay_dimensions =
+decay_loot_tables =
+decay_modids =
 # Notify the opener about a timer this many ticks away. Zero disables notices.
 timer_notify_ticks = 600
 # Upstream Lootr powers a comparator on a private container by default.
@@ -30,11 +40,57 @@ const COMPARATOR_POWER: &str = "lootr_comparator_power";
 #[derive(Clone)]
 pub struct Settings {
     refresh_ticks: i64,
+    start_refresh_while_ticking: bool,
     decay_ticks: i64,
     timer_notify_ticks: i64,
     power_comparators: bool,
     conversion_enabled: bool,
     conversion: Arc<ConversionPolicy>,
+    refresh_scope: Arc<TimerScope>,
+    decay_scope: Arc<TimerScope>,
+}
+
+#[derive(Clone)]
+struct TimerScope {
+    all: bool,
+    dimensions: HashSet<String>,
+    tables: HashSet<String>,
+    namespaces: HashSet<String>,
+}
+
+impl Default for TimerScope {
+    fn default() -> Self {
+        Self {
+            all: true,
+            dimensions: HashSet::new(),
+            tables: HashSet::new(),
+            namespaces: HashSet::new(),
+        }
+    }
+}
+
+impl TimerScope {
+    fn parse_field(&mut self, field: &str, value: &str) -> Option<()> {
+        match field {
+            "all" => self.all = value.parse().ok()?,
+            "dimensions" => self.dimensions = parse_list(value, false)?,
+            "loot_tables" => self.tables = parse_list(value, false)?,
+            "modids" => self.namespaces = parse_list(value, true)?,
+            _ => return None,
+        }
+        Some(())
+    }
+
+    fn allows(&self, dimension: &str, data: &Compound) -> bool {
+        self.all
+            || self.dimensions.contains(dimension)
+            || crate::storage::table(data, crate::storage::TABLE).is_some_and(|table| {
+                self.tables.contains(&table)
+                    || table
+                        .split_once(':')
+                        .is_some_and(|(namespace, _)| self.namespaces.contains(namespace))
+            })
+    }
 }
 
 #[derive(Clone, Default)]
@@ -52,17 +108,21 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             refresh_ticks: 0,
+            start_refresh_while_ticking: false,
             decay_ticks: 0,
             timer_notify_ticks: 600,
             power_comparators: true,
             conversion_enabled: true,
             conversion: Arc::new(ConversionPolicy::default()),
+            refresh_scope: Arc::default(),
+            decay_scope: Arc::default(),
         }
     }
 }
 
 pub enum Visit {
     Ready,
+    Scheduled,
     Changed,
     Decayed,
 }
@@ -104,6 +164,9 @@ impl Settings {
             let value = value.trim();
             match key {
                 "refresh_ticks" => settings.refresh_ticks = i64::from(value.parse::<u32>().ok()?),
+                "start_refresh_while_ticking" => {
+                    settings.start_refresh_while_ticking = value.parse().ok()?
+                }
                 "decay_ticks" => settings.decay_ticks = i64::from(value.parse::<u32>().ok()?),
                 "timer_notify_ticks" => {
                     settings.timer_notify_ticks = i64::from(value.parse::<u32>().ok()?);
@@ -150,6 +213,12 @@ impl Settings {
                     Arc::make_mut(&mut settings.conversion).loot_table_forced_whitelist =
                         parse_list(value, false)?;
                 }
+                key if key.starts_with("refresh_") => {
+                    Arc::make_mut(&mut settings.refresh_scope).parse_field(&key[8..], value)?;
+                }
+                key if key.starts_with("decay_") => {
+                    Arc::make_mut(&mut settings.decay_scope).parse_field(&key[6..], value)?;
+                }
                 _ => return None,
             }
         }
@@ -182,26 +251,60 @@ impl Settings {
         (ticks > 0).then(|| set_deadline(data, field, now, ticks))
     }
 
-    pub fn visit(&self, data: &mut Compound, now: i64, start: bool) -> Visit {
+    pub fn visit_tick(
+        &self,
+        host: &dyn Host,
+        data: &mut Compound,
+        now: i64,
+        dimension: &str,
+    ) -> Visit {
+        let outcome = self.visit(host, data, now, None);
+        if !matches!(outcome, Visit::Ready)
+            || !self.start_refresh_while_ticking
+            || self.refresh_ticks == 0
+            || data.contains_key(&REFRESH_AT.into())
+            || crate::storage::table(data, crate::storage::TABLE).is_none()
+            || !self.refresh_scope.allows(dimension, data)
+            || !crate::storage::can_start_tick_refresh(host, data)
+        {
+            return outcome;
+        }
+        set_deadline(data, REFRESH_AT, now, self.refresh_ticks);
+        Visit::Scheduled
+    }
+
+    pub fn visit(
+        &self,
+        host: &dyn Host,
+        data: &mut Compound,
+        now: i64,
+        opening: Option<&str>,
+    ) -> Visit {
         let decay_at = read_tick(data, DECAY_AT);
         if self.decay_ticks > 0 && decay_at.is_some_and(|at| now >= at) {
             return Visit::Decayed;
         }
 
         let refresh_at = read_tick(data, REFRESH_AT);
-        let refreshed = self.refresh_ticks > 0 && refresh_at.is_some_and(|at| now >= at);
+        let refreshed = self.refresh_ticks > 0
+            && refresh_at.is_some_and(|at| now >= at)
+            && crate::storage::try_refresh_inventories(host, data);
         let mut changed = refreshed;
         if refreshed {
-            crate::storage::clear_inventories(data);
-            let next = generation(data).wrapping_add(1);
-            data.insert(GENERATION.into(), Tag::Long(next));
+            advance_generation(data);
             data.remove(&REFRESH_AT.into());
         }
-        if start && self.decay_ticks > 0 && decay_at.is_none() {
+        if self.decay_ticks > 0
+            && decay_at.is_none()
+            && opening.is_some_and(|dimension| self.decay_scope.allows(dimension, data))
+        {
             set_deadline(data, DECAY_AT, now, self.decay_ticks);
             changed = true;
         }
-        if start && self.refresh_ticks > 0 && (refresh_at.is_none() || refreshed) {
+        if self.refresh_ticks > 0
+            && (refresh_at.is_none() || refreshed)
+            && opening.is_some_and(|dimension| self.refresh_scope.allows(dimension, data))
+        {
             set_deadline(data, REFRESH_AT, now, self.refresh_ticks);
             changed = true;
         }
@@ -215,16 +318,23 @@ impl Settings {
     /// Apply the same lifecycle as any other opening, then derive feedback
     /// from the actual transition. Tick and inventory-click paths do not
     /// generate notices or send anything to bystanders.
-    pub fn visit_opening(&self, data: &mut Compound, now: i64) -> (Visit, Option<TimerNotice>) {
+    pub fn visit_opening(
+        &self,
+        host: &dyn Host,
+        data: &mut Compound,
+        now: i64,
+        dimension: &str,
+    ) -> (Visit, Option<TimerNotice>) {
         if self.timer_notify_ticks == 0 {
-            return (self.visit(data, now, true), None);
+            return (self.visit(host, data, now, Some(dimension)), None);
         }
         let (refresh_before, decay_before) = deadlines(data);
-        let visit = self.visit(data, now, true);
+        let prior_generation = generation(data);
+        let visit = self.visit(host, data, now, Some(dimension));
         if matches!(visit, Visit::Decayed) {
             return (visit, Some(TimerNotice::Complete(Timer::Decay)));
         }
-        if self.refresh_ticks > 0 && refresh_before.is_some_and(|at| at <= now) {
+        if generation(data) != prior_generation {
             return (visit, Some(TimerNotice::Complete(Timer::Refresh)));
         }
         let (refresh_after, decay_after) = deadlines(data);
@@ -335,6 +445,415 @@ fn set_deadline(data: &mut Compound, field: &str, now: i64, ticks: i64) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::testing::FakeHost;
+
+    fn timer_holder(table: &str) -> Compound {
+        Compound::from([(crate::storage::TABLE.into(), Tag::String(table.into()))])
+    }
+
+    #[test]
+    fn background_refresh_is_an_explicit_compatible_option() {
+        assert!(Settings::parse("refresh_ticks=30\nstart_refresh_while_ticking=true").is_some());
+        assert!(Settings::parse("start_refresh_while_ticking=maybe").is_none());
+        assert!(
+            Settings::parse("start_refresh_while_ticking=true\nstart_refresh_while_ticking=false")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn a_missing_mod_item_cannot_be_erased_by_an_expired_refresh() {
+        use crate::{api::prelude::ItemsHost, storage};
+        let mut host = FakeHost::new();
+        let emerald = Identifier::parse("minecraft:emerald").unwrap();
+        let absent = Identifier::parse("fixture:old_relic").unwrap();
+        host.registries.resolve_items([emerald.clone()]).unwrap();
+        let settings =
+            Settings::parse("refresh_ticks=20\nstart_refresh_while_ticking=true").unwrap();
+        let world = "minecraft:overworld";
+        let mut data = timer_holder("lootr_qa:chests/sample");
+        let stack = crate::api::ItemStack::of(host.item_key(&emerald).unwrap());
+        storage::set_inventory(&host, &mut data, 1, &[Some(stack.clone())]).unwrap();
+        data.insert(
+            "lootr_player_00000000000000000000000000000002".into(),
+            Tag::Compound(
+                [(
+                    "0".into(),
+                    Tag::Compound(
+                        [
+                            ("id".into(), Tag::String("fixture:old_relic".into())),
+                            ("count".into(), Tag::Int(1)),
+                        ]
+                        .into(),
+                    ),
+                )]
+                .into(),
+            ),
+        );
+        data.insert("lootr_table_seed".into(), Tag::Long(-555));
+        storage::validate_inventory_layout(&data, 2).unwrap();
+        assert!(storage::read_inventory(&host, &data, 2).is_err());
+        let before_scheduling = data.clone();
+        assert!(matches!(
+            settings.visit_tick(&host, &mut data, 99, world),
+            Visit::Ready
+        ));
+        assert_eq!(data, before_scheduling);
+        assert_eq!(settings.schedule(&mut data, Timer::Refresh, 100), Some(120));
+        let original = data.clone();
+        assert!(matches!(
+            settings.visit_tick(&host, &mut data, 120, world),
+            Visit::Ready
+        ));
+        let (visit, notice) = settings.visit_opening(&host, &mut data, 121, world);
+        assert!(matches!(visit, Visit::Ready));
+        assert_eq!(notice, None);
+        assert_eq!(data, original);
+        assert_eq!(
+            storage::read_inventory(&host, &data, 1).unwrap()[0],
+            Some(stack)
+        );
+
+        // A new thread gives the pinned FakeHost a fresh immutable registry,
+        // modeling a restart with the item's mod restored and the same NBT.
+        std::thread::spawn(move || {
+            let mut host = FakeHost::new();
+            host.registries.resolve_items([emerald, absent]).unwrap();
+            assert!(storage::read_inventory(&host, &data, 2).unwrap()[0].is_some());
+            assert!(matches!(
+                settings.visit_tick(&host, &mut data, 122, world),
+                Visit::Changed
+            ));
+            assert_eq!(deadlines(&data), (None, None));
+            assert_eq!(generation(&data), 1);
+            assert_eq!(data.get(&"lootr_table_seed".into()), Some(&Tag::Long(-555)));
+            assert!(!storage::has_inventory(&data, 1));
+            assert!(!storage::has_inventory(&data, 2));
+        })
+        .join()
+        .unwrap();
+    }
+
+    #[test]
+    fn due_refresh_preserves_every_claim_if_one_saved_layout_is_unsupported() {
+        use crate::storage;
+        let mut host = FakeHost::new();
+        host.registries
+            .resolve_items([Identifier::parse("minecraft:emerald").unwrap()])
+            .unwrap();
+        let world = "minecraft:overworld";
+        let settings =
+            Settings::parse("refresh_ticks=20\nstart_refresh_while_ticking=true").unwrap();
+        let mut valid = timer_holder("lootr_qa:chests/sample");
+        storage::set_inventory(&host, &mut valid, 1, &[]).unwrap();
+        storage::set_inventory(&host, &mut valid, 2, &[]).unwrap();
+        storage::prepare_open_history(&mut valid, 1, true);
+        valid.insert("lootr_table_seed".into(), Tag::Long(-555));
+        valid.insert(GENERATION.into(), Tag::Long(7));
+        assert_eq!(
+            settings.schedule(&mut valid, Timer::Refresh, 100),
+            Some(120)
+        );
+        for (name, bad) in [
+            (
+                "lootr_player_00000000000000000000000000000002",
+                Tag::Compound([("27".into(), Tag::Compound(Compound::new()))].into()),
+            ),
+            (
+                "lootr_player_00000000000000000000000000000002",
+                Tag::Compound(
+                    [(
+                        "0".into(),
+                        Tag::Compound(
+                            [("id".into(), Tag::String("minecraft:emerald".into()))].into(),
+                        ),
+                    )]
+                    .into(),
+                ),
+            ),
+            (
+                "lootr_player_00000000000000000000000000000002",
+                Tag::Compound(
+                    [(
+                        "0".into(),
+                        Tag::Compound(
+                            [
+                                ("id".into(), Tag::String("minecraft:emerald".into())),
+                                ("count".into(), Tag::Int(1)),
+                                (
+                                    "components".into(),
+                                    Tag::Compound(
+                                        [("minecraft:damage".into(), Tag::Int(-1))].into(),
+                                    ),
+                                ),
+                            ]
+                            .into(),
+                        ),
+                    )]
+                    .into(),
+                ),
+            ),
+            (
+                "lootr_player_000000000000000000000000000000AB",
+                Tag::Compound(Compound::new()),
+            ),
+            ("lootr_player_future_identity", Tag::Int(1)),
+        ] {
+            let mut data = valid.clone();
+            let original_value = data.insert(name.into(), bad);
+            let before = data.clone();
+            assert!(
+                matches!(
+                    settings.visit_tick(&host, &mut data, 120, world),
+                    Visit::Ready
+                ),
+                "{name}"
+            );
+            assert_eq!(data, before);
+            assert!(matches!(
+                settings.visit(&host, &mut data, 121, None),
+                Visit::Ready
+            ));
+            assert_eq!(data, before);
+            let (visit, notice) = settings.visit_opening(&host, &mut data, 122, world);
+            assert!(matches!(visit, Visit::Ready));
+            assert_eq!(notice, None, "never report a refresh that did not run");
+            assert_eq!(data, before);
+            assert_eq!(
+                storage::read_inventory(&host, &data, 1).unwrap(),
+                vec![None; storage::SLOTS]
+            );
+            match original_value {
+                Some(original) => {
+                    data.insert(name.into(), original);
+                }
+                None => {
+                    data.remove(&name.into());
+                }
+            }
+            assert_eq!(data, valid);
+            assert!(matches!(
+                settings.visit_tick(&host, &mut data, 123, world),
+                Visit::Changed
+            ));
+            assert_eq!(deadlines(&data), (None, None));
+            assert_eq!(generation(&data), 8);
+            assert!(!storage::has_inventory(&data, 1));
+            assert!(!storage::has_inventory(&data, 2));
+            assert_eq!(data.get(&"lootr_table_seed".into()), Some(&Tag::Long(-555)));
+        }
+    }
+
+    #[test]
+    fn tick_start_preserves_two_claims_until_deadline_and_does_not_rearm_an_empty_holder() {
+        use crate::{api::prelude::ItemsHost, storage};
+        let settled = Settings::parse("refresh_ticks=20\ndecay_ticks=200").unwrap();
+        let enabled = Settings::parse(
+            "refresh_ticks=20\ndecay_ticks=200\nstart_refresh_while_ticking=true\n\
+             refresh_all=false\nrefresh_loot_tables=lootr_qa:chests/sample",
+        )
+        .unwrap();
+        let world = "minecraft:overworld";
+        let mut data = timer_holder("lootr_qa:chests/sample");
+        let mut host = FakeHost::new();
+        let item = Identifier::parse("minecraft:emerald").unwrap();
+        host.registries.resolve_items([item.clone()]).unwrap();
+        let stack = crate::api::ItemStack::of(host.item_key(&item).unwrap());
+        storage::set_inventory(&host, &mut data, 1, &[Some(stack)]).unwrap();
+        storage::set_inventory(&host, &mut data, 2, &[]).unwrap();
+        storage::prepare_open_history(&mut data, 2, true);
+        data.insert("lootr_table_seed".into(), Tag::Long(-555));
+        assert_eq!(settled.schedule(&mut data, Timer::Decay, 100), Some(300));
+        let before = data.clone();
+        assert!(matches!(
+            settled.visit_tick(&host, &mut data, 100, world),
+            Visit::Ready
+        ));
+        assert_eq!(data, before);
+        assert!(matches!(
+            enabled.visit_tick(&host, &mut data, 100, world),
+            Visit::Scheduled
+        ));
+        assert_eq!(deadlines(&data), (Some(120), Some(300)));
+        let mut without_deadline = data.clone();
+        assert_eq!(
+            without_deadline.remove(&REFRESH_AT.into()),
+            Some(Tag::Long(120))
+        );
+        assert_eq!(without_deadline, before, "arm only the refresh deadline");
+
+        // Simulate reloading the saved holder under a narrower selector.
+        let narrowed = Settings::parse("refresh_ticks=60\nstart_refresh_while_ticking=true\nrefresh_all=false\ndecay_ticks=200").unwrap();
+        assert!(matches!(
+            narrowed.visit_tick(&host, &mut data, 119, world),
+            Visit::Ready
+        ));
+        assert_eq!(deadlines(&data), (Some(120), Some(300)));
+        assert!(matches!(
+            narrowed.visit_tick(&host, &mut data, 120, world),
+            Visit::Changed
+        ));
+        assert!(!storage::has_inventory(&data, 1));
+        assert!(!storage::has_inventory(&data, 2));
+        assert_eq!(generation(&data), 1);
+        assert_eq!(data.get(&"lootr_table_seed".into()), Some(&Tag::Long(-555)));
+        assert!(matches!(
+            enabled.visit_tick(&host, &mut data, 121, world),
+            Visit::Ready
+        ));
+        assert_eq!(deadlines(&data), (None, Some(300)));
+    }
+
+    #[test]
+    fn tick_start_refuses_unopened_unselected_pending_or_invalid_holders() {
+        use crate::storage;
+        let settings = Settings::parse(
+            "refresh_ticks=20\nstart_refresh_while_ticking=true\nrefresh_all=false\nrefresh_modids=lootr_qa",
+        ).unwrap();
+        let mut selected = timer_holder("lootr_qa:chests/sample");
+        let mut history_only = selected.clone();
+        storage::prepare_open_history(&mut history_only, 1, true);
+        let host = FakeHost::new();
+        storage::set_inventory(&host, &mut selected, 1, &[]).unwrap();
+        let mut pending = selected.clone();
+        storage::set_inventory(&host, &mut pending, 2, &[]).unwrap();
+        assert!(storage::prepare_open_history(&mut pending, 2, false));
+        let mut ambiguous = selected.clone();
+        ambiguous.insert(
+            "lootr_player_000000000000000000000000000000AB".into(),
+            Tag::Compound(Compound::new()),
+        );
+        let mut invalid_slot = selected.clone();
+        invalid_slot.insert(
+            "lootr_player_00000000000000000000000000000001".into(),
+            Tag::Compound([("27".into(), Tag::Compound(Compound::new()))].into()),
+        );
+        let mut excluded = selected.clone();
+        excluded.insert(
+            storage::TABLE.into(),
+            Tag::String("minecraft:chests/simple_dungeon".into()),
+        );
+        let mut unknown_deadline = selected.clone();
+        unknown_deadline.insert(REFRESH_AT.into(), Tag::String("future-format".into()));
+        for mut data in [
+            timer_holder("lootr_qa:chests/sample"),
+            history_only,
+            pending,
+            ambiguous,
+            invalid_slot,
+            excluded,
+            unknown_deadline,
+        ] {
+            let original = data.clone();
+            assert!(matches!(
+                settings.visit_tick(&host, &mut data, 100, "minecraft:overworld"),
+                Visit::Ready
+            ));
+            assert_eq!(data, original);
+        }
+        // Other non-opening callers still only process already-due timers.
+        assert!(matches!(
+            settings.visit(&host, &mut selected, 100, None),
+            Visit::Ready
+        ));
+        assert_eq!(deadlines(&selected), (None, None));
+    }
+
+    #[test]
+    fn automatic_timers_select_the_union_of_dimensions_tables_and_namespaces() {
+        let host = FakeHost::new();
+        let settings = Settings::parse(
+            "refresh_ticks=60\nrefresh_all=false\nrefresh_dimensions=minecraft:the_end\n\
+             refresh_loot_tables=minecraft:chests/simple_dungeon\nrefresh_modids=fixture\n\
+             decay_ticks=90\ndecay_all=false\ndecay_dimensions=minecraft:the_nether",
+        )
+        .unwrap();
+        for (dimension, table, expected) in [
+            ("minecraft:the_end", "example:ordinary", (Some(160), None)),
+            (
+                "minecraft:overworld",
+                "minecraft:chests/simple_dungeon",
+                (Some(160), None),
+            ),
+            (
+                "minecraft:overworld",
+                "fixture:chests/extras",
+                (Some(160), None),
+            ),
+            (
+                "minecraft:the_nether",
+                "example:ordinary",
+                (None, Some(190)),
+            ),
+            (
+                "minecraft:the_nether",
+                "fixture:chests/extras",
+                (Some(160), Some(190)),
+            ),
+            ("minecraft:overworld", "example:ordinary", (None, None)),
+        ] {
+            let mut data = timer_holder(table);
+            assert!(matches!(
+                settings.visit(&host, &mut data, 90, None),
+                Visit::Ready
+            ));
+            assert_eq!(deadlines(&data), (None, None));
+            let (_, notice) = settings.visit_opening(&host, &mut data, 100, dimension);
+            assert_eq!(deadlines(&data), expected, "{dimension} {table}");
+            assert_eq!(notice.is_some(), expected != (None, None));
+        }
+        assert!(Settings::parse(DEFAULT_CONFIG).is_some());
+        for invalid in [
+            "refresh_all=maybe",
+            "decay_dimensions=overworld",
+            "refresh_loot_tables=minecraft:chests/example,",
+            "decay_modids=minecraft:chests/example",
+            "refresh_dimensions=minecraft:overworld\nrefresh_dimensions=minecraft:the_end",
+        ] {
+            assert!(Settings::parse(invalid).is_none(), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn scope_changes_keep_saved_deadlines_and_explicit_operator_schedules() {
+        let host = FakeHost::new();
+        let legacy = Settings::parse("refresh_ticks=10\ndecay_ticks=20").unwrap();
+        let narrowed =
+            Settings::parse("refresh_ticks=10\nrefresh_all=false\ndecay_ticks=20\ndecay_all=false")
+                .unwrap();
+        let mut data = timer_holder("minecraft:chests/simple_dungeon");
+        crate::storage::set_inventory(&crate::api::testing::FakeHost::new(), &mut data, 7, &[])
+            .unwrap();
+        legacy.visit_opening(&host, &mut data, 100, "minecraft:overworld");
+        // Load the old payload unchanged under the narrowed policy.
+        let mut reloaded = data.clone();
+        assert_eq!(deadlines(&reloaded), (Some(110), Some(120)));
+        let (visit, notice) =
+            narrowed.visit_opening(&host, &mut reloaded, 110, "minecraft:overworld");
+        assert!(matches!(visit, Visit::Changed));
+        assert_eq!(notice, Some(TimerNotice::Complete(Timer::Refresh)));
+        assert!(!crate::storage::has_inventory(&reloaded, 7));
+        assert_eq!(deadlines(&reloaded), (None, Some(120)));
+        assert!(matches!(
+            narrowed.visit(&host, &mut reloaded, 120, None),
+            Visit::Decayed
+        ));
+        // Explicit schedules are not subject to the automatic selection.
+        let mut excluded = timer_holder("example:unselected");
+        assert_eq!(
+            narrowed.schedule(&mut excluded, Timer::Refresh, 150),
+            Some(160)
+        );
+        assert_eq!(
+            narrowed.schedule(&mut excluded, Timer::Decay, 150),
+            Some(170)
+        );
+        assert!(matches!(
+            narrowed.visit(&host, &mut excluded, 160, None),
+            Visit::Changed
+        ));
+        assert_eq!(deadlines(&excluded), (None, Some(170)));
+    }
 
     #[test]
     fn comparator_refresh_only_marks_added_or_changed_power() {
@@ -355,6 +874,7 @@ mod tests {
 
     #[test]
     fn operator_schedules_replace_only_the_selected_deadline() {
+        let host = FakeHost::new();
         let settings = Settings::parse("refresh_ticks = 10\ndecay_ticks = 20").unwrap();
         let mut data = Compound::new();
         for uuid in [1, 2] {
@@ -374,24 +894,28 @@ mod tests {
             Settings::default().schedule(&mut data, Timer::Decay, 106),
             None
         );
-        assert!(matches!(settings.visit(&mut data, 114, true), Visit::Ready));
+        assert!(matches!(
+            settings.visit(&host, &mut data, 114, Some("minecraft:overworld")),
+            Visit::Ready
+        ));
         assert_eq!(crate::storage::claimed_players(&data), 2);
         assert_eq!(generation(&data), 0);
         assert!(matches!(
-            settings.visit(&mut data, 115, false),
+            settings.visit(&host, &mut data, 115, None),
             Visit::Changed
         ));
         assert_eq!(deadlines(&data), (None, Some(120)));
         assert_eq!(crate::storage::claimed_players(&data), 0);
         assert_eq!(generation(&data), 1);
         assert!(matches!(
-            settings.visit(&mut data, 120, false),
+            settings.visit(&host, &mut data, 120, None),
             Visit::Decayed
         ));
     }
 
     #[test]
     fn refresh_clears_claims_and_decay_takes_precedence() {
+        let host = FakeHost::new();
         let settings = Settings::parse("refresh_ticks = 10\ndecay_ticks = 20").unwrap();
         let mut data = Compound::new();
         data.insert(
@@ -399,22 +923,22 @@ mod tests {
             Tag::Compound(Compound::new()),
         );
         assert!(matches!(
-            settings.visit(&mut data, 100, true),
+            settings.visit(&host, &mut data, 100, Some("minecraft:overworld")),
             Visit::Changed
         ));
         assert!(matches!(
-            settings.visit(&mut data, 109, false),
+            settings.visit(&host, &mut data, 109, None),
             Visit::Ready
         ));
         assert!(crate::storage::has_inventory(&data, 1));
         assert!(matches!(
-            settings.visit(&mut data, 110, true),
+            settings.visit(&host, &mut data, 110, Some("minecraft:overworld")),
             Visit::Changed
         ));
         assert_eq!(generation(&data), 1);
         assert!(!crate::storage::has_inventory(&data, 1));
         assert!(matches!(
-            settings.visit(&mut data, 120, true),
+            settings.visit(&host, &mut data, 120, Some("minecraft:overworld")),
             Visit::Decayed
         ));
         assert_eq!(generation(&data), 1);
@@ -422,9 +946,13 @@ mod tests {
 
     #[test]
     fn config_defaults_to_disabled_and_refuses_invalid_durations() {
+        let host = FakeHost::new();
         let mut data = Compound::new();
         let settings = Settings::parse(DEFAULT_CONFIG).unwrap();
-        assert!(matches!(settings.visit(&mut data, 1, true), Visit::Ready));
+        assert!(matches!(
+            settings.visit(&host, &mut data, 1, Some("minecraft:overworld")),
+            Visit::Ready
+        ));
         assert!(Settings::parse("decay_ticks = -1").is_none());
         assert!(Settings::parse("decay_ticks=2\ndecay_ticks=3").is_none());
         assert!(settings.power_comparators());
@@ -440,6 +968,7 @@ mod tests {
 
     #[test]
     fn opening_notices_track_the_actual_transition_without_changing_save_state() {
+        let host = FakeHost::new();
         let settings =
             Settings::parse("refresh_ticks = 31\ndecay_ticks = 70\ntimer_notify_ticks = 25")
                 .unwrap();
@@ -453,8 +982,9 @@ mod tests {
             (162, Some(TimerNotice::Complete(Timer::Refresh))),
             (170, Some(TimerNotice::Complete(Timer::Decay))),
         ] {
-            let (observed, notice) = settings.visit_opening(&mut data, time);
-            let baseline = settings.visit(&mut plain, time, true);
+            let (observed, notice) =
+                settings.visit_opening(&host, &mut data, time, "minecraft:overworld");
+            let baseline = settings.visit(&host, &mut plain, time, Some("minecraft:overworld"));
             assert_eq!(
                 std::mem::discriminant(&observed),
                 std::mem::discriminant(&baseline)
@@ -466,29 +996,41 @@ mod tests {
 
     #[test]
     fn ties_prefer_decay_and_disabled_notices_do_not_change_expiry() {
+        let host = FakeHost::new();
         let enabled = Settings::parse("refresh_ticks = 20\ndecay_ticks = 20").unwrap();
         let silent =
             Settings::parse("refresh_ticks = 20\ndecay_ticks = 20\ntimer_notify_ticks = 0")
                 .unwrap();
         let mut data = Compound::new();
         assert_eq!(
-            enabled.visit_opening(&mut data, 100).1,
+            enabled
+                .visit_opening(&host, &mut data, 100, "minecraft:overworld")
+                .1,
             Some(TimerNotice::Started(Timer::Decay, 1))
         );
         assert_eq!(
-            enabled.visit_opening(&mut data, 101).1,
+            enabled
+                .visit_opening(&host, &mut data, 101, "minecraft:overworld")
+                .1,
             Some(TimerNotice::Ongoing(Timer::Decay, 1))
         );
         assert_eq!(
-            enabled.visit_opening(&mut data, 120).1,
+            enabled
+                .visit_opening(&host, &mut data, 120, "minecraft:overworld")
+                .1,
             Some(TimerNotice::Complete(Timer::Decay))
         );
         assert_eq!(generation(&data), 0, "due decay still suppresses refresh");
-        let (visit, notice) = silent.visit_opening(&mut data, 120);
+        let (visit, notice) = silent.visit_opening(&host, &mut data, 120, "minecraft:overworld");
         assert!(matches!(visit, Visit::Decayed));
         assert_eq!(notice, None);
         // Stored deadlines are not notices when their lifecycle rule is off.
-        assert_eq!(Settings::default().visit_opening(&mut data, 121).1, None);
+        assert_eq!(
+            Settings::default()
+                .visit_opening(&host, &mut data, 121, "minecraft:overworld")
+                .1,
+            None
+        );
     }
 
     #[test]

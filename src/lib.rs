@@ -470,7 +470,7 @@ impl api::BlockEntityPart for TimerPart {
         };
         let settings = self.settings.lock().unwrap().clone();
         let power_changed = settings.sync_comparator_power(&mut event.entity.nbt);
-        let visit = settings.visit(&mut event.entity.nbt, now, false);
+        let visit = settings.visit_tick(host, &mut event.entity.nbt, now, level.dimension_id());
         // Reconcile saved public barrel state, including after a crash or a chunk unload.
         // Do not set the state while the host has temporarily taken the entity out to tick it.
         if !matches!(visit, Visit::Decayed)
@@ -496,7 +496,7 @@ impl api::BlockEntityPart for TimerPart {
         }
         match visit {
             Visit::Ready if !power_changed => *event.reply = api::BlockEntityTickReply::Unchanged,
-            Visit::Ready => *event.reply = api::BlockEntityTickReply::Changed,
+            Visit::Ready | Visit::Scheduled => *event.reply = api::BlockEntityTickReply::Changed,
             Visit::Changed => {
                 close_menus_at(host, &self.menus, &self.sounds, level, event.pos, None)
             }
@@ -588,6 +588,57 @@ impl Lootr {
         }
     }
 
+    fn save_claim_data(
+        &self,
+        host: &mut dyn ServerHost,
+        container: Container,
+        data: api::Compound,
+        refreshed: bool,
+    ) -> Result<(), ()> {
+        self.commit_claim_data(
+            host,
+            container,
+            data,
+            refreshed,
+            storage::replace,
+            |host, uuid, session| {
+                self.retire_session(host, uuid, session);
+            },
+        )
+    }
+
+    fn commit_claim_data(
+        &self,
+        host: &mut dyn ServerHost,
+        container: Container,
+        data: api::Compound,
+        refreshed: bool,
+        write: impl FnOnce(&mut dyn ServerHost, BlockEntityRef, api::Compound) -> Result<(), ()>,
+        mut retire: impl FnMut(&mut dyn ServerHost, u128, Session),
+    ) -> Result<(), ()> {
+        let generation = lifecycle::generation(&data);
+        write(host, container.entity, data)?;
+        if refreshed {
+            // The block-entity tick no longer sees this deadline after an
+            // opening or inventory click commits it. Retire every old menu
+            // for the refreshed holder now, after the write succeeds.
+            let stale: Vec<_> = self
+                .menus
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|(_, session)| {
+                    session.container == container && session.generation != generation
+                })
+                .map(|(&uuid, &session)| (uuid, session))
+                .collect();
+            for (uuid, session) in stale {
+                retire(host, uuid, session);
+            }
+        }
+        Ok(())
+    }
+
     fn flush_barrel_visuals(&self, host: &mut dyn ServerHost, level: LevelRef) {
         let ready: Vec<_> = self
             .barrel_visuals
@@ -673,7 +724,7 @@ impl Lootr {
             return;
         }
         let settings = self.settings.lock().unwrap().clone();
-        match open(host, container, player.uuid(), &settings) {
+        match open(self, host, container, player.uuid(), &settings) {
             Ok(OpenOutcome::Opened(OpenedMenu {
                 window,
                 generation,
@@ -1235,9 +1286,13 @@ impl Hooks for Lootr {
             mut data,
             changed: false,
             ..
-        }) = active_data(host, session.container, &settings, false)
+        }) = active_data(self, host, session.container, &settings, false)
         else {
-            host.close_menu(event.uuid);
+            // A successful refresh already retired the clicked window. Do
+            // not close an unrelated window installed by a close callback.
+            if host.menu(event.uuid, event.window).is_some() {
+                host.close_menu(event.uuid);
+            }
             return;
         };
         if session.generation != lifecycle::generation(&data) {
@@ -1763,12 +1818,14 @@ enum ActiveData {
     Ready {
         data: api::Compound,
         changed: bool,
+        refreshed: bool,
         notice: Option<TimerNotice>,
     },
     Unavailable(Option<TimerNotice>),
 }
 
 fn active_data(
+    lootr: &Lootr,
     host: &mut dyn ServerHost,
     container: Container,
     settings: &Settings,
@@ -1776,11 +1833,13 @@ fn active_data(
 ) -> Result<ActiveData, ()> {
     let mut data = container.entity.data(host).ok_or(())?;
     let now = container.level.game_time(host).ok_or(())?;
+    let previous_generation = lifecycle::generation(&data);
     let (visit, notice) = if opening {
-        settings.visit_opening(&mut data, now)
+        settings.visit_opening(host, &mut data, now, container.level.dimension_id())
     } else {
-        (settings.visit(&mut data, now, false), None)
+        (settings.visit(host, &mut data, now, None), None)
     };
+    let refreshed = lifecycle::generation(&data) != previous_generation;
     match visit {
         Visit::Decayed => container
             .level
@@ -1788,12 +1847,13 @@ fn active_data(
             .then_some(ActiveData::Unavailable(notice))
             .ok_or(()),
         Visit::Changed if !opening => {
-            storage::replace(host, container.entity, data)?;
+            lootr.save_claim_data(host, container, data, refreshed)?;
             Ok(ActiveData::Unavailable(None))
         }
         visit => Ok(ActiveData::Ready {
             data,
             changed: matches!(visit, Visit::Changed),
+            refreshed,
             notice,
         }),
     }
@@ -1812,19 +1872,22 @@ enum OpenOutcome {
 }
 
 fn open(
+    lootr: &Lootr,
     host: &mut dyn ServerHost,
     container: Container,
     player: u128,
     settings: &Settings,
 ) -> Result<OpenOutcome, ()> {
-    let (mut data, changed, notice) = match active_data(host, container, settings, true)? {
-        ActiveData::Ready {
-            data,
-            changed,
-            notice,
-        } => (data, changed, notice),
-        ActiveData::Unavailable(notice) => return Ok(OpenOutcome::Unavailable(notice)),
-    };
+    let (mut data, changed, refreshed, notice) =
+        match active_data(lootr, host, container, settings, true)? {
+            ActiveData::Ready {
+                data,
+                changed,
+                refreshed,
+                notice,
+            } => (data, changed, refreshed, notice),
+            ActiveData::Unavailable(notice) => return Ok(OpenOutcome::Unavailable(notice)),
+        };
     let table = storage::table(&data, storage::TABLE).ok_or(())?;
     let claimed = storage::has_inventory(&data, player);
     if claimed {
@@ -1849,7 +1912,7 @@ fn open(
     // Keep a single roll even if the SDK refuses to open a window. Its saved
     // first-open credit is pending, so retrying cannot reroll or lose credit.
     if changed || !claimed || history_changed {
-        storage::replace(host, container.entity, data)?;
+        lootr.save_claim_data(host, container, data, refreshed)?;
     }
     let Some(window) = host
         .open_menu(
@@ -2122,6 +2185,91 @@ mod viewer_tests {
             remove_session(&sessions, 11, Some(2)),
             Some((b, Some(Edge::LastViewer)))
         );
+    }
+
+    #[test]
+    fn committing_an_interaction_refresh_retires_only_old_windows_at_that_holder() {
+        for opening in [None, Some("minecraft:overworld")] {
+            let mut host = FakeHost::new();
+            let chest = fixture(&mut host, [0, 65, 0]);
+            let neighbor = fixture(&mut host, [1, 65, 0]);
+            let lootr = Lootr::default();
+            insert_session(&lootr.menus, 11, menu(chest, 2));
+            insert_session(&lootr.menus, 22, menu(chest, 3));
+            insert_session(&lootr.menus, 33, menu(neighbor, 4));
+            let settings = Settings::parse("refresh_ticks=20").unwrap();
+            let mut data = api::Compound::new();
+            for owner in [11, 22] {
+                storage::set_inventory(&host, &mut data, owner, &[]).unwrap();
+            }
+            data.insert("lootr_table_seed".into(), Tag::Long(-555));
+            settings.schedule(&mut data, Timer::Refresh, 100);
+            let scheduled = data.clone();
+            assert!(matches!(
+                settings.visit(&host, &mut data, 120, opening),
+                Visit::Changed
+            ));
+            let generation = lifecycle::generation(&data);
+            assert_eq!(generation, 1);
+            let power = || opener_count(&lootr.menus, chest.level.dimension_id(), chest.pos);
+            // The host test double has no menu backend. Use the same tracked
+            // session removal and assert which windows the game would close.
+            let retire = |_: &mut dyn ServerHost, uuid, session| {
+                assert!(
+                    remove_matching_session(&lootr.menus, uuid, |current| *current == session)
+                        .is_some()
+                );
+            };
+
+            // A refused save must not close windows. A scheduling-only
+            // write must not close them either, even from the same caller.
+            assert_eq!(
+                lootr.commit_claim_data(
+                    &mut host,
+                    chest,
+                    data.clone(),
+                    true,
+                    |_, _, _| Err(()),
+                    retire
+                ),
+                Err(())
+            );
+            assert_eq!(power(), 2);
+            lootr
+                .commit_claim_data(&mut host, chest, scheduled, false, |_, _, _| Ok(()), retire)
+                .unwrap();
+            assert_eq!(power(), 2);
+
+            // Model a window already published on the new generation.
+            let fresh = Session {
+                generation,
+                ..menu(chest, 5)
+            };
+            insert_session(&lootr.menus, 44, fresh);
+            let mut accepted = None;
+            lootr
+                .commit_claim_data(
+                    &mut host,
+                    chest,
+                    data.clone(),
+                    true,
+                    |_, entity, saved| {
+                        assert_eq!(entity, chest.entity);
+                        assert_eq!(power(), 3, "do not evict before the write");
+                        accepted = Some(saved);
+                        Ok(())
+                    },
+                    retire,
+                )
+                .unwrap();
+            assert_eq!(accepted, Some(data));
+            assert_eq!(power(), 1);
+            let viewers = lootr.menus.lock().unwrap();
+            assert!(!viewers.contains_key(&11));
+            assert!(!viewers.contains_key(&22));
+            assert_eq!(viewers[&33], menu(neighbor, 4));
+            assert_eq!(viewers[&44], fresh);
+        }
     }
 
     #[test]

@@ -145,3 +145,23 @@ Use this draft with the [pending-table fix in PR #35](https://github.com/allenpl
 2. With two Survival players on opposite sides of the left chest, measure the wire as in the first fixture. The left half should convert to a single Lootr trap when first opened. The right half must stay vanilla, become single and keep its own unopened table and signed seed. The observer must report no old vanilla fill at `9 150 9`.
 3. Let the guest take their own emerald while both players are viewing. Close the host's menu and disconnect the guest without a menu-close input. The wire should read `0 → 1 → 2 → 1 → 0`. The host's emerald remains in their own saved claim. Reconnect the guest and open the ordinary right half. It should give exactly one shared diamond, then stay vanilla and empty.
 4. Save and restart. Check both identities, zero initial power, the signed seed, the stocked host claim and the depleted guest claim. Confirm the observer rearmed on the saved chunk and the ordinary chest did not reroll. In Survival break the left half with the guest out of pickup range. Collect exactly one vanilla trapped chest and no private items. Place that recovered item in a separate position and verify both players see an empty ordinary chest. No other inventory counts should change.
+
+## Verify that out-of-range viewers stop powering the chest
+
+In a disposable LAN world open the same converted trapped chest on two
+clients and verify the adjacent wire reads 2. Place the host and guest on
+opposite sides so neither blocks the other's click. Without sending a menu
+click or close from the guest, teleport that player at least 12 blocks away
+on a platform, leaving the host and chest loaded.
+
+The guest's menu must close and power must fall to 1 while the host's menu
+stays open. Both private inventories should still have their exact prior
+contents. Return the guest and reopen to get power 2 again. Let only that
+guest take their item, repeat the teleport, then close the host's menu.
+Check that power falls to 1 and then 0, with no items created or dropped.
+
+Repeat the teleport on a stocked ordinary trapped chest as a positive
+control. It must still close, stop powering its own wire, and retain its
+normal shared inventory. Save and restart the host. Verify signal 0 before
+opening, an empty private claim for the guest, the other owner's original
+stock, and the exact ordinary stock.

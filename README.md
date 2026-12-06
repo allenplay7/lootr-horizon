@@ -16,6 +16,8 @@ Ordinary storage and containers whose loot has already generated keep their vani
 
 Converted blocks expose zero shared item slots to hoppers and other automation. Personal loot is available only through its owner's menu. See the [feature and integration matrix](docs/PARITY.md) for tested behavior and remaining gaps.
 
+The first successful personal menu open for each supported container type earns a Lootr advancement. New first opens on distinct containers count toward personal milestones at 10, 25, 50 and 100. Reopens, loot refreshes, and operator resets do not add repeat credit. Existing claims can earn the type advancement on reopen without receiving new loot, but the milestone count is not backfilled. Toasts go only to the opening player, with no chat announcement or gameplay reward. See the [advancement fixture](docs/QA-PRIVATE-ADVANCEMENTS.md) and [combined LAN fixture](docs/QA-COMBINED-GAMEPLAY.md).
+
 ## Operator commands
 
 These commands require operator level 2 and use the command's execution dimension. Single-target commands require a loaded Lootr container, except `prepare`, which requires an eligible vanilla container. Commands work from chat, functions, and the server console.
@@ -56,10 +58,17 @@ Edit `config/lootr-server.conf` for the instance or put a world-specific copy in
 ```ini
 refresh_ticks = 24000
 decay_ticks = 72000
+timer_notify_ticks = 600
 power_comparators = true
 ```
 
 An enabled timer starts when the container is opened and saves its deadline with the container. Loaded Lootr block entities check their deadlines each server tick; an unloaded one catches up when its chunk loads. Refresh clears the container's old personal inventories so everyone can roll again and closes any open loot menus. Its next deadline starts on the next open. Decay removes the container without dropping its private loot and takes precedence if both timers expire. Changing a duration applies to subsequently scheduled deadlines. A value of zero disables its timer.
+
+An opening player sees a private action-bar notice when a timer is within `timer_notify_ticks` (600 ticks by default, about 30 seconds at full tick rate). If both qualify, the nearer deadline is shown, with decay breaking ties. An expiry processed by the open action also gives private feedback. Tick-driven expiry stays silent. Set `timer_notify_ticks = 0` to silence notices without changing the timers.
+
+Players do not need operator permissions to use `/lootr notices` to check their preference, `/lootr notices false` to mute their own timer notices, or `/lootr notices true` to restore them. The preference belongs to that player in this world's save. It does not change anyone else's notices, the server's notice limits, loot, or timer deadlines.
+
+On a compatible client, a first new personal claim can show a small burst of particles near the container for the opener alone. To mute only this effect, set `first_claim_particles = false` in that client's `config/lootr-client.conf`. The setting defaults to true and reloads while the client is running. It does not change timer notices, advancement credit, inventories, or other clients. Older clients that do not support the optional cue still get their private inventory.
 
 Set `power_comparators = false` to make converted-container comparators output 0. When Horizon reloads the setting, converted containers notify nearby comparators on their next block-entity tick. Containers outside ticking range catch up when they resume ticking.
 
@@ -93,7 +102,29 @@ cargo install --locked --debug --git https://github.com/Cha0sCollective/Horizon 
 python tools/package.py
 ```
 
-The package command writes `dist/lootr-0.4.3.hmod` and its SHA-256. Pass `--cli PATH` to use an existing build of the pinned CLI. The script validates the actual archive and checks the extracted source for native and WebAssembly builds.
+The default package command writes `dist/lootr-0.4.3.hmod` and its matching `.hmod.sha256`.
+It validates the native archive and checks the extracted source for both native and WebAssembly targets.
+Pass `--cli PATH` to use an existing build of the pinned CLI.
+
+To build a separate compiled WebAssembly candidate for QA, install the pinned Rust components
+and run the package script with `--wasm`:
+
+```text
+rustup toolchain install 1.99.1 --profile minimal --component rust-src --target wasm32-unknown-unknown
+python tools/package.py --wasm
+```
+
+This writes `dist/lootr-0.4.3-wasm.hmod` and its own `.hmod.sha256`. The CLI checks the compiled
+package, and the script checks that the packaged sources and resources match the checkout. Use
+distinct disposable instances for the native and WebAssembly checks. The native package goes
+through the launcher's native mod build. For WebAssembly, install the compiled package as a
+regular Horizon mod and enable Lootr on both clients. Do not install both variants in one
+instance because they share the same mod ID. Release support remains the native package unless
+the release notes explicitly include the WebAssembly variant.
+
+Compare the SHA-256 of each downloaded `.hmod` with its own sidecar before installing. On Windows,
+`Get-FileHash -Algorithm SHA256 <path-to-hmod>` prints the digest. When both downloaded files are
+in the same directory on Linux, use `sha256sum -c <filename>.hmod.sha256`.
 
 ### Verify assets after publication
 

@@ -1,0 +1,12 @@
+# Disposable multiplayer check for full inventories
+
+Run this check on the pinned Horizon 26.3 host with each candidate package format. Start a **new** disposable LAN world with two survival players, A (host) and B (guest). B begins with an empty main inventory. Copy the [fixture data pack](../tests/fixtures/custom-loot-pack) into the world's `datapacks` folder before starting the world.
+
+1. Place a pending vanilla chest with `{LootTable:"lootr_qa:chests/overflow",LootTableSeed:-1234567890123L}` and an ordinary barrel stocked with one diamond. Neither fixture should have a hopper or open exposure to mobs.
+2. A opens the chest first. It converts and A sees a single stack of four emeralds. Close A's menu without taking anything. Keep A close enough to see any item drops.
+3. Fill B's entire 36-slot main inventory with `/give <B> minecraft:cobblestone 2304`. Confirm the setup itself left no item entities nearby. B opens the converted chest and sees their own stack of four emeralds. Have B shift-click it. The four remain in B's menu and no item entity spawns. A's claim and the shared block inventory are unchanged.
+4. Close B's menu and run `/item replace entity <B> hotbar.0 with minecraft:emerald 63`. B reopens and shift-clicks. Only one emerald fits, leaving three in the private slot and 64 in B's inventory. No world item spawns. Save and fully restart the host.
+5. Rejoin with the same identities. B sees three private emeralds and has 64 in their main inventory. B right-clicks while full and nothing moves. Close the menu, empty B's second hotbar slot with `/item replace entity <B> hotbar.1 with minecraft:air`, and reopen. One right-click leaves two in the private slot. Shift-clicking those two empties the claim and brings B's total to 67 emeralds. Closing and reopening must not reroll the spent claim.
+6. A still has four emeralds in their private menu and none in their player inventory. The ordinary barrel still has one diamond, the converted chest has no shared items, and there are no loose emeralds. If any item count, claim, or drop differs, the check fails.
+
+On v0.4.3, the full-inventory shift-click in step 3 removes the stack from the claim and can spawn an owner-targeted item entity. The candidate leaves it private. No save format change is needed for claims that have not been withdrawn.

@@ -22,8 +22,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Test the operator fixture checks
-        run: python3 -m unittest discover -s tools -p "test_check_operator_*.py"
+      - name: Test gameplay fixture and packaging checks
+        run: python3 -m unittest discover -s tools -p "test_check_*.py"
       - name: Install pinned Rust toolchain
         run: rustup toolchain install 1.99.1 --profile minimal --component rustfmt --component clippy --target wasm32-unknown-unknown
       - name: Install pinned Horizon SDK
@@ -34,8 +34,6 @@ jobs:
         run: cargo +1.99.1 clippy --all-targets --locked -- -D warnings
       - name: Run tests
         run: cargo +1.99.1 test --locked
-      - name: Test the trapped-chest LAN fixture driver
-        run: python3 -m unittest discover -s tools -p test_check_trapped_multiplayer.py
       - name: Check WebAssembly
         run: cargo +1.99.1 check --locked --target wasm32-unknown-unknown
 

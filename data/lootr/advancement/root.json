@@ -1,0 +1,39 @@
+{
+  "display": {
+    "icon": {
+      "id": "minecraft:chest",
+      "count": 1
+    },
+    "title": {
+      "translate": "lootr.advancements.root.title"
+    },
+    "description": {
+      "translate": "lootr.advancements.root.description"
+    },
+    "show_toast": false,
+    "announce_to_chat": false,
+    "background": "minecraft:gui/advancements/backgrounds/stone"
+  },
+  "criteria": {
+    "chest_opened": {
+      "trigger": "lootr:chest_opened"
+    },
+    "trapped_chest": {
+      "trigger": "lootr:trapped_chest"
+    },
+    "barrel_opened": {
+      "trigger": "lootr:barrel_opened"
+    },
+    "shulker_opened": {
+      "trigger": "lootr:shulker_opened"
+    }
+  },
+  "requirements": [
+    [
+      "chest_opened",
+      "trapped_chest",
+      "barrel_opened",
+      "shulker_opened"
+    ]
+  ]
+}

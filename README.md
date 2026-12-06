@@ -82,6 +82,13 @@ regardless of this setting. Both routes leave a holder unchanged if its
 saved data contains a vanilla loot table, vanilla seed, or unexpected
 shared inventory data.
 
+Set `start_refresh_while_ticking = true` to start a refresh without another
+open when an eligible loaded container already has confirmed private claims.
+This is off by default and still requires a positive `refresh_ticks` and a
+matching refresh selector. A prepared container with no claims will not start
+the timer, and refreshing does not rearm the timer on an empty holder. This
+setting does not start decay timers.
+
 An opening player sees a private action-bar notice when a timer is within `timer_notify_ticks` (600 ticks by default, about 30 seconds at full tick rate). If both qualify, the nearer deadline is shown, with decay breaking ties. An expiry processed by the open action also gives private feedback. Tick-driven expiry stays silent. Set `timer_notify_ticks = 0` to silence notices without changing the timers.
 
 Players do not need operator permissions to use `/lootr notices` to check their preference, `/lootr notices false` to mute their own timer notices, or `/lootr notices true` to restore them. The preference belongs to that player in this world's save. It does not change anyone else's notices, the server's notice limits, loot, or timer deadlines.

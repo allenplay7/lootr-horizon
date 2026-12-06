@@ -470,7 +470,7 @@ impl api::BlockEntityPart for TimerPart {
         };
         let settings = self.settings.lock().unwrap().clone();
         let power_changed = settings.sync_comparator_power(&mut event.entity.nbt);
-        let visit = settings.visit(&mut event.entity.nbt, now, None);
+        let visit = settings.visit_tick(&mut event.entity.nbt, now, level.dimension_id());
         // Reconcile saved public barrel state, including after a crash or a chunk unload.
         // Do not set the state while the host has temporarily taken the entity out to tick it.
         if !matches!(visit, Visit::Decayed)
@@ -496,7 +496,7 @@ impl api::BlockEntityPart for TimerPart {
         }
         match visit {
             Visit::Ready if !power_changed => *event.reply = api::BlockEntityTickReply::Unchanged,
-            Visit::Ready => *event.reply = api::BlockEntityTickReply::Changed,
+            Visit::Ready | Visit::Scheduled => *event.reply = api::BlockEntityTickReply::Changed,
             Visit::Changed => {
                 close_menus_at(host, &self.menus, &self.sounds, level, event.pos, None)
             }
@@ -2600,6 +2600,47 @@ mod command_tests {
                 Ok(vec![[1, 64, 0]])
             );
         }
+    }
+
+    #[test]
+    fn bulk_reset_refuses_a_later_owner_alias_without_changing_the_plan_for_other_owners() {
+        let area = InspectArea::new([0, 64, 0], [1, 64, 0]).unwrap();
+        let first = [0, 64, 0];
+        let second = [1, 64, 0];
+        let owner = 0xabcd_u128;
+        let other = 0xabce_u128;
+        let canonical = format!("lootr_player_{owner:032x}");
+        let other_key = format!("lootr_player_{other:032x}");
+        let alias = format!("lootr_player_{owner:032X}");
+        let spent = Tag::Compound(api::Compound::new());
+        let mut containers = [
+            api::Compound::from([(canonical.as_str().into(), spent.clone())]),
+            api::Compound::from([
+                (alias.as_str().into(), spent.clone()),
+                (other_key.as_str().into(), spent.clone()),
+            ]),
+        ];
+        let plan = |containers: &[api::Compound; 2], uuid| {
+            reset_plan(&area, |pos| {
+                storage::resettable_claim(&containers[pos[0] as usize], uuid)
+                    .map(|matches| matches.then_some(pos))
+            })
+        };
+        // Alias-only used to be skipped, allowing a partial owner reset.
+        assert_eq!(
+            plan(&containers, owner),
+            Err(ResetPlanError::Unreadable(second))
+        );
+        // A canonical entry beside the alias must not make the holder safe.
+        containers[1].insert(canonical.as_str().into(), spent.clone());
+        assert_eq!(
+            plan(&containers, owner),
+            Err(ResetPlanError::Unreadable(second))
+        );
+        assert_eq!(plan(&containers, other), Ok(vec![second]));
+        assert_eq!(containers[0].get(&canonical.as_str().into()), Some(&spent));
+        assert_eq!(containers[1].remove(&alias.as_str().into()), Some(spent));
+        assert_eq!(plan(&containers, owner), Ok(vec![first, second]));
     }
 
     #[test]

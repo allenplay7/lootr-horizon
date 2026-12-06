@@ -64,3 +64,29 @@ a full host restart. Restore the original count or remove only the synthetic
 field, then verify that A can withdraw the original four emeralds once.
 Both depleted claims, the ordinary barrel, exact item totals and absence
 of loose items are the same controls as in the unrecognized-slot test.
+
+### Refuse two spellings of the same saved owner
+
+Repeat the four-emerald fixture with an A UUID containing at least one hex
+letter. Stop both players' interactions, then copy A's canonical claim to
+an alias by uppercasing one or more letters in the UUID suffix only. Keep
+the `lootr_player_` prefix unchanged. Use the two exact key spellings in:
+
+```mcfunction
+data modify block <pos> <alias-key> set from block <pos> <canonical-key>
+```
+
+1. With both keys present, A must get a private refusal and no menu. Neither
+   spelling may be changed. B must still be able to take exactly four emeralds
+   from B's own claim. Check that the ordinary barrel still has its diamond.
+2. In the disposable save, remove only A's canonical key. A's alias must
+   still block a fresh roll. Check that no canonical claim or first-open
+   credit was written, that the alias is unchanged, and that B's spent
+   claim stays empty after a full host restart.
+3. Copy the saved alias back to the canonical key and remove the alias.
+   A can now take the original four emeralds exactly once. Restart again.
+   Both claims must stay empty, with four emeralds per player and none on
+   the ground. Compare the ordinary control and the saved claim keys.
+
+This is a damaged-save control, not a change to the standard lower-case
+save format or an automatic repair. Do not run it on a real save.

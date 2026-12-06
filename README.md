@@ -86,8 +86,12 @@ Set `start_refresh_while_ticking = true` to start a refresh without another
 open when an eligible loaded container already has confirmed private claims.
 This is off by default and still requires a positive `refresh_ticks` and a
 matching refresh selector. A prepared container with no claims will not start
-the timer, and refreshing does not rearm the timer on an empty holder. This
-setting does not start decay timers.
+the timer, and refreshing does not rearm the timer on an empty holder.
+For decay, use the independent `start_decay_while_ticking = true` option
+with a positive `decay_ticks` and a matching decay selector. It is also
+off by default. Arming a deadline never closes a menu or discards loot.
+An existing saved deadline, including one in an unrecognized format,
+is not overwritten by either tick-start option.
 
 If a due refresh encounters an unrecognized private owner, slot, or stack,
 it keeps every claim and leaves the deadline overdue. This includes an

@@ -8,6 +8,7 @@ pub const DEFAULT_CONFIG: &str = "# Durations in server ticks. Zero disables the
 refresh_ticks = 0
 start_refresh_while_ticking = false
 decay_ticks = 0
+start_decay_while_ticking = false
 replace_when_decayed = false
 # Keep global behavior unless an operator opts into a selective timer.
 refresh_all = true
@@ -43,6 +44,7 @@ pub struct Settings {
     refresh_ticks: i64,
     start_refresh_while_ticking: bool,
     decay_ticks: i64,
+    start_decay_while_ticking: bool,
     replace_when_decayed: bool,
     timer_notify_ticks: i64,
     power_comparators: bool,
@@ -112,6 +114,7 @@ impl Default for Settings {
             refresh_ticks: 0,
             start_refresh_while_ticking: false,
             decay_ticks: 0,
+            start_decay_while_ticking: false,
             replace_when_decayed: false,
             timer_notify_ticks: 600,
             power_comparators: true,
@@ -171,6 +174,9 @@ impl Settings {
                     settings.start_refresh_while_ticking = value.parse().ok()?
                 }
                 "decay_ticks" => settings.decay_ticks = i64::from(value.parse::<u32>().ok()?),
+                "start_decay_while_ticking" => {
+                    settings.start_decay_while_ticking = value.parse().ok()?
+                }
                 "replace_when_decayed" => settings.replace_when_decayed = value.parse().ok()?,
                 "timer_notify_ticks" => {
                     settings.timer_notify_ticks = i64::from(value.parse::<u32>().ok()?);
@@ -267,17 +273,30 @@ impl Settings {
         dimension: &str,
     ) -> Visit {
         let outcome = self.visit(host, data, now, None);
-        if !matches!(outcome, Visit::Ready)
-            || !self.start_refresh_while_ticking
-            || self.refresh_ticks == 0
-            || data.contains_key(&REFRESH_AT.into())
-            || crate::storage::table(data, crate::storage::TABLE).is_none()
-            || !self.refresh_scope.allows(dimension, data)
-            || !crate::storage::can_start_tick_refresh(host, data)
-        {
+        if !matches!(outcome, Visit::Ready) {
             return outcome;
         }
-        set_deadline(data, REFRESH_AT, now, self.refresh_ticks);
+        let start_refresh = self.start_refresh_while_ticking
+            && self.refresh_ticks > 0
+            && !data.contains_key(&REFRESH_AT.into())
+            && self.refresh_scope.allows(dimension, data);
+        let start_decay = self.start_decay_while_ticking
+            && self.decay_ticks > 0
+            && !data.contains_key(&DECAY_AT.into())
+            && self.decay_scope.allows(dimension, data)
+            && crate::may_decay(data);
+        if !(start_refresh || start_decay)
+            || crate::storage::table(data, crate::storage::TABLE).is_none()
+            || !crate::storage::can_start_tick_timer(host, data)
+        {
+            return Visit::Ready;
+        }
+        if start_decay {
+            set_deadline(data, DECAY_AT, now, self.decay_ticks);
+        }
+        if start_refresh {
+            set_deadline(data, REFRESH_AT, now, self.refresh_ticks);
+        }
         Visit::Scheduled
     }
 
@@ -491,6 +510,94 @@ mod tests {
             Settings::parse("start_refresh_while_ticking=true\nstart_refresh_while_ticking=false")
                 .is_none()
         );
+    }
+
+    #[test]
+    fn loaded_tick_arms_independent_opt_in_decay_without_touching_claims() {
+        use crate::storage;
+        let host = FakeHost::new();
+        let world = "minecraft:overworld";
+        let mut saved = timer_holder("lootr_qa:chests/sample");
+        storage::set_inventory(&host, &mut saved, 1, &[]).unwrap();
+        storage::set_inventory(&host, &mut saved, 2, &[]).unwrap();
+        saved.insert("lootr_table_seed".into(), Tag::Long(-555));
+        let default = Settings::parse("decay_ticks=40\nrefresh_ticks=80").unwrap();
+        let mut data = saved.clone();
+        assert!(matches!(
+            default.visit_tick(&host, &mut data, 100, world),
+            Visit::Ready
+        ));
+        assert_eq!(data, saved);
+        let enabled = Settings::parse("decay_ticks=40\nstart_decay_while_ticking=true\ndecay_all=false\ndecay_modids=lootr_qa\nrefresh_ticks=80\nstart_refresh_while_ticking=true\nrefresh_all=false\nrefresh_dimensions=minecraft:the_end").unwrap();
+        let mut both = saved.clone();
+        assert!(matches!(
+            enabled.visit_tick(&host, &mut both, 100, "minecraft:the_end"),
+            Visit::Scheduled
+        ));
+        assert_eq!(deadlines(&both), (Some(180), Some(140)));
+        assert!(matches!(
+            enabled.visit_tick(&host, &mut data, 100, world),
+            Visit::Scheduled
+        ));
+        assert_eq!(deadlines(&data), (None, Some(140)));
+        let mut expected = saved;
+        expected.insert(DECAY_AT.into(), Tag::Long(140));
+        assert_eq!(data, expected);
+        let reloaded = Settings::parse("decay_ticks=400\ndecay_all=false").unwrap();
+        assert!(matches!(
+            reloaded.visit_tick(&host, &mut data, 139, world),
+            Visit::Ready
+        ));
+        assert!(matches!(
+            reloaded.visit_tick(&host, &mut data, 140, world),
+            Visit::Decayed
+        ));
+        assert_eq!(data, expected, "only the world-write step can apply expiry");
+    }
+
+    #[test]
+    fn loaded_tick_does_not_arm_decay_for_unclaimed_or_unreadable_holders() {
+        use crate::storage;
+        let host = FakeHost::new();
+        let world = "minecraft:overworld";
+        let enabled = Settings::parse("decay_ticks=40\nstart_decay_while_ticking=true\ndecay_all=false\ndecay_loot_tables=lootr_qa:chests/sample").unwrap();
+        assert!(Settings::parse("start_decay_while_ticking=maybe").is_none());
+        assert!(
+            Settings::parse("start_decay_while_ticking=true\nstart_decay_while_ticking=false")
+                .is_none()
+        );
+        let prepared = timer_holder("lootr_qa:chests/sample");
+        let mut claimed = prepared.clone();
+        storage::set_inventory(&host, &mut claimed, 1, &[]).unwrap();
+        let mut pending = claimed.clone();
+        storage::prepare_open_history(&mut pending, 1, false);
+        let mut excluded = claimed.clone();
+        excluded.insert(
+            storage::TABLE.into(),
+            Tag::String("lootr_qa:chests/overflow".into()),
+        );
+        let mut malformed = claimed.clone();
+        malformed.insert(DECAY_AT.into(), Tag::String("old-format".into()));
+        let mut mixed = claimed.clone();
+        mixed.insert("LootTableSeed".into(), Tag::Long(-321));
+        let mut unreadable = claimed.clone();
+        unreadable.insert(
+            "lootr_player_00000000000000000000000000000002".into(),
+            Tag::Int(1),
+        );
+        for mut data in [prepared, pending, excluded, malformed, mixed, unreadable] {
+            let original = data.clone();
+            assert!(matches!(
+                enabled.visit_tick(&host, &mut data, 100, world),
+                Visit::Ready
+            ));
+            assert_eq!(data, original);
+        }
+        assert!(matches!(
+            enabled.visit(&host, &mut claimed, 100, None),
+            Visit::Ready
+        ));
+        assert_eq!(deadlines(&claimed), (None, None));
     }
 
     #[test]

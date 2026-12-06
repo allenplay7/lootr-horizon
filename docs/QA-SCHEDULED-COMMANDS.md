@@ -204,6 +204,38 @@ drive config reload and ticks. A unit test additionally covers a staged but
 unconfirmed claim and rejects unknown saved slot and timer layouts without
 writing a deadline.
 
+## Start an eligible decay from a loaded tick
+
+In a new disposable LAN fixture, make two separate pending barrels with the
+sample and overflow tables, plus a stocked ordinary vanilla barrel and a
+prepared but unclaimed sample barrel. With automatic timers disabled, let
+both players claim each of the first two barrels. Keep one owner's sample
+loot stocked and the other owner's claim depleted. For the upgrade case,
+make both claims in a disposable v0.4.3 save before installing the
+candidate and preparing the unclaimed barrel.
+
+1. With refresh disabled, enable `decay_ticks = 240`,
+   `decay_all = false`, and `decay_loot_tables = lootr_qa:chests/sample`.
+   Leave `start_decay_while_ticking` off. Check that no deadline appears
+   while the barrels tick and nobody opens a new menu.
+2. Enable `start_decay_while_ticking = true` without reopening any barrel.
+   At the first loaded tick after config reload, only the claimed sample
+   should gain a deadline. Its signed seed, both claims and any existing
+   window must be unchanged. The excluded, prepared and ordinary barrels
+   still have no deadline.
+3. Save and fully restart before expiry. Turn the tick-start flag off and
+   clear the selector while keeping the duration positive. Confirm that
+   the original absolute deadline survives. At expiry, the selected holder
+   should decay without a reopen, with no private drops and no change to
+   the other holders or the shared vanilla stock. Repeat this fixture
+   with `replace_when_decayed = true` and verify the empty vanilla
+   replacement. Save and restart once more to verify the result persists.
+
+Use a separate copy for the [unreadable item control](#defer-timed-decay-if-a-private-claim-cannot-be-read).
+An unregistered item or mixed shared data present before arming should
+leave the holder with no new tick-start deadline. A holder that becomes
+unreadable after arming must keep its existing deadline until repaired.
+
 ## Preserve unknown claim layouts at refresh expiry
 
 Use a new disposable LAN world on the pinned host. Disable decay and the

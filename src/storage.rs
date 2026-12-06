@@ -340,12 +340,12 @@ fn readable_claim_owners<'a>(
 /// A new background deadline needs a current confirmed claim, not just an
 /// operator-prepared holder, migrated history, or an inventory whose first
 /// menu never opened. Refuse the entire schedule on any unclear owner record.
-pub fn can_start_tick_refresh(host: &dyn Host, data: &Compound) -> bool {
+pub fn can_start_tick_timer(host: &dyn Host, data: &Compound) -> bool {
     let mut confirmed = false;
     for owner in readable_claim_owners(host, data) {
         let Ok(owner) = owner else { return false };
         // v0.4.3 wrote inventories without an open-history key. Once
-        // present, only an accounted open is admissible for background refresh.
+        // present, only an accounted open is admissible for background timing.
         if data
             .get(&opened_key(owner).as_str().into())
             .is_some_and(|marker| marker != &OPEN_ACCOUNTED)

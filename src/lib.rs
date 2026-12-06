@@ -446,6 +446,110 @@ struct TimerPart {
     sounds: container_sounds::Queue,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum TimerTick {
+    Retained {
+        dirty: bool,
+        power_changed: bool,
+        refreshed: bool,
+    },
+    Removed,
+    Refused,
+}
+
+fn complete_timer_tick(
+    settings: &Settings,
+    data: &mut api::Compound,
+    visit: Visit,
+    decay: impl FnOnce(&api::Compound) -> DecayOutcome,
+) -> TimerTick {
+    let (timer_dirty, refreshed) = match visit {
+        Visit::Ready => (false, false),
+        Visit::Scheduled => (true, false),
+        Visit::Changed => (true, true),
+        Visit::Decayed => match decay(data) {
+            DecayOutcome::Applied => return TimerTick::Removed,
+            // An unreadable private item defers only the destructive action.
+            // The retained block must still serve viewers and public redstone.
+            DecayOutcome::UnreadableClaims => (false, false),
+            DecayOutcome::UnexpectedSharedData | DecayOutcome::WriteRefused => {
+                return TimerTick::Refused;
+            }
+        },
+    };
+    let power_changed = settings.sync_comparator_power(data);
+    TimerTick::Retained {
+        dirty: timer_dirty || power_changed,
+        power_changed,
+        refreshed,
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn overdue_unreadable_decay_still_reconciles_public_comparator_state() {
+    let mut host = api::testing::FakeHost::new();
+    let level = host.level.level();
+    let on = Settings::parse("decay_ticks=20\npower_comparators=true").unwrap();
+    let off = Settings::parse("decay_ticks=20\npower_comparators=false").unwrap();
+    let mut saved = api::Compound::new();
+    storage::set_inventory(&host, &mut saved, 1, &[]).unwrap();
+    saved.insert(
+        "lootr_player_00000000000000000000000000000002".into(),
+        Tag::Int(1),
+    );
+    saved.insert("lootr_table_seed".into(), Tag::Long(-555));
+    on.schedule(&mut saved, Timer::Decay, 100);
+    let comparator = "lootr_comparator_power".into();
+    saved.insert(comparator, Tag::Byte(1));
+    let mut data = saved.clone();
+    for (settings, now, changed, power) in [
+        (&off, 120, true, 0),
+        (&off, 121, false, 0),
+        (&on, 122, true, 1),
+    ] {
+        let visit = settings.visit_tick(&host, &mut data, now, "minecraft:overworld");
+        assert!(matches!(visit, Visit::Decayed));
+        assert_eq!(
+            complete_timer_tick(settings, &mut data, visit, |data| {
+                finish_decay(
+                    &mut host,
+                    level,
+                    [0, 64, 0],
+                    data,
+                    DecayMode::Timed { replace: true },
+                )
+            }),
+            TimerTick::Retained {
+                dirty: changed,
+                power_changed: changed,
+                refreshed: false
+            },
+        );
+        let mut expected = saved.clone();
+        expected.insert("lootr_comparator_power".into(), Tag::Byte(power));
+        assert_eq!(data, expected);
+        assert_eq!(lifecycle::deadlines(&data), (None, Some(120)));
+    }
+    for (attempt, expected) in [
+        (DecayOutcome::Applied, TimerTick::Removed),
+        (DecayOutcome::UnexpectedSharedData, TimerTick::Refused),
+        (DecayOutcome::WriteRefused, TimerTick::Refused),
+    ] {
+        assert_eq!(
+            complete_timer_tick(&off, &mut data, Visit::Decayed, |snapshot| {
+                assert_eq!(
+                    *snapshot, saved,
+                    "do not change the snapshot before the decay write"
+                );
+                attempt
+            }),
+            expected,
+        );
+        assert_eq!(data, saved);
+    }
+}
+
 #[api::horizon_part]
 impl api::BlockPart for TimerPart {}
 
@@ -469,13 +573,33 @@ impl api::BlockEntityPart for TimerPart {
             return;
         };
         let settings = self.settings.lock().unwrap().clone();
-        let power_changed = settings.sync_comparator_power(&mut event.entity.nbt);
         let visit = settings.visit_tick(host, &mut event.entity.nbt, now, level.dimension_id());
+        let tick = complete_timer_tick(&settings, &mut event.entity.nbt, visit, |data| {
+            finish_decay(
+                host,
+                level,
+                event.pos,
+                data,
+                DecayMode::Timed {
+                    replace: settings.replace_when_decayed(),
+                },
+            )
+        });
+        let TimerTick::Retained {
+            dirty,
+            power_changed,
+            refreshed,
+        } = tick
+        else {
+            if tick == TimerTick::Removed {
+                close_menus_at(host, &self.menus, &self.sounds, level, event.pos, None);
+            }
+            *event.reply = api::BlockEntityTickReply::Unchanged;
+            return;
+        };
         // Reconcile saved public barrel state, including after a crash or a chunk unload.
         // Do not set the state while the host has temporarily taken the entity out to tick it.
-        if !matches!(visit, Visit::Decayed)
-            && let Some(entity) = host.block_entity_identity(level, event.pos)
-        {
+        if let Some(entity) = host.block_entity_identity(level, event.pos) {
             let barrel = Container {
                 entity,
                 level,
@@ -487,35 +611,18 @@ impl api::BlockEntityPart for TimerPart {
         }
         // Wake comparators through Horizon's output-signal update. Merely
         // changing an analog hook's answer does not queue an evaluation.
-        if power_changed
-            && !matches!(visit, Visit::Decayed)
-            && let Some(state) = level.block_state(host, event.pos)
-        {
+        if power_changed && let Some(state) = level.block_state(host, event.pos) {
             let _ =
                 level.update_neighbors(host, event.pos, state, api::NeighbourUpdate::OutputSignal);
         }
-        match visit {
-            Visit::Ready if !power_changed => *event.reply = api::BlockEntityTickReply::Unchanged,
-            Visit::Ready | Visit::Scheduled => *event.reply = api::BlockEntityTickReply::Changed,
-            Visit::Changed => {
-                close_menus_at(host, &self.menus, &self.sounds, level, event.pos, None)
-            }
-            Visit::Decayed => {
-                if finish_decay(
-                    host,
-                    level,
-                    event.pos,
-                    &event.entity.nbt,
-                    DecayMode::Timed {
-                        replace: settings.replace_when_decayed(),
-                    },
-                ) == DecayOutcome::Applied
-                {
-                    close_menus_at(host, &self.menus, &self.sounds, level, event.pos, None);
-                }
-                *event.reply = api::BlockEntityTickReply::Unchanged;
-            }
+        if refreshed {
+            close_menus_at(host, &self.menus, &self.sounds, level, event.pos, None);
         }
+        *event.reply = if dirty {
+            api::BlockEntityTickReply::Changed
+        } else {
+            api::BlockEntityTickReply::Unchanged
+        };
     }
 }
 

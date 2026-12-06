@@ -131,18 +131,24 @@ It does not strip those fields or consume the existing deadline.
 ### Defer timed decay if a private claim cannot be read
 
 Use two disposable copies of the stocked/depleted LAN fixture. In each,
-disable refresh and keep a shared diamond in an ordinary barrel beside the
-converted holder. In the first copy leave `replace_when_decayed = false`.
-Enable it in the second copy.
+use a converted Lootr barrel, disable refresh and keep a shared diamond
+in a separate ordinary barrel. In the first copy leave
+`replace_when_decayed = false`. Enable it in the second copy.
 
 1. With both menus closed, change only one saved private slot's item ID to
    an unregistered ID, as in the [refresh registry fixture](#preserve-a-claim-when-its-item-is-not-registered).
    Confirm the synthetic ID reads back. Schedule decay and note the signed
    seed, absolute deadline, both claims and loose-item count.
-2. Let the deadline expire. Both holders must keep their state and overdue
+2. Let the deadline expire. Both holders must keep their block type, facing and overdue
    deadline. Reopen as the unaffected player. Their own claim is unchanged,
    they receive no decay notice, and the ordinary barrel still shares the
    diamond. No item may spill or reroll.
+   While the item is still unreadable, make an already placed comparator
+   read the retained Lootr holder. With `power_comparators` initially true,
+   reload false then true and require 1 → 0 → 1 without moving the comparator
+   or manually updating neighbors. On a Lootr barrel, verify the unaffected
+   player's open and close still update the barrel front. These updates
+   must not rewrite any private slot, timer deadline, or seed.
 3. Save, fully restart and repeat the checks with the same player identities.
    Restore only the synthetic slot's original ID in each disposable copy.
    The unchanged deadline must now remove the first holder and leave empty

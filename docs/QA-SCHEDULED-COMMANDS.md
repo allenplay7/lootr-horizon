@@ -204,3 +204,25 @@ control. Never introduce synthetic data into a real save.
    Stop and restart before reclaiming. Both players should receive exactly
    one new emerald on the next open, independently. Repeat opens must not
    refill either spent claim.
+
+### Preserve a claim when its item is not registered
+
+Use a separate copy of the LAN fixture. With both menus closed, use the
+operator's block-data command to replace only the stocked fixture slot's
+`id` with `"fixture:old_relic"`, an item ID not registered in the test
+instance. Keep its count and the original emerald slot snapshot. For example,
+after substituting the fixture holder's position, owner key and slot:
+
+```text
+/data modify block <pos> lootr_player_<owner>."<slot>".id set value "fixture:old_relic"
+```
+
+Run the same expiry and restart checks above. Require the synthetic ID to
+read back unchanged after the overdue tick and process restart. The guest
+must keep their spent claim and receive no completion notice. The ordinary
+diamond stays shared. Restore only the original ID in this disposable save,
+without moving the deadline, and verify both claims refresh once with no
+loose items or repeated refill. A Rust regression additionally models
+restoring the item's registry entry at process start without editing the
+saved slot. It also covers a registered item whose damage component cannot
+be decoded.

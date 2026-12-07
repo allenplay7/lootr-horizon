@@ -6,6 +6,7 @@ import math
 from pathlib import Path
 import re
 import subprocess
+import sys
 import time
 
 
@@ -18,6 +19,7 @@ TRAPPED_CHEST = "minecraft:trapped_chest"
 LOOTR_TRAP = "lootr:lootr_trapped_chest"
 SEED = -1234567890123
 GUEST = "LootrTrapGuest"
+FILETIME_UNIX_EPOCH = 116444736000000000
 
 
 class FixtureError(RuntimeError):
@@ -40,6 +42,74 @@ class Client:
         if not isinstance(reply, dict) or result.returncode or reply.get("error") or reply.get("ok") is False:
             raise FixtureError(f"{args[0]} failed: {reply}")
         return reply
+
+
+def process_record(value):
+    if (not isinstance(value, dict) or set(value) != {"pid", "created"}
+        or type(value["pid"]) is not int or value["pid"] <= 0
+        or type(value["created"]) is not int or value["created"] <= FILETIME_UNIX_EPOCH):
+        raise FixtureError("Missing or invalid Windows host process identity")
+    return value
+
+
+def windows_host_process(endpoint, *, expected_process="horizon-client"):
+    # Read only the loopback port. Never echo or retain the endpoint token.
+    try:
+        with endpoint.open("rb") as file:
+            payload = file.read(4097)
+        if len(payload) > 4096:
+            raise ValueError()
+        descriptor = json.loads(payload)
+        port = descriptor.get("port")
+        if descriptor.get("transport") != "tcp" or type(port) is not int or not 1 <= port <= 65535:
+            raise ValueError()
+    except (OSError, ValueError, AttributeError) as exc:
+        raise FixtureError("Expected a pinned Horizon JSON loopback endpoint") from exc
+    command = (
+        "$ErrorActionPreference = 'Stop'; "
+        f"$listeners = @(Get-NetTCPConnection -LocalAddress '127.0.0.1' -LocalPort {port} -State Listen); "
+        "if ($listeners.Count -ne 1) { throw 'Expected one loopback listener' }; "
+        "$p = Get-Process -Id ($listeners[0].OwningProcess); "
+        "@{name=$p.ProcessName; pid=$p.Id; created=$p.StartTime.ToUniversalTime().ToFileTimeUtc()} "
+        "| ConvertTo-Json -Compress"
+    )
+    try:
+        result = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command],
+                                capture_output=True, encoding="utf-8", timeout=20, check=True)
+        record = json.loads(result.stdout)
+        name = record.pop("name", None) if isinstance(record, dict) else None
+        if not isinstance(name, str) or name.lower() != expected_process.lower():
+            raise FixtureError("The Windows loopback listener does not belong to the expected process")
+        return process_record(record)
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        raise FixtureError("Cannot identify the Horizon process owning the Windows loopback listener") from exc
+
+
+def record_run(host, guest, world, previous, read_process=None, *, case=None):
+    case = run_case if case is None else case
+    if read_process is None:
+        if previous is not None and "windows_host_process" in previous:
+            raise FixtureError("Run both phases of Windows restart verification on Windows")
+        return case(host, guest, world, previous)
+    process = process_record(read_process())
+    if previous is not None:
+        prior = process_record(previous.get("windows_host_process"))
+        observed = previous.get("windows_host_observed")
+        if type(observed) is not int or observed < prior["created"]:
+            raise FixtureError("The initial report has no valid Windows host observation time")
+        if process == prior or process["created"] <= observed:
+            raise FixtureError("The Horizon host must be started after the initial report")
+    report = case(host, guest, world, previous)
+    if process_record(read_process()) != process:
+        raise FixtureError("The Windows host process changed during the fixture")
+    observed = FILETIME_UNIX_EPOCH + time.time_ns() // 100
+    if observed < process["created"]:
+        raise FixtureError("The Windows host start time is after the observation")
+    report.update(windows_host_process=process, windows_host_observed=observed)
+    if previous is not None:
+        report["windows_host_restart_verified"] = True
+        report["not_covered"].remove("host process restart confirmation")
+    return report
 
 
 def wait_for(label, read, accept, timeout=12):
@@ -385,7 +455,8 @@ def main():
             previous = json.loads(a.after_restart.read_text(encoding="utf-8"))
             if not isinstance(previous, dict):
                 raise FixtureError("Expected an initial LAN report object")
-        result = run_case(Client(ctl, host), Client(ctl, guest), a.world, previous)
+        process = (lambda: windows_host_process(host)) if sys.platform == "win32" else None
+        result = record_run(Client(ctl, host), Client(ctl, guest), a.world, previous, process)
         with a.report.open("x", encoding="utf-8") as file:
             json.dump(result, file, indent=2)
             file.write("\n")

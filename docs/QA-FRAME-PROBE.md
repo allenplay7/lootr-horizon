@@ -1,0 +1,82 @@
+# Disposable item-frame API check
+
+This test mod investigates [#13](https://github.com/allenplay7/lootr-horizon/issues/13)
+on the Horizon revision in [the manifest](../horizon-mod.toml). It does not
+convert item frames, store any loot, or present a different item to different
+players. Do not use it with a save you intend to keep or include it in a release.
+
+```powershell
+python tools/frame_probe.py --cli C:\path\to\cargo-horizon-mod.exe
+python tools/frame_template.py C:\Fixtures\LootrFrameStructure
+```
+
+The second command writes a real structure template with one stone support and
+one south-facing, rotation-2 vanilla frame holding a single elytra. It creates a
+new output directory and does not open or modify any save.
+
+## Compare structure placement with an ordinary frame
+
+1. Install `dist/lootr_frame_probe.hmod` on the authority for a disposable
+   world. Copy the generated `generated` directory into that world while the
+   authority is stopped. Launch with `--game-tests`. The probe only examines
+   joins in the test area of the Overworld. Do not use personal worlds for this.
+2. Prepare a safe floor around the following positions and place both frames.
+
+   ```text
+   /place template lootr_frame_probe:fixture 4 101 4 clockwise_90
+   /setblock -4 101 4 minecraft:stone
+   /summon minecraft:item_frame -5 101 4 {block_pos:[I;-5,101,4],Facing:4b,ItemRotation:2b,Item:{id:"minecraft:elytra",count:1}}
+   ```
+
+   The template uses actual structure entity placement. Its frame and support
+   turn west with the template. This is an equivalent template fixture, not
+   natural End City generation. The vanilla End City ship creates its elytra
+   frame from a separate data marker rather than a saved template entity.
+3. The authority log should show two `Frame probe join` lines with different
+   positions but `disk=false face=4 rotation=2 item=elytra` on both. You know
+   the origin because you ran the commands. The event gives position, type,
+   dimension and disk-load status, but no origin. Do not classify a loaded
+   frame from those fields, its appearance, or a nearby structure start.
+
+## Verify actor attribution, persistence, and vanilla controls
+
+1. Tag only the structure frame with `/tag <selector> add lootr_frame_probe`,
+   after observing both joins. Choose the target by position and entity type.
+   The independent ordinary frame must not carry that tag.
+2. Connect a distinct remote TCP LAN guest. Use both empty-handed players to
+   rotate the structure frame. Only the acting player should get the marker
+   message, advancing `0 -> 1` on the host click and `1 -> 2` on the guest
+   click. The frame must follow normal rotation, retain its shared elytra,
+   and never grant an item from those clicks. Rotate the ordinary frame once
+   as the guest and require no marker message. Neither player gets any loot.
+3. Save and restart the authority. Both joins should report `disk=true`, and
+   each frame should retain its own rotation and one elytra. Reconnect the
+   same guest and click the marked frame. The actor-only marker should advance
+   `2 -> 3` and the vanilla rotation should advance again.
+4. Move both players out of pickup range, remove each support separately and
+   verify exactly one normal frame item and one elytra drop per support. This
+   is **shared vanilla** behavior, not a proof that private loot can drop or
+   that a private frame can be protected by this probe.
+
+A provenance or pre-add replacement API for both structure-template entities
+and generation-marker spawns would unblock safe automatic conversion. The
+production representation also needs to keep a source item out of the shared
+visible and droppable slot, make delivery authoritative and once per owner,
+and expose only an owner-scoped view. A durable marker by itself is insufficient.
+
+## Observed on the pinned host
+
+On the pinned Linux Horizon 26.3 authority (`0b14f8a`), the real template and
+ordinary summon produced matching facing, rotation and single-elytra snapshots.
+Their join events reported no source and only distinguished fresh joins from
+loads after restart. A separate host and guest received their own marker replies.
+After restarting, the marked frame's counter resumed and both frames retained
+their vanilla item and rotation. Removing each support produced one shared
+frame and one shared elytra, with no gains to either player. This verified the
+ordinary controls and the equivalent template, not private delivery or a
+naturally generated End City ship.
+
+The pinned host [builds the End City ship frame from a data marker](https://github.com/Cha0sCollective/Horizon/blob/0b14f8acfd97fa2c750e42795249dcc981178ca4/crates/horizon-world/src/worldgen/structure/end_city.rs#L429-L463).
+That separate path is why a template-entity-only extension would be insufficient.
+Linux and Windows CI build and test the fixture and generate its template. They
+do not install the probe or run the world. The installed Windows rerun is pending.

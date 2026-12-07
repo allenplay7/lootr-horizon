@@ -36,6 +36,21 @@ unchanged. The guest's spent private claim should still be empty and the
 host's should still be stocked. The ordinary diamond stays shared, the
 guest owns exactly two emeralds, and there should be no loose items.
 
+### Refuse a title that cannot be copied losslessly
+
+On a separate stopped disposable copy, replace the styled control's
+`CustomName` with an NBT string containing a lone UTF-16 high surrogate.
+Use an offline NBT editor that preserves raw Java modified-UTF units.
+For the valid literal control, use a non-BMP character such as `🧭`.
+
+The malformed string must not become a Lootr title containing a replacement
+character. Check that the holder stays vanilla and gives at most the one
+shared emerald. If the host already normalizes the string on load, record
+that result separately. It is not a live reproduction of the invalid-title
+case. The valid control should convert with the exact Unicode title,
+same seed and one private emerald per owner. Repeat the shared/depleted
+controls after a full LAN restart and count items as above.
+
 ### Check the recovered literal title
 
 In Survival, break the literal-named Lootr chest after confirming it still

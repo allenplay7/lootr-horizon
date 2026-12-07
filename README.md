@@ -26,6 +26,7 @@ These commands require operator level 2 and use the command's execution dimensio
 /lootr status <pos>
 /lootr inspect-claim <pos> <player-uuid>
 /lootr openers <pos> [after-uuid]
+/lootr opener-history <pos> [after-uuid]
 /lootr prepare <pos>
 /lootr inspect-area <from> <to>
 /lootr prepare-area <from> <to>
@@ -44,6 +45,8 @@ These commands require operator level 2 and use the command's execution dimensio
 `reset-player` and `reset-uuid` refuse a target if a noncanonical spelling of its saved UUID key exists. They do not delete one record and leave the other behind or close any menu on refusal. Unambiguous targets and the explicit `reset-all` command keep their existing behavior.
 
 `openers` lists up to eight current saved claim UUIDs, including offline players and spent claims, to the invoking operator only. Follow the suggested next-page command for more. The list shows no player names, item stacks or historical credit, and makes no changes. See the [disposable LAN check](docs/QA-CLAIM-INSPECTION.md#list-current-claims-without-reading-private-items).
+
+`opener-history` lists the saved first-open records separately, with the same operator permission and pagination. It does not list pending opens or infer a history from current inventory slots. A reset can remove a current claim while leaving its first-open record. On an older save, a legacy claim might not have a record until the port accounts for it during a normal open, reset or refresh. Previously removed claims cannot be reconstructed. See the [history check](docs/QA-CLAIM-INSPECTION.md#distinguish-open-history-from-current-claims).
 
 `prepare` converts one unopened vanilla single chest, trapped chest, barrel, or uncoloured shulker box that already has a pending loot table. It respects the same conversion filters, preserves the table and signed seed, and does not roll loot, create claims or timers, or open a menu. It refuses paired chests, ordinary storage, locks, custom data, and existing Lootr blocks. It is not Java Lootr's reference-inventory conversion.
 
@@ -116,7 +119,11 @@ An opening player sees a private action-bar notice when a timer is within `timer
 
 Players do not need operator permissions to use `/lootr notices` to check their preference, `/lootr notices false` to mute their own timer notices, or `/lootr notices true` to restore them. The preference belongs to that player in this world's save. It does not change anyone else's notices, the server's notice limits, loot, or timer deadlines.
 
-On a compatible client, a first new personal claim can show a small burst of particles near the container for the opener alone. It uses the client's ordinary particle settings and is separate from timer notices. Older clients that do not support the optional cue still get their private inventory.
+On a compatible client, a first new personal claim can show a small burst of particles near the container for the opener alone. To mute only this effect, set `first_claim_particles = false` in that client's `config/lootr-client.conf`. The setting defaults to true and reloads while the client is running. It does not change timer notices, advancement credit, inventories, or other clients. Older clients that do not support the optional cue still get their private inventory.
+
+A server can opt in to sparse, owner-only hints with `ambient_unopened_particles = true` in the server config. The cue marks a nearby Lootr container with no saved claim for **that viewer**. It is off by default on the server. Each client can independently mute it with `unopened_particles = false` in `config/lootr-client.conf`. The optional pulse has no items or other players' state and does not affect first-claim sparks, ordinary storage or loot. This is a short-range hint, not Java's frustum-based particle field or player-specific textures.
+
+Set `ambient_timer_particles = true` on the server to show nearby hints for active timers. Refresh is visible only to a viewer with their own saved, nonpending claim. Decay marks the container's shared deadline for nearby viewers and conveys no claim information. When both hints apply at the same container, the earlier timer wins and decay wins ties. A disabled or expired timer does not emit a hint. Each client can mute `refresh_particles` and `decay_particles` independently. These are visual cues only, not changes to timers or to existing action-bar notices.
 
 Set `power_comparators = false` to make converted-container comparators output 0. When Horizon reloads the setting, converted containers notify nearby comparators on their next block-entity tick. Containers outside ticking range catch up when they resume ticking.
 
@@ -173,4 +180,27 @@ the release notes explicitly include the WebAssembly variant.
 Compare the SHA-256 of each downloaded `.hmod` with its own sidecar before installing. On Windows,
 `Get-FileHash -Algorithm SHA256 <path-to-hmod>` prints the digest. When both downloaded files are
 in the same directory on Linux, use `sha256sum -c <filename>.hmod.sha256`.
+
+### Verify assets after publication
+
+Record the checksums from the verified build **before** uploading. From the
+release source checkout, run the following after publication and retain the
+JSON result with the release evidence. This example verifies the published
+v0.4.3 native package against its previously verified digest.
+
+```powershell
+python tools/check_published_release.py --version 0.4.3 --native-sha256 c4ce4e96af28cf4277c63d86d5aedc3e9aa73dc88949802f4cee71a9d51c8a02 --download
+```
+
+Substitute the new version and its own recorded digest for a new release.
+If the release also ships WebAssembly, add `--wasm-sha256` with that
+variant's pre-upload digest. The verifier retrieves each package and its
+own checksum file independently and checks both against the recorded
+build. It also checks the release version and intended Horizon pin in the
+archive. To verify an already downloaded pair instead, replace
+`--download` with `--directory C:\Fixtures\DownloadedRelease`.
+Use a fresh download for post-publication evidence, not files from
+`dist`. This verifies published bytes but does not install a package or
+replace the live Windows fixture.
+
 [License and notices](NOTICE.md)

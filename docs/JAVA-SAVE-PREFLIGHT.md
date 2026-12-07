@@ -29,6 +29,12 @@ inventory contents.
   section palette selects the same kind of Lootr block at that exact
   position. A private inventory with no remaining stacks still counts as
   an existing claim.
+- The saved claim wrapper and container metadata must match the pinned Java
+  format. Unrecognized fields at either level are refused. Optional legacy
+  type markers must agree with the modern block kind. The audit checks the
+  shape of the visual opener list, display-name field, and opened flag
+  without displaying their contents. Visual openers are not first-open
+  history, and the verified block entity remains the source of a custom title.
 - The owner record itself must use upstream Lootr's `uuid` and `chest`
   fields only. An extension beside those fields is refused before any
   staging or overlay write. The report does not print the field or its value.
@@ -632,9 +638,10 @@ outputs even though the real Overworld claim still matches. The test checks
 the exact orphaned location and that no input bytes changed.
 
 The normal GameTest also checks a separate copy of the authentic two-owner
-sidecar with one unsupported owner field added. Both the Java and upgraded
-copies carry identical sidecars, so the owner schema check must refuse
-before either export. The unmodified fixture still migrates, and none
+sidecar with one unsupported owner field added, then repeats with an
+extension at the container’s claim metadata level instead. Both the Java
+and upgraded copies carry identical sidecars, so the schema check must
+refuse before either export. The unmodified fixture still migrates, and none
 of the input copies is changed by either test.
 
 ### Optional upstream timer fixture

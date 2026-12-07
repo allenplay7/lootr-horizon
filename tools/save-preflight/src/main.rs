@@ -189,6 +189,15 @@ fn parse_claim(root: &Tag, relative: &Path) -> Result<Claim> {
     if int(root, "DataVersion")? != VERSION {
         return Err("claim file is not Java 1.21.1".into());
     }
+    let Tag::Compound(envelope) = root else {
+        return Err("unsupported Java claim envelope".into());
+    };
+    if envelope
+        .keys()
+        .any(|field| !matches!(field.to_string().as_deref(), Ok("DataVersion" | "data")))
+    {
+        return Err("unsupported Java claim envelope".into());
+    }
     let data = root.get("data").ok_or("missing saved claim data")?;
     let id = uuid(data.get("uuid"))?;
     let key = uuid_key(id);
@@ -197,11 +206,11 @@ fn parse_claim(root: &Tag, relative: &Path) -> Result<Claim> {
     {
         return Err("claim path or saved key does not match its UUID".into());
     }
-    let kind = match string(data, "newType")?.as_str() {
-        "lootr:chest" => "lootr:lootr_chest",
-        "lootr:trapped_chest" => "lootr:lootr_trapped_chest",
-        "lootr:barrel" => "lootr:lootr_barrel",
-        "lootr:shulker" => "lootr:lootr_shulker",
+    let (kind, legacy_block) = match string(data, "newType")?.as_str() {
+        "lootr:chest" => ("lootr:lootr_chest", 0),
+        "lootr:trapped_chest" => ("lootr:lootr_trapped_chest", 1),
+        "lootr:barrel" => ("lootr:lootr_barrel", 2),
+        "lootr:shulker" => ("lootr:lootr_shulker", 3),
         _ => return Err("unsupported Java Lootr type".into()),
     };
     if int(data, "size")? != 27
@@ -210,6 +219,7 @@ fn parse_claim(root: &Tag, relative: &Path) -> Result<Claim> {
     {
         return Err("unsupported inventory size or reference inventory".into());
     }
+    validate_claim_metadata(data, legacy_block)?;
     let Some(Tag::IntArray(pos)) = data.get("position") else {
         return Err("missing container position".into());
     };
@@ -230,6 +240,44 @@ fn parse_claim(root: &Tag, relative: &Path) -> Result<Claim> {
         seed: *seed,
         counts: inspect_inventories(data)?,
     })
+}
+
+// Match LootrSavedData#save and ILootrInfo#saveInfoToTag on the
+// pinned upstream version. Unknown envelope data may contain inventory
+// or ownership semantics. Never discard it while creating a usable copy.
+fn validate_claim_metadata(data: &Tag, legacy_block: i32) -> Result<()> {
+    let Tag::Compound(fields) = data else {
+        return Err("invalid Java claim metadata shape".into());
+    };
+    for (field, value) in fields {
+        let valid = match field.to_string().as_deref() {
+            Ok(
+                "newType" | "position" | "key" | "dimension" | "uuid" | "size" | "table" | "seed"
+                | "inventories" | "actualOpeners",
+            ) => true,
+            // These optional ordinals are redundant for modern Lootr but
+            // must agree with the block-holder designation when present.
+            Ok(name @ ("type" | "blockType")) => {
+                let expected = if name == "type" { 0 } else { legacy_block };
+                if value != &Tag::Int(expected) {
+                    return Err("conflicting legacy claim type".into());
+                }
+                true
+            }
+            // The block entity is the source of the custom title. Visual
+            // openers are not claim keys or actual first-open history.
+            Ok("name") => matches!(value, Tag::String(_)),
+            Ok("openers") => {
+                matches!(value, Tag::List(openers) if openers.iter().all(|opener| uuid(Some(opener)).is_ok()))
+            }
+            Ok("hasBeenOpened") => matches!(value, Tag::Byte(0 | 1)),
+            _ => return Err("unsupported Java claim metadata".into()),
+        };
+        if !valid {
+            return Err("invalid Java claim metadata shape".into());
+        }
+    }
+    Ok(())
 }
 
 fn block_entity(chunk: &Tag, position: [i32; 3]) -> Result<&Tag> {

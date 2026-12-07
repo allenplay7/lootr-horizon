@@ -317,7 +317,7 @@ fn extend_owner_record(owner: &mut Tag) {
     );
 }
 
-fn assert_extended_owner_refused(source: &Path, dest: &Path) {
+fn assert_redacted_sidecar_refusal(source: &Path, dest: &Path, reason: &str, field: &str) {
     let bytes = |path: &Path| {
         let mut files = BTreeMap::new();
         fixture_files(path, path, &mut files);
@@ -333,9 +333,9 @@ fn assert_extended_owner_refused(source: &Path, dest: &Path) {
     assert!(!stage_claims(source, &bundle, &mut report).unwrap());
     assert!(!build_region_overlay(source, dest, &overlay, &mut report).unwrap());
     let report = String::from_utf8(report).unwrap();
-    assert!(report.contains("unsupported private owner record"));
+    assert!(report.contains(reason), "{report}");
     assert!(!report.contains("private test sentinel"));
-    assert!(!report.contains("alternateInventory"));
+    assert!(!report.contains(field));
     assert!(!bundle.exists() && !overlay.exists());
     assert_eq!(bytes(source), source_before);
     assert_eq!(bytes(dest), dest_before);
@@ -349,7 +349,104 @@ fn unknown_owner_record_never_produces_a_partial_export() {
     let world = staging_world(vec![inventory(11, None), stocked], holder.clone());
     let dest = upgraded_world(vec![holder], 1230);
     copy_java_sidecars(&world.0, &dest.0);
-    assert_extended_owner_refused(&world.0, &dest.0);
+    assert_redacted_sidecar_refusal(
+        &world.0,
+        &dest.0,
+        "unsupported private owner record",
+        "alternateInventory",
+    );
+}
+
+#[test]
+fn claim_envelope_refuses_unrecognized_or_conflicting_metadata_without_writing() {
+    let holder = block("lootr:lootr_chest", ID, SEED);
+    for (at_root, field, value, expected) in [
+        (
+            true,
+            "ExtraWrapper",
+            text("private envelope sentinel"),
+            "unsupported Java claim envelope",
+        ),
+        (
+            false,
+            "ExtraOwnerData",
+            text("private envelope sentinel"),
+            "unsupported Java claim metadata",
+        ),
+        (false, "type", Tag::Int(1), "conflicting legacy claim type"),
+        (
+            false,
+            "blockType",
+            Tag::Int(2),
+            "conflicting legacy claim type",
+        ),
+        (
+            false,
+            "hasBeenOpened",
+            Tag::Byte(2),
+            "invalid Java claim metadata shape",
+        ),
+        (
+            false,
+            "name",
+            Tag::Int(9),
+            "invalid Java claim metadata shape",
+        ),
+        (
+            false,
+            "openers",
+            Tag::List(vec![text("private envelope sentinel")]),
+            "invalid Java claim metadata shape",
+        ),
+    ] {
+        let world = staging_world(
+            vec![inventory(11, None), inventory(22, Some(vec![item(7)]))],
+            holder.clone(),
+        );
+        let path = world.0.join(format!("data/lootr/{}.dat", uuid_key(ID)));
+        let mut claim = claim_file(vec![
+            inventory(11, None),
+            inventory(22, Some(vec![item(7)])),
+        ]);
+        let target = if at_root {
+            &mut claim
+        } else {
+            claim.get_mut("data").unwrap()
+        };
+        let Tag::Compound(fields) = target else {
+            unreachable!()
+        };
+        fields.insert(field.into(), value);
+        gzip(&path, claim);
+        let dest = upgraded_world(vec![holder.clone()], 1230);
+        copy_java_sidecars(&world.0, &dest.0);
+        let scratch = Scratch::new();
+        let bundle = scratch.0.join("refused.lootr-stage");
+        let overlay = scratch.0.join("refused-overlay");
+        let bytes = fs::read(&path).unwrap();
+        let mut report = Vec::new();
+        assert!(!audit(&world.0, &mut report).unwrap(), "{field}");
+        assert!(
+            !stage_claims(&world.0, &bundle, &mut report).unwrap(),
+            "{field}"
+        );
+        assert!(
+            !build_region_overlay(&world.0, &dest.0, &overlay, &mut report).unwrap(),
+            "{field}"
+        );
+        let report = String::from_utf8(report).unwrap();
+        assert!(report.contains(expected), "{report}");
+        if field.starts_with("Extra") {
+            assert!(!report.contains(field), "{report}");
+        }
+        assert!(!report.contains("private envelope sentinel"), "{report}");
+        assert!(!bundle.exists() && !overlay.exists());
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        assert_eq!(
+            fs::read(dest.0.join(path.strip_prefix(&world.0).unwrap())).unwrap(),
+            bytes
+        );
+    }
 }
 
 fn entity_chunk(position: [i32; 2], rows: Vec<Tag>) -> Tag {
@@ -3330,10 +3427,35 @@ fn upstream_java_gametest_then_lootr_overlay() {
         // the overlay, not just the source/upgrade fingerprint check.
         gzip(&copy.join(&sidecar), extended.clone());
     }
-    assert_extended_owner_refused(&extended_source.0, &extended_dest.0);
+    assert_redacted_sidecar_refusal(
+        &extended_source.0,
+        &extended_dest.0,
+        "unsupported private owner record",
+        "alternateInventory",
+    );
     println!(
         "A separate Java-written two-owner fixture with an extra owner field blocked both exports."
     );
+
+    let mut extended_claim = read_nbt(MultiGzDecoder::new(before[&sidecar].as_slice())).unwrap();
+    let Some(Tag::Compound(claim_data)) = extended_claim.get_mut("data") else {
+        panic!("expected a Java Lootr claim compound");
+    };
+    assert!(
+        claim_data
+            .insert("futureOwnerData".into(), text("private test sentinel"))
+            .is_none()
+    );
+    for copy in [&extended_source.0, &extended_dest.0] {
+        gzip(&copy.join(&sidecar), extended_claim.clone());
+    }
+    assert_redacted_sidecar_refusal(
+        &extended_source.0,
+        &extended_dest.0,
+        "unsupported Java claim metadata",
+        "futureOwnerData",
+    );
+    println!("A Java-written sidecar with a top-level claim extension blocked both exports.");
 
     // Leave the real source and checked destination alone. In a scratch
     // copy, use Java-written packed terrain from the genuine holder's chunk

@@ -1,5 +1,8 @@
 //! Build inert Horizon block-entity payloads. This never rewrites a chunk.
-use super::{Claim, LIMIT, Result, VERSION, int, io_err, list, string, timers::Kind, uuid};
+use super::{
+    Claim, LIMIT, Result, VERSION, int, io_err, list, output_inside_world, string, timers::Kind,
+    uuid,
+};
 use horizon_core::nbt::{Compound, Limits, NamedTag, Tag, write_named};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -650,8 +653,8 @@ fn create_bundle(source: &Path, output: &Path, bytes: &[u8]) -> Result<()> {
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     let parent = parent.canonicalize().map_err(io_err)?;
-    if parent.starts_with(source.canonicalize().map_err(io_err)?) {
-        return Err("staging output must be outside the source world".into());
+    if parent.starts_with(source.canonicalize().map_err(io_err)?) || output_inside_world(&parent) {
+        return Err("staging output must be outside all world directories".into());
     }
     let name = output
         .file_name()

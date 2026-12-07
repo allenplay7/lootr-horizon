@@ -1,6 +1,6 @@
 //! Build copy-only region replacements for a stopped, already upgraded fixture.
 use super::{
-    Claim, LIMIT, Result, block_state, int, io_err, list, map_refs,
+    Claim, LIMIT, Result, block_state, int, io_err, list, map_refs, output_inside_world,
     overlay_manifest::{Manifest, base_file, claim_tree, fingerprint},
     read_nbt, region, stage, string, uuid, verify_block_entity,
 };
@@ -160,9 +160,7 @@ fn output_path(path: &Path, source: &Path, destination: &Path) -> Result<PathBuf
         .unwrap_or(Path::new("."))
         .canonicalize()
         .map_err(io_err)?;
-    if parent.starts_with(source)
-        || parent.starts_with(destination)
-        || parent.ancestors().any(|p| p.join("level.dat").is_file())
+    if parent.starts_with(source) || parent.starts_with(destination) || output_inside_world(&parent)
     {
         return Err("the overlay must be outside all world directories".into());
     }

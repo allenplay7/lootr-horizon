@@ -1,5 +1,5 @@
 //! Materialize a new disposable fixture without patching either input tree.
-use super::{Result, io_err, open, overlay_manifest};
+use super::{Result, io_err, open, output_inside_world, overlay_manifest};
 use std::fs::{self, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -55,10 +55,7 @@ fn output_path(path: &Path, base: &Path, overlay: &Path) -> Result<PathBuf> {
         .unwrap_or(Path::new("."))
         .canonicalize()
         .map_err(io_err)?;
-    if parent.starts_with(base)
-        || parent.starts_with(overlay)
-        || parent.ancestors().any(|p| p.join("level.dat").is_file())
-    {
+    if parent.starts_with(base) || parent.starts_with(overlay) || output_inside_world(&parent) {
         return Err("the fixture must be outside the overlay and all world directories".into());
     }
     Ok(parent.join(name))
@@ -71,9 +68,16 @@ fn copy_base(base: &Path, output: &Path, manifest: &overlay_manifest::Manifest) 
             let entry = entry.map_err(io_err)?;
             let relative = dir.join(entry.file_name());
             // These are deliberately omitted only from the disposable copy.
-            if ["level.dat", "level.dat_old", "session.lock", "data/lootr"]
-                .iter()
-                .any(|name| relative == Path::new(name))
+            // These root metadata names are reserved even on a case-sensitive
+            // filesystem: the fixture might later be opened on Windows.
+            let root_metadata = dir.as_os_str().is_empty()
+                && entry.file_name().to_str().is_some_and(|name| {
+                    ["level.dat", "level.dat_old", "session.lock"]
+                        .iter()
+                        .any(|reserved| name.eq_ignore_ascii_case(reserved))
+                });
+            if root_metadata
+                || relative == Path::new("data/lootr")
                 || manifest.regions.contains_key(&relative)
             {
                 continue;

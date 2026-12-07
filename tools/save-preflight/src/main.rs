@@ -23,6 +23,16 @@ fn io_err(e: io::Error) -> String {
     e.to_string()
 }
 
+fn output_inside_world(parent: &Path) -> bool {
+    // Match the pinned host's world discovery, including a recoverable world
+    // whose primary level file is missing.
+    parent.ancestors().any(|dir| {
+        ["level.dat", "level.dat_old"]
+            .iter()
+            .any(|name| dir.join(name).is_file())
+    })
+}
+
 fn read_nbt(reader: impl Read) -> Result<Tag> {
     let mut bytes = Vec::new();
     reader

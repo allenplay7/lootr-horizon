@@ -220,10 +220,15 @@ This runs the fingerprint check, then writes independent files into a new
 directory outside both inputs. It copies vanilla and other unrelated files,
 uses only the verified region replacements, and omits the old Java
 `data/lootr` files, the `level.dat_old` fallback, and `session.lock` from the
-disposable result. It checks the copied level and replacements again, then
+disposable result. The root level and lock names are reserved
+case-insensitively so an alias copied from Linux cannot become an active
+backup or lock on Windows. It checks the copied level and replacements again, then
 publishes `level.dat` last so an interrupted copy has no level to open.
 Neither input is written or deleted. An existing output, a mismatched base,
 or an already-patched base is refused. Keep all inputs stopped throughout.
+Stage, overlay and materialized-world outputs must also be outside any
+other world directory. A world with only `level.dat_old` still counts
+because Horizon lists it as recoverable.
 Install the pinned Lootr package before opening the generated world. Compare
 the owners' inventories, normal storage, timers, and restart behavior.
 If the required offline upgrade cannot preserve the source holders,

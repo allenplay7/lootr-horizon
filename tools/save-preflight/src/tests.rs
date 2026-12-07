@@ -1203,6 +1203,66 @@ fn materialized_fixture_has_independent_vanilla_files_and_no_stale_claim_data() 
 }
 
 #[test]
+fn all_outputs_refuse_to_write_inside_a_backup_only_world() {
+    let holder = block("lootr:lootr_chest", ID, SEED);
+    let source = staging_world(vec![inventory(11, Some(vec![item(7)]))], holder.clone());
+    let base = upgraded_world(vec![holder], 1230);
+    copy_java_sidecars(&source.0, &base.0);
+    let temp = Scratch::new();
+    let overlay = temp.0.join("overlay");
+    assert!(build_region_overlay(&source.0, &base.0, &overlay, io::sink()).unwrap());
+
+    let recovering = upgraded_world(vec![], 1200);
+    let backup = recovering.0.join("level.dat_old");
+    fs::rename(recovering.0.join("level.dat"), &backup).unwrap();
+    let old = fs::read(&backup).unwrap();
+    let nested = recovering.0.join("nested");
+    fs::create_dir(&nested).unwrap();
+
+    let stage = stage_claims(&source.0, &nested.join("claims.lootr-stage"), io::sink());
+    let replacement = build_region_overlay(&source.0, &base.0, &nested.join("overlay"), io::sink());
+    let playable = fixture_copy::create(&base.0, &overlay, &nested.join("fixture"));
+    assert!(stage.is_err(), "{stage:?}");
+    assert!(replacement.is_err(), "{replacement:?}");
+    assert!(playable.is_err(), "{playable:?}");
+    assert_eq!(fs::read_dir(&nested).unwrap().count(), 0);
+    assert_eq!(fs::read(&backup).unwrap(), old);
+    assert!(!recovering.0.join("level.dat").exists());
+}
+
+#[test]
+fn materializer_never_copies_case_variants_of_backup_or_session_files() {
+    let holder = block("lootr:lootr_chest", ID, SEED);
+    let source = staging_world(vec![inventory(11, Some(vec![item(7)]))], holder.clone());
+    let base = upgraded_world(vec![holder], 1230);
+    copy_java_sidecars(&source.0, &base.0);
+    let temp = Scratch::new();
+    let overlay = temp.0.join("overlay");
+    let output = temp.0.join("fixture");
+    let backup = base.0.join("LEVEL.DAT_OLD");
+    fs::copy(base.0.join("level.dat"), &backup).unwrap();
+    fs::write(base.0.join("SESSION.LOCK"), b"input lock").unwrap();
+    fs::write(base.0.join("ordinary.txt"), b"vanilla control").unwrap();
+    assert!(build_region_overlay(&source.0, &base.0, &overlay, io::sink()).unwrap());
+    assert_eq!(fixture_copy::create(&base.0, &overlay, &output), Ok(1));
+    assert!(output.join("level.dat").is_file());
+    assert!(!output.join("LEVEL.DAT_OLD").exists());
+    assert!(!output.join("SESSION.LOCK").exists());
+    assert_eq!(
+        fs::read(output.join("ordinary.txt")).unwrap(),
+        b"vanilla control"
+    );
+    assert_eq!(
+        fs::read(&backup).unwrap(),
+        fs::read(base.0.join("level.dat")).unwrap()
+    );
+    assert_eq!(
+        fs::read(base.0.join("SESSION.LOCK")).unwrap(),
+        b"input lock"
+    );
+}
+
+#[test]
 fn overlay_refuses_unverified_lootr_holders_in_a_touched_destination_chunk() {
     let holder = block("lootr:lootr_chest", ID, SEED);
     let source = staging_world(vec![inventory(11, None)], holder.clone());

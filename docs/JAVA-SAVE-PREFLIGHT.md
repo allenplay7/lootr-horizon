@@ -81,7 +81,8 @@ team identities into individual accounts.
 Staging accepts supported plain items from the 1.21.1 `simple_dungeon`,
 `abandoned_mineshaft`, `desert_pyramid`, `buried_treasure`,
 `shipwreck_supply`, `underwater_ruin_big`, `underwater_ruin_small`,
-`village/village_weaponsmith`, and `pillager_outpost` loot tables, the standard Water Breathing potion from
+`village/village_weaponsmith`, `pillager_outpost`, and `nether_bridge` loot
+tables, the standard Water Breathing potion from
 buried treasure, single-effect shipwreck stew, standard enchanted books, plain emeralds
 and diamonds, and iron and diamond pickaxes with optional damage and vanilla
 enchantments. Item-specific stack limits must agree with the Java 1.21.1 and
@@ -435,6 +436,15 @@ crossbow contain one item. Each other slot contains 64. The offline
 check compares the exact slots, counts, and Seek reference. This does
 not generate an outpost or play a horn.
 
+Use `--fixture-dimension nether --fixture-table nether_bridge` for the
+Nether fortress table. The Java fixture saves one plain flint and steel,
+one undamaged golden chestplate and one undamaged golden sword in slots
+10–12. Slots 13 and 14 hold 64 Nether wart and 64 Rib armor trim
+smithing templates. The harness checks both owner claims and the
+adjacent ordinary chest in the Nether. It does not generate a fortress
+or test loot rolls. Damaged, enchanted or trimmed gear still refuses
+the entire export.
+
 Use `--fixture-table buried_treasure` to write the newly supported plain
 treasure stacks and the standard potion through the Lootr API. The fixture
 checks the same signed seed, isolated stocked and depleted claims, unchanged
@@ -591,6 +601,13 @@ withdrawn rod after the second restart. Both players' menus must stay empty
 after withdrawal and neither player should pick up an extra loose item or
 rod. The other player must still see the same one remaining shared ingot
 in the ordinary chest.
+
+For a Nether fortress export, check that the stocked owner alone sees
+the five extra slots before and after restart. After withdrawal and a
+second restart, require exactly one of each piece of gear and exactly
+64 of each stackable item in that player's inventory. Both claims
+must stay empty on reopen, with no loose items or change to the
+neighboring ordinary chest beyond the intentional shared withdrawal.
 
 For a pillager outpost export, check that the stocked owner alone sees
 slots 10–16 and 24. Confirm slot 14 has no instrument override and slot

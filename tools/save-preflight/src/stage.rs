@@ -16,8 +16,8 @@ const MAX_STACKS: usize = 16384;
 const MAX_OPEN_HISTORY: usize = 4096;
 
 // Plain simple_dungeon, abandoned_mineshaft, desert_pyramid,
-// buried_treasure, shipwreck_supply, ocean ruin, village weaponsmith and pillager outpost
-// drops plus fixture items.
+// buried_treasure, shipwreck_supply, ocean ruin, village weaponsmith,
+// pillager outpost and Nether fortress drops plus fixture items.
 // The pinned DataFixer fixture checks that their saved IDs and counts do not change.
 pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:activator_rail", 64),
@@ -41,6 +41,7 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:diamond_pickaxe", 1),
     ("minecraft:dune_armor_trim_smithing_template", 64),
     (FISHING_ROD, 1),
+    ("minecraft:flint_and_steel", 1),
     ("minecraft:emerald", 64),
     ("minecraft:enchanted_golden_apple", 64),
     ("minecraft:experience_bottle", 64),
@@ -49,8 +50,10 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:gold_ingot", 64),
     ("minecraft:gold_nugget", 64),
     ("minecraft:golden_apple", 64),
+    ("minecraft:golden_chestplate", 1),
     ("minecraft:golden_helmet", 1),
     ("minecraft:golden_horse_armor", 1),
+    ("minecraft:golden_sword", 1),
     ("minecraft:gunpowder", 64),
     ("minecraft:heart_of_the_sea", 64),
     ("minecraft:iron_boots", 1),
@@ -72,6 +75,7 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:music_disc_cat", 1),
     ("minecraft:music_disc_otherside", 1),
     ("minecraft:name_tag", 64),
+    ("minecraft:nether_wart", 64),
     ("minecraft:oak_sapling", 64),
     ("minecraft:obsidian", 64),
     ("minecraft:paper", 64),
@@ -83,6 +87,7 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:pumpkin_seeds", 64),
     ("minecraft:rail", 64),
     ("minecraft:redstone", 64),
+    ("minecraft:rib_armor_trim_smithing_template", 64),
     ("minecraft:rotten_flesh", 64),
     ("minecraft:saddle", 1),
     ("minecraft:sand", 64),

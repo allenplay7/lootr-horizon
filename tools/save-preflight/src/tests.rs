@@ -2139,6 +2139,53 @@ const OUTPOST_SAMPLE: &[(&str, i32)] = &[
     ("minecraft:sentry_armor_trim_smithing_template", 64),
     ("minecraft:tripwire_hook", 64),
 ];
+const FORTRESS_SAMPLE: &[(&str, i32)] = &[
+    ("minecraft:flint_and_steel", 1),
+    ("minecraft:golden_chestplate", 1),
+    ("minecraft:golden_sword", 1),
+    ("minecraft:nether_wart", 64),
+    ("minecraft:rib_armor_trim_smithing_template", 64),
+];
+
+#[test]
+fn fortress_loot_keeps_vanilla_counts_and_refuses_unverified_gear_components() {
+    for &(id, max) in FORTRESS_SAMPLE {
+        let plain = plain_stack(id, max);
+        assert_eq!(stage::portable_stack(&plain), Ok(plain));
+        assert!(stage::portable_stack(&plain_stack(id, max + 1)).is_err());
+    }
+    for &(id, _) in &FORTRESS_SAMPLE[..3] {
+        let stack = |component, value| {
+            Tag::compound([
+                ("id", text(id)),
+                ("count", Tag::Int(1)),
+                ("components", Tag::compound([(component, value)])),
+            ])
+        };
+        assert!(stage::portable_stack(&stack("minecraft:damage", Tag::Int(1))).is_err());
+        assert!(
+            stage::portable_stack(&stack(
+                "minecraft:enchantments",
+                Tag::compound([(
+                    "levels",
+                    Tag::compound([("minecraft:mending", Tag::Int(1))])
+                )]),
+            ))
+            .is_err()
+        );
+        assert!(
+            stage::portable_stack(&stack(
+                "minecraft:trim",
+                Tag::compound([
+                    ("material", text("minecraft:quartz")),
+                    ("pattern", text("minecraft:rib"))
+                ]),
+            ))
+            .is_err()
+        );
+    }
+}
+
 const WEAPONSMITH_SAMPLE: &[(&str, i32)] = &[
     ("minecraft:apple", 64),
     ("minecraft:iron_boots", 1),
@@ -3367,6 +3414,7 @@ fn upstream_java_gametest_then_lootr_overlay() {
         Ok("buried_treasure") => ("minecraft:chests/buried_treasure", BURIED_TREASURE_SAMPLE),
         Ok("shipwreck_supply") => ("minecraft:chests/shipwreck_supply", SHIPWRECK_SUPPLY_SAMPLE),
         Ok("pillager_outpost") => ("minecraft:chests/pillager_outpost", OUTPOST_SAMPLE),
+        Ok("nether_bridge") => ("minecraft:chests/nether_bridge", FORTRESS_SAMPLE),
         Ok("underwater_ruin_big") => ("minecraft:chests/underwater_ruin_big", RUIN_BIG_SAMPLE),
         Ok("underwater_ruin_small") => {
             ("minecraft:chests/underwater_ruin_small", RUIN_SMALL_SAMPLE)

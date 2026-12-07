@@ -704,6 +704,32 @@ impl Lootr {
         }
     }
 
+    fn commit_interaction_decay(
+        &self,
+        host: &mut dyn ServerHost,
+        container: Container,
+        attempt: impl FnOnce(&mut dyn ServerHost) -> DecayOutcome,
+        mut retire: impl FnMut(&mut dyn ServerHost, u128, Session),
+    ) -> DecayOutcome {
+        let outcome = attempt(host);
+        if outcome == DecayOutcome::Applied {
+            // The block no longer owns these SDK menus. An interaction
+            // may decay it before the next level tick can retire them.
+            let stale: Vec<_> = self
+                .menus
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|(_, session)| session.container == container)
+                .map(|(&uuid, &session)| (uuid, session))
+                .collect();
+            for (uuid, session) in stale {
+                retire(host, uuid, session);
+            }
+        }
+        outcome
+    }
+
     fn save_claim_data(
         &self,
         host: &mut dyn ServerHost,
@@ -2062,7 +2088,7 @@ enum DecayMode {
     Timed { replace: bool },
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum DecayOutcome {
     Applied,
     UnexpectedSharedData,
@@ -2201,14 +2227,21 @@ fn active_data(
     };
     let refreshed = lifecycle::generation(&data) != previous_generation;
     match visit {
-        Visit::Decayed => match finish_decay(
+        Visit::Decayed => match lootr.commit_interaction_decay(
             host,
-            container.level,
-            container.pos,
-            &data,
-            DecayMode::Timed {
-                replace: settings.replace_when_decayed(),
+            container,
+            |host| {
+                finish_decay(
+                    host,
+                    container.level,
+                    container.pos,
+                    &data,
+                    DecayMode::Timed {
+                        replace: settings.replace_when_decayed(),
+                    },
+                )
             },
+            |host, uuid, session| lootr.retire_session(host, uuid, session),
         ) {
             DecayOutcome::Applied => Ok(ActiveData::Unavailable(notice)),
             DecayOutcome::UnreadableClaims => Ok(ActiveData::Ready {
@@ -2558,6 +2591,57 @@ mod viewer_tests {
             remove_session(&sessions, 11, Some(2)),
             Some((b, Some(Edge::LastViewer)))
         );
+    }
+
+    #[test]
+    fn interaction_decay_retires_all_old_viewers_only_after_a_successful_write() {
+        let mut host = FakeHost::new();
+        let chest = fixture(&mut host, [0, 65, 0]);
+        let neighbor = fixture(&mut host, [1, 65, 0]);
+        let replacement = Container {
+            entity: neighbor.entity,
+            ..chest
+        };
+        let lootr = Lootr::default();
+        insert_session(&lootr.menus, 11, menu(chest, 2));
+        insert_session(&lootr.menus, 22, menu(chest, 3));
+        insert_session(&lootr.menus, 33, menu(neighbor, 4));
+        // The SDK fake has no menu backend. Track the exact sessions the
+        // production callback would close instead.
+        let retire = |_: &mut dyn ServerHost, uuid, session| {
+            assert!(
+                remove_matching_session(&lootr.menus, uuid, |current| *current == session)
+                    .is_some()
+            );
+        };
+        for refused in [DecayOutcome::UnreadableClaims, DecayOutcome::WriteRefused] {
+            assert_eq!(
+                lootr.commit_interaction_decay(&mut host, chest, |_| refused, retire),
+                refused
+            );
+            assert_eq!(lootr.menus.lock().unwrap().len(), 3);
+        }
+
+        assert_eq!(
+            lootr.commit_interaction_decay(
+                &mut host,
+                chest,
+                |_| {
+                    assert_eq!(lootr.menus.lock().unwrap().len(), 3);
+                    // A new identity at these coordinates must not lose its
+                    // viewer because the old holder's windows are retired.
+                    insert_session(&lootr.menus, 44, menu(replacement, 5));
+                    DecayOutcome::Applied
+                },
+                retire,
+            ),
+            DecayOutcome::Applied
+        );
+        let viewers = lootr.menus.lock().unwrap();
+        assert!(!viewers.contains_key(&11));
+        assert!(!viewers.contains_key(&22));
+        assert_eq!(viewers[&33], menu(neighbor, 4));
+        assert_eq!(viewers[&44], menu(replacement, 5));
     }
 
     #[test]

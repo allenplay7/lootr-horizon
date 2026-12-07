@@ -319,6 +319,31 @@ restoring the item's registry entry at process start without editing the
 saved slot. It also covers a registered item whose damage component cannot
 be decoded.
 
+### Close both private windows when an interaction decays the holder
+
+Use a new disposable LAN copy of the two-player trapped-chest fixture.
+Disable refresh, enable decay, and set `perform_decay_while_ticking = false`.
+Keep a separate ordinary barrel with one shared diamond. Before decay, put
+one emerald in the host's saved slot and let the guest take theirs.
+Record the exact item and loose-entity counts.
+
+1. Open both players' private menus and verify the trapped signal is 2.
+   Let the original deadline pass with both menus open. Freeze time and
+   confirm the holder and its claims are still there. Have the host click
+   their stocked slot. The click must remove the holder, close **both**
+   old windows before ticking resumes, and transfer no items. The old
+   trapped signal must clear.
+2. Repeat in another disposable copy with the guest's menu open, this
+   time triggering decay by having the host open the holder after the
+   deadline. Run both cases with default removal and with
+   `replace_when_decayed = true`. With replacement, check the new block
+   has its original facing and ordinary vanilla storage, with no saved
+   Lootr claims and no pending loot table.
+3. Save and restart both outcomes. The removed holder must stay gone,
+   or the replacement must reopen as an empty shared chest for both
+   profiles. Player inventories and the ordinary barrel's diamond must
+   match their pre-decay counts, with no extra emeralds or loose items.
+
 ### Expire a refresh from a player action while another menu is open
 
 Use a new disposable LAN world with two Survival profiles, the one-emerald

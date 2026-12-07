@@ -1835,6 +1835,15 @@ const RUIN_SMALL_SAMPLE: &[(&str, i32)] = &[
     ("minecraft:fishing_rod", 1),
 ];
 
+const OUTPOST_SAMPLE: &[(&str, i32)] = &[
+    ("minecraft:arrow", 64),
+    ("minecraft:crossbow", 1),
+    ("minecraft:dark_oak_log", 64),
+    ("minecraft:experience_bottle", 64),
+    ("minecraft:goat_horn", 1),
+    ("minecraft:sentry_armor_trim_smithing_template", 64),
+    ("minecraft:tripwire_hook", 64),
+];
 const WEAPONSMITH_SAMPLE: &[(&str, i32)] = &[
     ("minecraft:apple", 64),
     ("minecraft:iron_boots", 1),
@@ -2435,6 +2444,78 @@ fn plain_stack(id: &str, count: i32) -> Tag {
     Tag::compound([("id", text(id)), ("count", Tag::Int(count))])
 }
 
+fn goat_horn(instrument: Tag, count: i32) -> Tag {
+    Tag::compound([
+        ("id", text("minecraft:goat_horn")),
+        ("count", Tag::Int(count)),
+        (
+            "components",
+            Tag::compound([("minecraft:instrument", instrument)]),
+        ),
+    ])
+}
+
+#[test]
+fn outpost_items_keep_vanilla_horn_instruments_and_refuse_unsafe_patches() {
+    // The Java outpost can save a plain horn. Explicit stock instrument
+    // references must also keep their own sound rather than fall to Ponder.
+    let plain_horn = plain_stack("minecraft:goat_horn", 1);
+    assert_eq!(stage::portable_stack(&plain_horn), Ok(plain_horn));
+    for &id in stage::VANILLA_HORN_INSTRUMENTS {
+        let horn = goat_horn(text(id), 1);
+        assert_eq!(stage::portable_stack(&horn), Ok(horn));
+        assert!(stage::portable_stack(&goat_horn(text(id), 2)).is_err());
+    }
+    for unsupported in [
+        text("test:custom"),
+        text("#minecraft:regular_goat_horns"),
+        Tag::compound([("sound_event", text("minecraft:block.note_block.harp"))]),
+        Tag::Int(1),
+    ] {
+        assert!(stage::portable_stack(&goat_horn(unsupported, 1)).is_err());
+    }
+    let removed = Tag::compound([
+        ("id", text("minecraft:goat_horn")),
+        ("count", Tag::Int(1)),
+        (
+            "components",
+            Tag::compound([(
+                "!minecraft:instrument",
+                Tag::compound([] as [(&str, Tag); 0]),
+            )]),
+        ),
+    ]);
+    assert!(stage::portable_stack(&removed).is_err());
+    let mut horn = goat_horn(text("minecraft:sing_goat_horn"), 1);
+    let Tag::Compound(parts) = horn.get_mut("components").unwrap() else {
+        unreachable!();
+    };
+    parts.insert(
+        "minecraft:custom_data".into(),
+        Tag::compound([("test", Tag::Int(1))]),
+    );
+    assert!(stage::portable_stack(&horn).is_err());
+    let crossbow = plain_stack("minecraft:crossbow", 1);
+    assert_eq!(stage::portable_stack(&crossbow), Ok(crossbow));
+    let charged = Tag::compound([
+        ("id", text("minecraft:crossbow")),
+        ("count", Tag::Int(1)),
+        (
+            "components",
+            Tag::compound([(
+                "minecraft:charged_projectiles",
+                Tag::List(vec![plain_stack("minecraft:arrow", 1)]),
+            )]),
+        ),
+    ]);
+    assert!(stage::portable_stack(&charged).is_err());
+    assert!(stage::portable_stack(&plain_stack("minecraft:crossbow", 2)).is_err());
+    for &(id, limit) in OUTPOST_SAMPLE {
+        assert!(stage::portable_stack(&plain_stack(id, limit)).is_ok());
+        assert!(stage::portable_stack(&plain_stack(id, limit + 1)).is_err());
+    }
+}
+
 fn with_item_name(mut item: Tag, name: Tag) -> Tag {
     let Tag::Compound(fields) = &mut item else {
         unreachable!();
@@ -2577,6 +2658,9 @@ fn pinned_offline_datafix_checks_portable_item_shapes() {
         .iter()
         .map(|&(id, cap)| (id.into(), stack(id, cap)))
         .collect();
+    for &instrument in stage::VANILLA_HORN_INSTRUMENTS {
+        samples.insert(instrument.into(), goat_horn(text(instrument), 1));
+    }
     for &(id, enchantment, level, hidden) in SHIPWRECK_ARMOR_ENCHANTS {
         samples.insert(
             format!("shipwreck_{id}").as_str().into(),
@@ -2860,6 +2944,7 @@ fn upstream_java_gametest_then_lootr_overlay() {
         Ok("desert_pyramid") => ("minecraft:chests/desert_pyramid", DESERT_PYRAMID_SAMPLE),
         Ok("buried_treasure") => ("minecraft:chests/buried_treasure", BURIED_TREASURE_SAMPLE),
         Ok("shipwreck_supply") => ("minecraft:chests/shipwreck_supply", SHIPWRECK_SUPPLY_SAMPLE),
+        Ok("pillager_outpost") => ("minecraft:chests/pillager_outpost", OUTPOST_SAMPLE),
         Ok("underwater_ruin_big") => ("minecraft:chests/underwater_ruin_big", RUIN_BIG_SAMPLE),
         Ok("underwater_ruin_small") => {
             ("minecraft:chests/underwater_ruin_small", RUIN_SMALL_SAMPLE)
@@ -3245,7 +3330,11 @@ fn upstream_java_gametest_then_lootr_overlay() {
     let Some(Tag::Compound(items)) = entity.get(&stocked) else {
         panic!("missing second claim");
     };
-    assert_eq!(items.len(), 3 + extra_stacks.len() + usize::from(with_map));
+    let with_seek_horn = table == "minecraft:chests/pillager_outpost";
+    assert_eq!(
+        items.len(),
+        3 + extra_stacks.len() + usize::from(with_map) + usize::from(with_seek_horn)
+    );
     if with_map {
         let map = items.get(&"26".into()).expect("stocked map slot");
         let id = int(map.get("components").unwrap(), "minecraft:map_id").unwrap();
@@ -3283,6 +3372,13 @@ fn upstream_java_gametest_then_lootr_overlay() {
                 .unwrap()
                 .ids,
             BTreeSet::from([id])
+        );
+    }
+    if with_seek_horn {
+        assert_eq!(
+            items.get(&"24".into()),
+            Some(&goat_horn(text("minecraft:seek_goat_horn"), 1)),
+            "the explicit Seek instrument must not fall back to Ponder",
         );
     }
     for (offset, &(id, count)) in extra_stacks.iter().enumerate() {

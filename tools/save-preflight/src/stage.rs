@@ -16,12 +16,13 @@ const MAX_STACKS: usize = 16384;
 const MAX_OPEN_HISTORY: usize = 4096;
 
 // Plain simple_dungeon, abandoned_mineshaft, desert_pyramid,
-// buried_treasure, shipwreck_supply, ocean ruin and village weaponsmith
+// buried_treasure, shipwreck_supply, ocean ruin, village weaponsmith and pillager outpost
 // drops plus fixture items.
 // The pinned DataFixer fixture checks that their saved IDs and counts do not change.
 pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:activator_rail", 64),
     ("minecraft:apple", 64),
+    ("minecraft:arrow", 64),
     ("minecraft:bamboo", 64),
     ("minecraft:beetroot_seeds", 64),
     ("minecraft:bone", 64),
@@ -32,6 +33,8 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:coast_armor_trim_smithing_template", 64),
     ("minecraft:cooked_cod", 64),
     ("minecraft:cooked_salmon", 64),
+    ("minecraft:crossbow", 1),
+    ("minecraft:dark_oak_log", 64),
     ("minecraft:detector_rail", 64),
     ("minecraft:diamond", 64),
     ("minecraft:diamond_horse_armor", 1),
@@ -40,7 +43,9 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     (FISHING_ROD, 1),
     ("minecraft:emerald", 64),
     ("minecraft:enchanted_golden_apple", 64),
+    ("minecraft:experience_bottle", 64),
     ("minecraft:glow_berries", 64),
+    (GOAT_HORN, 1),
     ("minecraft:gold_ingot", 64),
     ("minecraft:gold_nugget", 64),
     ("minecraft:golden_apple", 64),
@@ -81,11 +86,13 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:rotten_flesh", 64),
     ("minecraft:saddle", 1),
     ("minecraft:sand", 64),
+    ("minecraft:sentry_armor_trim_smithing_template", 64),
     ("minecraft:spider_eye", 64),
     ("minecraft:stone_axe", 1),
     ("minecraft:string", 64),
     ("minecraft:tnt", 64),
     ("minecraft:torch", 64),
+    ("minecraft:tripwire_hook", 64),
     ("minecraft:wheat", 64),
 ];
 
@@ -99,6 +106,20 @@ const CUSTOM_NAME: &str = "minecraft:custom_name";
 const DIAMOND_PICKAXE: &str = "minecraft:diamond_pickaxe";
 const IRON_PICKAXE: &str = "minecraft:iron_pickaxe";
 const FISHING_ROD: &str = "minecraft:fishing_rod";
+const GOAT_HORN: &str = "minecraft:goat_horn";
+const INSTRUMENT: &str = "minecraft:instrument";
+// The Java 1.21.1 goat_horns tag and the 26.3 registry agree on these
+// eight references. Inline instruments and datapack IDs are not verified.
+pub(super) const VANILLA_HORN_INSTRUMENTS: &[&str] = &[
+    "minecraft:ponder_goat_horn",
+    "minecraft:sing_goat_horn",
+    "minecraft:seek_goat_horn",
+    "minecraft:feel_goat_horn",
+    "minecraft:admire_goat_horn",
+    "minecraft:call_goat_horn",
+    "minecraft:yearn_goat_horn",
+    "minecraft:dream_goat_horn",
+];
 const APPLIED_ENCHANTMENTS: &str = "minecraft:enchantments";
 const PICKAXE_ENCHANTMENT_LIMITS: &[(&str, i32)] = &[
     ("efficiency", 5),
@@ -447,6 +468,7 @@ pub(super) fn portable_stack(item: &Tag) -> Result<Tag> {
             stack.insert("id".into(), Tag::String(item.into()));
             patch
         }
+        GOAT_HORN => migrate_horn(patch)?,
         POTION => migrate_buried_treasure_potion(patch)?,
         SUSPICIOUS_STEW => migrate_shipwreck_stew(patch)?,
         DIAMOND_PICKAXE => migrate_pickaxe_components(&patch, 1561)?,
@@ -474,6 +496,21 @@ pub(super) fn portable_stack(item: &Tag) -> Result<Tag> {
         stack.insert("components".into(), Tag::Compound(converted));
     }
     Ok(Tag::Compound(stack))
+}
+
+fn migrate_horn(patch: Compound) -> Result<Compound> {
+    match patch.get(&INSTRUMENT.into()) {
+        None if patch.is_empty() => Ok(patch),
+        Some(Tag::String(id))
+            if patch.len() == 1
+                && id
+                    .to_string()
+                    .is_ok_and(|name| VANILLA_HORN_INSTRUMENTS.contains(&name.as_str())) =>
+        {
+            Ok(patch)
+        }
+        _ => Err("unsupported Java goat horn instrument or component".into()),
+    }
 }
 
 fn migrate_buried_treasure_potion(patch: Compound) -> Result<Compound> {

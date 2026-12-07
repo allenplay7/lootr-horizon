@@ -74,8 +74,8 @@ team identities into individual accounts.
 
 Staging accepts supported plain items from the 1.21.1 `simple_dungeon`,
 `abandoned_mineshaft`, `desert_pyramid`, `buried_treasure`,
-`shipwreck_supply`, `underwater_ruin_big`, `underwater_ruin_small`, and
-`village/village_weaponsmith` loot tables, the standard Water Breathing potion from
+`shipwreck_supply`, `underwater_ruin_big`, `underwater_ruin_small`,
+`village/village_weaponsmith`, and `pillager_outpost` loot tables, the standard Water Breathing potion from
 buried treasure, single-effect shipwreck stew, standard enchanted books, plain emeralds
 and diamonds, and iron and diamond pickaxes with optional damage and vanilla
 enchantments. Item-specific stack limits must agree with the Java 1.21.1 and
@@ -108,6 +108,13 @@ damage, trims, and unsupported component patches instead of discarding
 them. Undamaged fishing rods can likewise preserve one compatible vanilla
 `on_random_loot` enchantment with its tooltip visibility. Unknown or
 multiple enchantments and other custom rod components are refused.
+
+A goat horn may be plain or carry exactly one explicit built-in instrument
+reference. All eight vanilla 1.21.1 horn IDs are also present in 26.3.
+The tool preserves the reference instead of substituting the default
+Ponder. It refuses inline instruments, custom references, component
+removals, and other unsupported components. Crossbows must be plain
+and uncharged. Both items must have a count of one.
 
 Inert staging still refuses filled maps because it does not bind world data.
 The region overlay described below supports one map per stack. A plain
@@ -406,6 +413,15 @@ checks below to all seven slots. The fixture does not generate a village
 or test loot rolls. Damaged, enchanted or otherwise unsupported iron
 armor components still refuse the export.
 
+Use `--fixture-table pillager_outpost --fixture-container barrel` to save
+arrows, a plain crossbow, dark oak logs, experience bottles, a plain goat
+horn, a Sentry armor trim smithing template, and tripwire hooks in slots
+10–16 (in that order). Slot 24 contains a second horn made using Java's
+vanilla instrument registry, explicitly set to Seek. Each horn and the
+crossbow contain one item. Each other slot contains 64. The offline
+check compares the exact slots, counts, and Seek reference. This does
+not generate an outpost or play a horn.
+
 Use `--fixture-table buried_treasure` to write the newly supported plain
 treasure stacks and the standard potion through the Lootr API. The fixture
 checks the same signed seed, isolated stocked and depleted claims, unchanged
@@ -545,6 +561,15 @@ withdrawn rod after the second restart. Both players' menus must stay empty
 after withdrawal and neither player should pick up an extra loose item or
 rod. The other player must still see the same one remaining shared ingot
 in the ordinary chest.
+
+For a pillager outpost export, check that the stocked owner alone sees
+slots 10–16 and 24. Confirm slot 14 has no instrument override and slot
+24 has `minecraft:seek_goat_horn` before and after the first restart.
+After withdrawal and the second restart, the stocked owner should have
+exactly two horns, one plain crossbow, and the five specified 64-item
+stacks. In Survival, play the two horns and confirm they produce the
+default Ponder and the distinct Seek sound. Count loose items and
+check that the depleted claim and ordinary chest remain unchanged.
 
 For a filled-map export, also check slot 26 on the stocked owner's menu
 before and after the first restart. The depleted owner must never see it. For the

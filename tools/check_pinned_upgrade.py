@@ -190,7 +190,7 @@ if __name__ == "__main__":
                         default="chest", help="upstream Lootr container type to generate")
     parser.add_argument("--fixture-table",
                         choices=("simple_dungeon", "abandoned_mineshaft", "desert_pyramid",
-                                 "buried_treasure", "shipwreck_supply",
+                                 "buried_treasure", "shipwreck_supply", "pillager_outpost",
                                  "underwater_ruin_big", "underwater_ruin_small",
                                  "village/village_weaponsmith"),
                         default="simple_dungeon", help="pending loot table and saved stack fixture")

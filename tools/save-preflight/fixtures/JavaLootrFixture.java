@@ -25,6 +25,8 @@ import net.minecraft.class_2960;
 import net.minecraft.class_4516;
 import net.minecraft.class_5321;
 import net.minecraft.class_6302;
+import net.minecraft.class_7430;
+import net.minecraft.class_7445;
 import net.minecraft.class_7924;
 import net.minecraft.class_7923;
 import net.minecraft.class_8934;
@@ -68,6 +70,8 @@ public final class JavaLootrFixture implements FabricGameTest {
             case "desert_pyramid" -> new String[]{"dune_armor_trim_smithing_template", "sand", "spider_eye"};
             case "buried_treasure" -> new String[]{"cooked_cod", "cooked_salmon", "heart_of_the_sea",
                 "iron_sword", "leather_chestplate", "potion", "prismarine_crystals", "tnt"};
+            case "pillager_outpost" -> new String[]{"arrow", "crossbow", "dark_oak_log", "experience_bottle",
+                "goat_horn", "sentry_armor_trim_smithing_template", "tripwire_hook"};
             case "shipwreck_supply" -> new String[]{"bamboo", "carrot", "coast_armor_trim_smithing_template",
                 "moss_block", "paper", "poisonous_potato", "potato", "pumpkin", "suspicious_stew",
                 "leather_helmet", "leather_chestplate", "leather_leggings", "leather_boots"};
@@ -139,6 +143,12 @@ public final class JavaLootrFixture implements FabricGameTest {
                 }
                 inventory.method_5447(26, map);
             }
+            if (table.equals("pillager_outpost")) {
+                var horn = class_7923.field_41178.method_10223(class_2960.method_60654("minecraft:goat_horn"));
+                var seek = test.method_35943().method_30349().method_46762(class_7924.field_41275)
+                    .method_46747(class_7445.field_39128);
+                inventory.method_5447(24, class_7430.method_43558(horn, seek));
+            }
             for (int i = 0; i < extras.length; i++) {
                 var id = class_2960.method_60654("minecraft:" + extras[i]);
                 var item = class_7923.field_41178.method_10223(id);
@@ -146,7 +156,7 @@ public final class JavaLootrFixture implements FabricGameTest {
                     case "iron_pickaxe", "iron_sword", "leather_helmet", "leather_chestplate",
                          "leather_leggings", "leather_boots", "potion", "suspicious_stew",
                          "stone_axe", "golden_helmet", "fishing_rod", "iron_boots",
-                         "iron_chestplate", "iron_helmet", "iron_leggings" -> 1;
+                         "iron_chestplate", "iron_helmet", "iron_leggings", "crossbow", "goat_horn" -> 1;
                     default -> 64;
                 };
                 var sample = extras[i].equals("potion")

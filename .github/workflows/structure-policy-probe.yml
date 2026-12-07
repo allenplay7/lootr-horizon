@@ -1,0 +1,22 @@
+name: Structure policy probe checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  structure-policy-probe:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install 1.99.1 --profile minimal --component rustfmt --component clippy --target wasm32-unknown-unknown
+      - name: Check standalone probe
+        run: python tools/structure_policy_probe.py

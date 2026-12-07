@@ -74,17 +74,24 @@ level 0 before opening menus, even if a refusal check fails. It then verifies th
 still gets no item and the guest gets exactly one independent emerald.
 Both players open the ordinary chest together. When the host takes its one
 diamond, the guest's view must become empty too.
+Start with no dropped items near the fixture. The driver also checks for
+loose items at the end of each phase, since one extra drop would not
+necessarily change either player's inventory.
 
 Disconnect the guest to the title screen and fully restart the host
 process. Reopen the same world, use the same profiles, and open LAN with
 no guest connected. Run the same command with a different `--report` and
 `--after-restart C:\Fixtures\op-first.json`. Use a fresh first-phase report
-that includes the two permission levels. Both personal claims must still
+that includes the two permission levels and, on Windows, the host process
+receipt. Both personal claims must still
 be depleted, each player must still own one emerald, and the ordinary
 chest must be empty with its one diamond held by the host.
 
-Record the actual process restart and installed package checksum separately.
-The driver does not automate those steps, the operator's
+On Windows, the driver checks that the process owning the Horizon
+loopback endpoint started after the initial report. A same-process world
+reload is not a pass. The driver does not stop or start Horizon. On other
+platforms record the restart separately. Record the installed package
+checksum separately on all platforms. The driver does not automate the operator's
 intentional reset at the end of the manual case, or the prepare/area fixtures
 below. Its CI tests use modeled replies, not game clients.
 
@@ -143,6 +150,13 @@ chest and barrel and confirm the exact titles. Let only the guest take the
 one emerald from each. A second restart must leave the host’s stock and the
 guest’s empty claims unchanged. Open the styled chest normally and verify
 it still offers one shared vanilla emerald, never a private claim.
+
+Repeat the preview and preparation checks with the
+[lossless Unicode controls](QA-CUSTOM-LOOT.md#refuse-a-title-that-cannot-be-copied-losslessly).
+An invalid UTF-16 title must not enter the area candidate list, and a
+direct `/lootr prepare` must leave its pending table and seed alone.
+The valid non-BMP control must keep its exact name after preparation,
+private opening and restart.
 
 ## Preview an area without changing the save
 
@@ -315,6 +329,47 @@ unchanged. After a full host restart, repeat the refusal with the duplicate
 keys still present. Restore only the canonical spelling and verify the
 normal two-target reset, one intentional refill per reset target, and no
 loose or duplicated items.
+
+## Distinguish open history from current claims
+
+This check requires the first-open accounting draft and two distinct LAN
+players. Use a disposable instance on the pinned host with timers disabled,
+a converted chest with a one-emerald table and a nearby ordinary barrel
+containing one shared diamond. Never edit a normal save. Use a stopped copy
+of a v0.4.3 fixture for the upgrade case.
+
+1. Both players open the new private chest once. Leave the operator's
+   emerald in place and have the guest withdraw exactly one. Only the
+   level-2 operator should receive the output of
+   `/lootr opener-history <pos>`. It should list both UUIDs, including the
+   depleted guest, without names or item information. The guest must
+   receive neither the operator's output nor their own listing when
+   invoking either command form at level 0 or 1.
+2. In another disposable checkout, use `/data merge block` on a copied
+   holder to add more than eight synthetic
+   `lootr_opened_<32 lowercase hex digits>` keys with value `1b`.
+   Add one pending value `0b`, a wrong-type value `1`, a mixed-case key
+   and a legacy `lootr_player_` compound with no matching history key.
+   Across the history pages, every canonical `1b` UUID should appear once
+   in ascending order and none of the four controls should appear.
+   `openers` still lists current claim compounds rather than history.
+   A malformed cursor should list neither. Compare raw NBT and item
+   counts before and after inspection to confirm it writes nothing.
+3. On the unmodified first fixture, run `reset-uuid` for the depleted
+   guest. Before any further private opening, restart the whole host and
+   compare both lists. The guest's current claim is absent and their
+   history record remains. The operator's private slot and the ordinary
+   barrel still contain their one item each. No extra items should appear.
+   Then let the guest open and withdraw their one intentionally reset
+   reward. Reopening cannot refill it or increase the historical count.
+4. On the v0.4.3 copy, a pre-existing claim without a history key appears
+   only in `openers` until that claim is accounted for by an ordinary
+   open. Reopen the spent guest's claim without resetting it. It stays
+   empty, records the guest without new first-open advancement credit,
+   and remains that way after another full restart.
+
+A listed UUID means only that the saved marker is accounted for. The port
+does not infer previously erased history or look up player names.
 
 ## Diagnose one unreadable private claim without opening it
 

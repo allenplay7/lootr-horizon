@@ -1,5 +1,7 @@
 //! Materialize a new disposable fixture without patching either input tree.
-use super::{Result, io_err, open, output_inside_world, overlay, overlay_manifest};
+use super::{
+    Result, io_err, java_lootr_directory, open, output_inside_world, overlay, overlay_manifest,
+};
 use std::fs::{self, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -18,6 +20,9 @@ pub(super) fn create(base: &Path, overlay: &Path, output: &Path) -> Result<usize
     builder.create(&output).map_err(io_err)?;
     let result = (|| {
         copy_base(&base, &output, &manifest)?;
+        if java_lootr_directory(&output)?.is_some() {
+            return Err("disposable copy still contains Java Lootr sidecars".into());
+        }
         manifest.verify_maps(&output)?;
         // Inspect the files we actually copied before publishing level.dat.
         // Unlisted regions are not bound by the overlay's fingerprints.

@@ -1442,6 +1442,83 @@ fn all_outputs_refuse_to_write_inside_a_backup_only_world() {
 }
 
 #[test]
+fn sidecar_root_aliases_refuse_exports_and_verification_without_mutating_inputs() {
+    let holder = block("lootr:lootr_chest", ID, SEED);
+    let source = staging_world(vec![inventory(11, Some(vec![item(7)]))], holder.clone());
+    let base = upgraded_world(vec![holder], 1230);
+    copy_java_sidecars(&source.0, &base.0);
+    let temp = Scratch::new();
+    let overlay = temp.0.join("overlay");
+    assert!(build_region_overlay(&source.0, &base.0, &overlay, io::sink()).unwrap());
+    for (relative, alias) in [("data", "DATA"), ("data/lootr", "data/LOOTR")] {
+        for world in [&source.0, &base.0] {
+            let canonical = world.join(relative);
+            let intermediate = canonical.with_extension("temporary");
+            fs::rename(&canonical, &intermediate).unwrap();
+            fs::rename(&intermediate, world.join(alias)).unwrap();
+        }
+        let snapshot = |path: &Path| {
+            let mut files = BTreeMap::new();
+            fixture_files(path, path, &mut files);
+            files
+        };
+        let before = (snapshot(&source.0), snapshot(&base.0));
+        let stage = temp.0.join("stage");
+        let bad_overlay = temp.0.join("bad-overlay");
+        let fixture = temp.0.join("fixture");
+        for attempt in [
+            audit(&source.0, io::sink()).map(|_| ()),
+            stage_claims(&source.0, &stage, io::sink()).map(|_| ()),
+            build_region_overlay(&source.0, &base.0, &bad_overlay, io::sink()).map(|_| ()),
+            overlay_manifest::checked(&base.0, &overlay).map(|_| ()),
+            fixture_copy::create(&base.0, &overlay, &fixture).map(|_| ()),
+        ] {
+            assert_eq!(
+                attempt,
+                Err("noncanonical Java Lootr sidecar directory".into())
+            );
+        }
+        assert!(!stage.exists() && !bad_overlay.exists() && !fixture.exists());
+        assert_eq!((snapshot(&source.0), snapshot(&base.0)), before);
+        for world in [&source.0, &base.0] {
+            let canonical = world.join(relative);
+            let intermediate = canonical.with_extension("temporary");
+            fs::rename(world.join(alias), &intermediate).unwrap();
+            fs::rename(&intermediate, canonical).unwrap();
+        }
+    }
+    assert_eq!(
+        fixture_copy::create(&base.0, &overlay, &temp.0.join("clean")),
+        Ok(1)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn an_added_windows_alias_cannot_hide_beside_the_exact_sidecar_directory() {
+    let holder = block("lootr:lootr_chest", ID, SEED);
+    let source = staging_world(vec![inventory(11, Some(vec![item(7)]))], holder.clone());
+    let base = upgraded_world(vec![holder], 1230);
+    copy_java_sidecars(&source.0, &base.0);
+    let temp = Scratch::new();
+    let overlay = temp.0.join("overlay");
+    assert!(build_region_overlay(&source.0, &base.0, &overlay, io::sink()).unwrap());
+    let alias = base.0.join("data/LOOTR. ");
+    fs::create_dir(&alias).unwrap();
+    fs::write(alias.join("owner.dat"), b"private sentinel").unwrap();
+    let output = temp.0.join("fixture");
+    assert_eq!(
+        fixture_copy::create(&base.0, &overlay, &output),
+        Err("noncanonical Java Lootr sidecar directory".into())
+    );
+    assert!(!output.exists());
+    assert_eq!(
+        fs::read(alias.join("owner.dat")).unwrap(),
+        b"private sentinel"
+    );
+}
+
+#[test]
 fn materializer_never_copies_case_variants_of_backup_or_session_files() {
     let holder = block("lootr:lootr_chest", ID, SEED);
     let source = staging_world(vec![inventory(11, Some(vec![item(7)]))], holder.clone());
@@ -3563,6 +3640,36 @@ fn upstream_java_gametest_then_lootr_overlay() {
     let completed = build_region_overlay(&source, &upgraded.0, &output, &mut report);
     assert_eq!(completed, Ok(true), "{}", String::from_utf8_lossy(&report));
     assert_eq!(overlay_manifest::verify(&upgraded.0, &output), Ok(1));
+
+    // Change only the spelling of the authentic sidecar root, in a separate
+    // stopped clone. Use an intermediate name for case-insensitive filesystems.
+    let aliased = Scratch::new();
+    for (name, bytes) in &fixed {
+        let dest = aliased.0.join(name);
+        fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        fs::write(dest, bytes).unwrap();
+    }
+    let alias = aliased.0.join("data/LOOTR");
+    let intermediate = aliased.0.join("data/lootr-rename-test");
+    fs::rename(aliased.0.join("data/lootr"), &intermediate).unwrap();
+    fs::rename(intermediate, alias).unwrap();
+    let mut aliased_before = BTreeMap::new();
+    fixture_files(&aliased.0, &aliased.0, &mut aliased_before);
+    let refused_copy = scratch.0.join("refused-sidecar-alias");
+    for attempt in [
+        overlay_manifest::verify(&aliased.0, &output),
+        fixture_copy::create(&aliased.0, &output, &refused_copy),
+    ] {
+        assert_eq!(
+            attempt,
+            Err("noncanonical Java Lootr sidecar directory".into())
+        );
+    }
+    assert!(!refused_copy.exists());
+    let mut aliased_after = BTreeMap::new();
+    fixture_files(&aliased.0, &aliased.0, &mut aliased_after);
+    assert_eq!(aliased_after, aliased_before);
+    println!("A case-aliased Java sidecar directory blocked verification and materialization.");
 
     let (source_region, source_index) = region::address(dimension, pos).unwrap();
     assert_eq!(source_region.parent(), Some(Path::new(expected_region)));

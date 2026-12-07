@@ -260,6 +260,10 @@ lists, including lists retained by older overlays. An unreadable retained
 region also refuses publication. It checks the copied level and
 replacements again, then publishes `level.dat` last so an interrupted
 copy has no level to open.
+The audit, fingerprint check and materializer refuse case variants of
+`data/lootr` and names with trailing periods or spaces that could resolve
+to it on Windows. A second, aliased directory beside the genuine sidecars
+cannot be copied into the disposable world.
 Neither input is written or deleted. An existing output, a mismatched base,
 or an already-patched base is refused. Keep all inputs stopped throughout.
 Stage, overlay and materialized-world outputs must also be outside any

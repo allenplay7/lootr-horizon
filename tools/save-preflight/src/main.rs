@@ -355,6 +355,41 @@ fn discover(dir: &Path, depth: usize, files: &mut Vec<PathBuf>) -> Result<()> {
     Ok(())
 }
 
+/// Resolve the Java writer's exact sidecar root, regardless of the case
+/// sensitivity of the machine that will open the disposable fixture.
+fn java_lootr_directory(world: &Path) -> Result<Option<PathBuf>> {
+    fn child(parent: &Path, canonical: &str) -> Result<Option<PathBuf>> {
+        let mut found = None;
+        for entry in fs::read_dir(parent).map_err(io_err)? {
+            let entry = entry.map_err(io_err)?;
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else { continue };
+            if !name
+                .trim_end_matches(['.', ' '])
+                .eq_ignore_ascii_case(canonical)
+            {
+                continue;
+            }
+            if name != canonical {
+                return Err("noncanonical Java Lootr sidecar directory".into());
+            }
+            let path = entry.path();
+            if !entry.file_type().map_err(io_err)?.is_dir()
+                || path.canonicalize().map_err(io_err)? != path
+            {
+                return Err("Java Lootr data directory is linked or not a directory".into());
+            }
+            found = Some(path);
+        }
+        Ok(found)
+    }
+
+    match child(world, "data")? {
+        Some(data) => child(&data, "lootr"),
+        None => Ok(None),
+    }
+}
+
 fn audit(world: &Path, out: impl Write) -> Result<bool> {
     audit_with(world, out, None)
 }
@@ -373,14 +408,12 @@ fn audit_with(
             "world DataVersion {version} is not {VERSION} (Java 1.21.1)"
         ));
     }
-    let dir = world.join("data/lootr");
+    let sidecars = java_lootr_directory(&world)?;
     let mut files = Vec::new();
-    match dir.canonicalize() {
-        Ok(resolved) if resolved.starts_with(&world) => discover(&dir, 2, &mut files)?,
-        Ok(_) => return Err("Lootr data directory is outside the world".into()),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => (),
-        Err(e) => return Err(format!("cannot examine Java Lootr data: {e}")),
+    if let Some(dir) = &sidecars {
+        discover(dir, 2, &mut files)?;
     }
+    let dir = sidecars.unwrap_or_else(|| world.join("data/lootr"));
     files.sort();
     let mut timers = timers::Timers::default();
     let (mut matched, mut blocked, mut timer_files, mut planned_timers, mut metadata) =

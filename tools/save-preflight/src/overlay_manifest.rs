@@ -1,5 +1,5 @@
 //! Read-only byte checks for a stopped overlay base and its replacement files.
-use super::{Result, io_err, map_refs, open, region};
+use super::{Result, io_err, java_lootr_directory, map_refs, open, region};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, OpenOptions};
@@ -26,12 +26,11 @@ pub(super) fn fingerprint(mut input: impl Read) -> Result<String> {
 /// Hash the relative paths and bytes the materializer will omit from the
 /// new fixture. The original Java world and its offline upgrade must agree.
 pub(super) fn claim_tree(base: &Path) -> Result<String> {
-    let data = base.join("data");
     let mut hash = Sha256::new();
     hash.update(b"lootr-java-sidecars-v1\0");
     let mut files = BTreeMap::new();
-    if plain_directory(&data)? && plain_directory(&data.join("lootr"))? {
-        hash_claim_files(base, &data.join("lootr"), "", 2, &mut files)?;
+    if let Some(dir) = java_lootr_directory(base)? {
+        hash_claim_files(base, &dir, "", 2, &mut files)?;
     }
     for (path, digest) in files {
         hash.update((path.len() as u64).to_be_bytes());

@@ -15,6 +15,7 @@ import net.minecraft.class_1844;
 import net.minecraft.class_1847;
 import net.minecraft.class_1890;
 import net.minecraft.class_1893;
+import net.minecraft.class_1937;
 import net.minecraft.class_2246;
 import net.minecraft.class_2350;
 import net.minecraft.class_2338;
@@ -47,6 +48,18 @@ public final class JavaLootrFixture implements FabricGameTest {
     @class_6302(method_35936 = FabricGameTest.EMPTY_STRUCTURE)
     public void claims(class_4516 test) {
         var pos = new class_2338(1, 2, 1);
+        var overworld = test.method_35943();
+        var server = overworld.method_8503();
+        var dimension = System.getProperty("lootr.fixture.dimension", "overworld");
+        var world = switch (dimension) {
+            case "overworld" -> overworld;
+            case "nether" -> server.method_3847(class_1937.field_25180);
+            case "end" -> server.method_3847(class_1937.field_25181);
+            default -> throw new IllegalArgumentException("unknown fixture dimension");
+        };
+        if (world == null) throw new IllegalStateException("fixture dimension was not loaded");
+        var saved = world == overworld ? test.method_36052(pos) : new class_2338(-273, 82, 291);
+        var neighbor = ((saved.method_10263() & 15) == 15) ? saved.method_10067() : saved.method_10078();
         var state = switch (System.getProperty("lootr.fixture.container", "chest")) {
             case "chest" -> LootrRegistry.getChestBlock().method_9564();
             case "trapped-chest" -> LootrRegistry.getTrappedChestBlock().method_9564()
@@ -59,8 +72,22 @@ public final class JavaLootrFixture implements FabricGameTest {
                 .method_11657(class_2741.field_12525, class_2350.field_11034);
             default -> throw new IllegalArgumentException("unknown fixture container kind");
         };
-        test.method_35986(pos, state);
-        var blockEntity = test.method_36014(pos);
+        if (world == overworld) {
+            test.method_35986(pos, state);
+        } else {
+            // A generated Nether column or an End void chunk are both valid.
+            // Give the two saved containers solid support and clear headroom.
+            var floor = class_2246.field_10445.method_9564();
+            var air = class_2246.field_10124.method_9564();
+            for (var site : List.of(saved, neighbor)) {
+                world.method_8501(site.method_10074(), floor);
+                world.method_8501(site.method_10084(), air);
+            }
+            if (!world.method_8501(saved, state)) {
+                throw new IllegalStateException("could not place the Lootr block in the selected dimension");
+            }
+        }
+        var blockEntity = world.method_8321(saved);
         var holder = (ILootrBlockEntity)blockEntity;
         var table = System.getProperty("lootr.fixture.table", "simple_dungeon");
         var extras = switch (table) {
@@ -84,7 +111,7 @@ public final class JavaLootrFixture implements FabricGameTest {
         ((class_8934)blockEntity).method_54867(class_5321.method_29179(class_7924.field_50079,
             class_2960.method_60654("minecraft:chests/" + table)), -4000000000L);
         if (table.equals("abandoned_mineshaft")) {
-            var registry = test.method_35943().method_30349();
+            var registry = world.method_30349();
             var named = blockEntity.method_38244(registry);
             named.method_10582("CustomName", "{\"text\":\"Supply cache — Δ\"}");
             blockEntity.method_58690(named, registry);
@@ -115,7 +142,7 @@ public final class JavaLootrFixture implements FabricGameTest {
             inventory.method_5447(0, new class_1799(class_1802.field_8620)));
         emptied.method_5434(0, 1); // Remove the only item through the Lootr inventory API.
         data.createInventory(holder, stockedOwner, (container, player, inventory) -> {
-            var efficiency = test.method_35943().method_30349().method_46762(class_7924.field_41265)
+            var efficiency = world.method_30349().method_46762(class_7924.field_41265)
                 .method_46747(class_1893.field_9131);
             var stack = new class_1799(class_1802.field_8377);
             stack.method_7974(37);
@@ -131,7 +158,6 @@ public final class JavaLootrFixture implements FabricGameTest {
             inventory.method_5447(9, book);
             var treasureMap = Boolean.getBoolean("lootr.fixture.treasure_map");
             if (treasureMap || Boolean.getBoolean("lootr.fixture.filled_map")) {
-                var world = test.method_35943();
                 var map = class_1806.method_8005(world, 96, -160, (byte) 1, true, treasureMap);
                 var mapData = class_1806.method_8001(map, world);
                 if (mapData == null) throw new IllegalStateException("vanilla failed to create map data");
@@ -145,7 +171,7 @@ public final class JavaLootrFixture implements FabricGameTest {
             }
             if (table.equals("pillager_outpost")) {
                 var horn = class_7923.field_41178.method_10223(class_2960.method_60654("minecraft:goat_horn"));
-                var seek = test.method_35943().method_30349().method_46762(class_7924.field_41275)
+                var seek = world.method_30349().method_46762(class_7924.field_41275)
                     .method_46747(class_7445.field_39128);
                 inventory.method_5447(24, class_7430.method_43558(horn, seek));
             }
@@ -182,7 +208,7 @@ public final class JavaLootrFixture implements FabricGameTest {
                         case "thorns" -> 3;
                         default -> 4;
                     };
-                    var enchantment = test.method_35943().method_30349().method_46762(class_7924.field_41265)
+                    var enchantment = world.method_30349().method_46762(class_7924.field_41265)
                         .method_46747(class_5321.method_29179(class_7924.field_41265,
                             class_2960.method_60654("minecraft:" + name)));
                     var armor = new class_9304.class_9305(class_9304.field_49385);
@@ -191,7 +217,7 @@ public final class JavaLootrFixture implements FabricGameTest {
                 }
                 if (extras[i].equals("fishing_rod")) {
                     var bigRuin = table.equals("underwater_ruin_big");
-                    var enchantment = test.method_35943().method_30349().method_46762(class_7924.field_41265)
+                    var enchantment = world.method_30349().method_46762(class_7924.field_41265)
                         .method_46747(class_5321.method_29179(class_7924.field_41265,
                             class_2960.method_60654(bigRuin ? "minecraft:luck_of_the_sea" : "minecraft:lure")));
                     var rod = new class_9304.class_9305(class_9304.field_49385);
@@ -211,10 +237,8 @@ public final class JavaLootrFixture implements FabricGameTest {
                 inventory.method_5447(10 + i, sample);
             }
         });
-        var saved = test.method_36052(pos);
         var withUnclaimedEntity = Boolean.getBoolean("lootr.fixture.unclaimed_entity");
         if (withUnclaimedEntity) {
-            var world = test.method_35943();
             // Keep both carts in the loaded chunk but above the GameTest structure,
             // whose entities are removed when Java shuts down the test.
             var cart = new LootrChestMinecartEntity(world,
@@ -232,11 +256,14 @@ public final class JavaLootrFixture implements FabricGameTest {
             // Deliberately do not create a claim or call the personal inventory API on this entity.
         }
         // The next cell must be in the same chunk even at an arbitrary test origin.
-        var neighbor = new class_2338((saved.method_10263() & 15) == 15 ? 0 : 2, 2, 1);
-        test.method_35984(neighbor, class_2246.field_10034);
-        var ordinary = (class_2595)test.method_36014(neighbor);
+        if (world == overworld) {
+            var relative = new class_2338((saved.method_10263() & 15) == 15 ? 0 : 2, 2, 1);
+            test.method_35984(relative, class_2246.field_10034);
+        } else {
+            world.method_8501(neighbor, class_2246.field_10034.method_9564());
+        }
+        var ordinary = (class_2595)world.method_8321(neighbor);
         ordinary.method_5447(3, new class_1799(class_1802.field_8620, 2));
-        var server = test.method_35943().method_8503();
         if (Boolean.getBoolean("lootr.fixture.timers")) {
             // Write the real upstream bucket format against the Overworld clock.
             // A zero delay is a due record, not the -1 cleared-timer marker.
@@ -247,6 +274,7 @@ public final class JavaLootrFixture implements FabricGameTest {
             server.method_39218(true, true, true);
             System.out.printf("LOOTR_FIXTURE_POS=%d,%d,%d%n",
                 saved.method_10263(), saved.method_10264(), saved.method_10260());
+            System.out.printf("LOOTR_FIXTURE_DIMENSION=%s%n", holder.getInfoDimension().method_29177());
             test.method_36036();
         };
         // Let the entity chunk finish its asynchronous load before asking Java to save it.

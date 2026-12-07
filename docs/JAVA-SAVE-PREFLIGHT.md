@@ -499,6 +499,19 @@ offline tests require both the new item ID and the original target and
 pixels. This is not the Java `custom-map` operator job or a test of
 structure location and generation.
 
+### Generate a Nether or End fixture
+
+Add `--fixture-dimension nether` or `--fixture-dimension end` to the
+Java GameTest command. Java places the Lootr container and the ordinary
+chest in that dimension at negative-X, positive-Z coordinates, and writes
+the two owner records through the same Lootr API. The harness checks the
+dimension recorded by Java itself and the original `DIM-1/region` or
+`DIM1/region` address before verifying the rewritten 26.3 region. Other
+dimension files must remain intact. `--fixture-timers` works in these
+variants because Horizon's pinned host uses the shared world game time
+for every dimension. The filled-map and entity-refusal fixtures still
+require the Overworld.
+
 ### Hand the checked fixture to two Horizon players
 
 Use `--export-fixture` with a **new** directory to retain the checked
@@ -525,9 +538,13 @@ Use a fresh Horizon instance and install Lootr before importing a copy of
 `test-world`. The fixture uses the gameplay format in
 [Lootr v0.4.3](https://github.com/allenplay7/lootr-horizon/releases/tag/v0.4.3)
 on the pinned host revision. Start with refresh and decay disabled. Read
-`lootr_container`, `lootr_kind`, `loot_table`, `vanilla_chest`, and the assigned owners from
-`fixture.json`. Teleport both test players to the fixture in the Overworld if
-needed. The steps below use the default chest. For a different kind, repeat
+`dimension`, `lootr_container`, `lootr_kind`, `loot_table`, `vanilla_chest`,
+and the assigned owners from `fixture.json`. Bring both players to the
+recorded dimension before teleporting nearby. In the Nether or End, use
+a disposable creative profile to make a safe standing area without
+changing the two fixture blocks, then run the withdrawal checks in
+Survival. Older exports without a dimension field were Overworld
+fixtures. The steps below use the default chest. For a different kind, repeat
 the same menu and restart checks on a fresh export of that container. If
 `loot_table` is `minecraft:chests/abandoned_mineshaft`, apply each stocked
 inventory check to the eight extra slots above as well. Check the iron

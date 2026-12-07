@@ -1,6 +1,7 @@
 import unittest
 
 from check_pinned_upgrade import timer_evidence
+from java_save_fixture import fixture_receipt
 
 
 class TimerEvidenceTest(unittest.TestCase):
@@ -28,6 +29,16 @@ class TimerEvidenceTest(unittest.TestCase):
         self.assertIsNone(timer_evidence("ordinary result", False))
         with self.assertRaisesRegex(SystemExit, "untimed"):
             timer_evidence("LOOTR_FIXTURE_TIMERS=0,1200,0", False)
+
+
+class FixtureReceiptTest(unittest.TestCase):
+    def test_requires_the_reported_dimension_for_signed_coordinates(self):
+        receipt = "LOOTR_FIXTURE_POS=-273,82,291\nLOOTR_FIXTURE_DIMENSION=minecraft:the_end\n"
+        self.assertEqual(fixture_receipt(receipt, "end"), ("-273,82,291", "minecraft:the_end"))
+        for output, dimension in [(receipt, "nether"), (receipt * 2, "end"),
+                                  (receipt.splitlines()[0], "end")]:
+            with self.subTest(output=output, dimension=dimension), self.assertRaises(ValueError):
+                fixture_receipt(output, dimension)
 
 
 if __name__ == "__main__":

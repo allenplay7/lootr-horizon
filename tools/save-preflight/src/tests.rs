@@ -965,6 +965,116 @@ fn region_overlay_rebases_deadlines_and_leaves_vanilla_and_both_inputs_unchanged
 }
 
 #[test]
+fn overlay_only_patches_the_saved_dimension_at_shared_coordinates() {
+    let version = horizon_core::version::DATA_VERSION;
+    let holder = block("lootr:lootr_chest", ID, SEED);
+    let owners = vec![inventory(11, None), inventory(22, Some(vec![item(7)]))];
+    let (overworld, _) = region::upgraded_address("minecraft:overworld", POS).unwrap();
+    for (dimension, old_root, new_root) in [
+        (
+            "minecraft:the_nether",
+            "DIM-1/region",
+            "dimensions/minecraft/the_nether/region",
+        ),
+        (
+            "minecraft:the_end",
+            "DIM1/region",
+            "dimensions/minecraft/the_end/region",
+        ),
+    ] {
+        let source = staging_world(owners.clone(), holder.clone());
+        let mut saved_claim = claim_file(owners.clone());
+        *saved_claim
+            .get_mut("data")
+            .unwrap()
+            .get_mut("dimension")
+            .unwrap() = text(dimension);
+        gzip(
+            &source.0.join(format!("data/lootr/{}.dat", uuid_key(ID))),
+            saved_claim,
+        );
+        let (java_region, index) = region::address(dimension, POS).unwrap();
+        assert_eq!(java_region.parent(), Some(Path::new(old_root)));
+        let source_path = source.0.join(&java_region);
+        fs::create_dir_all(source_path.parent().unwrap()).unwrap();
+        fs::rename(
+            source
+                .0
+                .join("region")
+                .join(java_region.file_name().unwrap()),
+            source_path,
+        )
+        .unwrap();
+
+        let destination = upgraded_world(vec![holder.clone()], 1230);
+        let (target, slot) = region::upgraded_address(dimension, POS).unwrap();
+        assert_eq!(index, slot);
+        assert_eq!(target.parent(), Some(Path::new(new_root)));
+        let destination_path = destination.0.join(&target);
+        fs::create_dir_all(destination_path.parent().unwrap()).unwrap();
+        fs::rename(destination.0.join(&overworld), &destination_path).unwrap();
+
+        // Put an ordinary chest in the Overworld at the very same position.
+        let coordinates = [POS[0].div_euclid(16), POS[2].div_euclid(16)];
+        let mut control = upgraded_neighbor(coordinates, None);
+        let Some(Tag::List(rows)) = control.get_mut("block_entities") else {
+            unreachable!();
+        };
+        rows.push(Tag::compound([
+            ("id", text("minecraft:chest")),
+            ("x", Tag::Int(POS[0])),
+            ("y", Tag::Int(POS[1])),
+            ("z", Tag::Int(POS[2])),
+            ("Items", Tag::List(vec![item(2)])),
+        ]));
+        write_region(&destination.0.join(&overworld), control);
+        let vanilla = fs::read(destination.0.join(&overworld)).unwrap();
+        let original = fs::read(&destination_path).unwrap();
+        copy_java_sidecars(&source.0, &destination.0);
+        let scratch = Scratch::new();
+        let overlay = scratch.0.join("overlay");
+        let fixture = scratch.0.join("fixture");
+        assert!(build_region_overlay(&source.0, &destination.0, &overlay, io::sink()).unwrap());
+        assert!(!overlay.join(&overworld).exists());
+        assert_eq!(
+            fixture_copy::create(&destination.0, &overlay, &fixture),
+            Ok(1)
+        );
+        assert_eq!(fs::read(fixture.join(&overworld)).unwrap(), vanilla);
+        assert_eq!(fs::read(destination_path).unwrap(), original);
+        let root = fixture.canonicalize().unwrap();
+        let chunk = region::Region::open(&root, &root.join(target))
+            .unwrap()
+            .chunk_version(slot, version)
+            .unwrap();
+        let entity = block_entity(&chunk, POS).unwrap();
+        assert_eq!(string(entity, "id").as_deref(), Ok("lootr:personal_loot"));
+        assert_eq!(entity.get("lootr_table_seed"), Some(&Tag::Long(SEED)));
+        assert_eq!(
+            entity.get(&format!("lootr_player_{:032x}", 11)),
+            Some(&Tag::compound([] as [(&str, Tag); 0]))
+        );
+        assert_eq!(
+            string(
+                entity
+                    .get(&format!("lootr_player_{:032x}", 22))
+                    .unwrap()
+                    .get("7")
+                    .unwrap(),
+                "id"
+            )
+            .as_deref(),
+            Ok("minecraft:diamond_pickaxe")
+        );
+        assert!(
+            entity.get("Items").is_none(),
+            "private stock must not be copied into the shared inventory"
+        );
+        assert!(!fixture.join("data/lootr").exists());
+    }
+}
+
+#[test]
 fn overlay_verifies_exact_base_and_refuses_stale_replayed_or_damaged_inputs() {
     let holder = block("lootr:lootr_chest", ID, SEED);
     let source = staging_world(vec![inventory(11, Some(vec![item(7)]))], holder.clone());
@@ -3301,7 +3411,14 @@ fn upstream_java_gametest_then_lootr_overlay() {
         .unwrap();
     let dx = if pos[0] & 15 == 15 { -1 } else { 1 };
     let neighbor = [pos[0] + dx, pos[1], pos[2]];
-    let dimension = "minecraft:overworld";
+    let dimension = std::env::var("LOOTR_FIXTURE_DIMENSION").unwrap();
+    let dimension = dimension.as_str();
+    let expected_region = match dimension {
+        "minecraft:overworld" => "region",
+        "minecraft:the_nether" => "DIM-1/region",
+        "minecraft:the_end" => "DIM1/region",
+        _ => panic!("unknown fixture dimension"),
+    };
     let mut before = BTreeMap::new();
     fixture_files(&source, &source, &mut before);
     if std::env::var("LOOTR_FIXTURE_ENTITY_REFUSAL").as_deref() == Ok("yes") {
@@ -3400,6 +3517,7 @@ fn upstream_java_gametest_then_lootr_overlay() {
     assert_eq!(overlay_manifest::verify(&upgraded.0, &output), Ok(1));
 
     let (source_region, source_index) = region::address(dimension, pos).unwrap();
+    assert_eq!(source_region.parent(), Some(Path::new(expected_region)));
     let mut orphan_chunk = region::Region::open(&source, &source.join(&source_region))
         .unwrap()
         .chunk_version(source_index, VERSION)
@@ -3407,6 +3525,10 @@ fn upstream_java_gametest_then_lootr_overlay() {
     let holder_id = uuid(block_entity(&orphan_chunk, pos).unwrap().get("LootrId")).unwrap();
     let sidecar = PathBuf::from(format!("data/lootr/{}.dat", uuid_key(holder_id)));
     let mut extended = read_nbt(MultiGzDecoder::new(before[&sidecar].as_slice())).unwrap();
+    assert_eq!(
+        string(extended.get("data").unwrap(), "dimension").as_deref(),
+        Ok(dimension)
+    );
     let Some(Tag::List(owners)) = extended
         .get_mut("data")
         .and_then(|data| data.get_mut("inventories"))

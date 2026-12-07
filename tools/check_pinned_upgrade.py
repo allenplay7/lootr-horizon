@@ -11,6 +11,7 @@ import tomllib
 from uuid import UUID
 
 from sdk import REV, ROOT, install
+from java_save_fixture import FIXTURE_DIMENSIONS
 
 
 def run(command, cwd, **kwargs):
@@ -60,7 +61,7 @@ def timer_evidence(output, timed):
 
 def check(horizon, java_inputs, fixture_export=None, fixture_owners=None, fixture_timers=False,
           fixture_container="chest", fixture_table="simple_dungeon", fixture_entity_refusal=False,
-          fixture_filled_map=False, fixture_treasure_map=False):
+          fixture_filled_map=False, fixture_treasure_map=False, fixture_dimension="overworld"):
     actual = run(["git", "rev-parse", "HEAD"], horizon, capture_output=True, text=True)
     if actual.stdout.strip() != REV:
         raise SystemExit("Horizon source must be at the repository's pinned revision")
@@ -116,7 +117,7 @@ def check(horizon, java_inputs, fixture_export=None, fixture_owners=None, fixtur
             owners = fixture_owners or default_owners()
             historic, visual = map(offline_uuid, OPENER_NAMES)
             world, pos = generate(java_inputs, root / "java-game-test", owners, fixture_timers,
-                                  fixture_container, fixture_table,
+                                  fixture_container, fixture_table, dimension=fixture_dimension,
                                   with_unclaimed_entity=fixture_entity_refusal,
                                   with_filled_map=fixture_filled_map,
                                   with_treasure_map=fixture_treasure_map)
@@ -130,6 +131,7 @@ def check(horizon, java_inputs, fixture_export=None, fixture_owners=None, fixtur
                        LOOTR_FIXTURE_FILLED_MAP="yes" if fixture_filled_map else "no",
                        LOOTR_FIXTURE_TREASURE_MAP="yes" if fixture_treasure_map else "no",
                        LOOTR_FIXTURE_CONTAINER=fixture_container,
+                       LOOTR_FIXTURE_DIMENSION=FIXTURE_DIMENSIONS[fixture_dimension],
                        LOOTR_FIXTURE_TABLE=fixture_table)
             verified = subprocess.run(
                 [*cargo, "test", "--locked", "--manifest-path", str(preflight),
@@ -148,6 +150,7 @@ def check(horizon, java_inputs, fixture_export=None, fixture_owners=None, fixtur
                     "horizon_revision": REV,
                     "horizon_data_version": 5023,
                     "source": "Minecraft Java 1.21.1 with Lootr Fabric 1.11.38.127",
+                    "dimension": FIXTURE_DIMENSIONS[fixture_dimension],
                     "lootr_container": [x, y, z],
                     "lootr_kind": fixture_container,
                     "loot_table": f"minecraft:chests/{fixture_table}",
@@ -188,6 +191,8 @@ if __name__ == "__main__":
                         help="require a refusal for one real, unclaimed Java Lootr minecart")
     parser.add_argument("--fixture-container", choices=("chest", "trapped-chest", "barrel", "shulker"),
                         default="chest", help="upstream Lootr container type to generate")
+    parser.add_argument("--fixture-dimension", choices=tuple(FIXTURE_DIMENSIONS), default="overworld",
+                        help="Java world dimension in which to write the two test containers")
     parser.add_argument("--fixture-table",
                         choices=("simple_dungeon", "abandoned_mineshaft", "desert_pyramid",
                                  "buried_treasure", "shipwreck_supply", "pillager_outpost",
@@ -197,8 +202,13 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if (args.export_fixture or args.fixture_owners or args.fixture_timers or args.fixture_entity_refusal
         or args.fixture_filled_map or args.fixture_treasure_map or args.fixture_container != "chest"
-        or args.fixture_table != "simple_dungeon") and not args.java_fixture_inputs:
+        or args.fixture_table != "simple_dungeon" or args.fixture_dimension != "overworld"
+        ) and not args.java_fixture_inputs:
         parser.error("fixture options require --java-fixture-inputs")
+    if args.fixture_dimension != "overworld" and (
+        args.fixture_filled_map or args.fixture_treasure_map or args.fixture_entity_refusal
+    ):
+        parser.error("map and entity-refusal fixtures require the Overworld")
     if args.fixture_entity_refusal and args.export_fixture:
         parser.error("the unsupported entity fixture must not be exported")
     if args.fixture_owners and (len(set(args.fixture_owners)) != 2 or any(not u.int for u in args.fixture_owners)):
@@ -207,4 +217,5 @@ if __name__ == "__main__":
         parser.error("the fixture export directory already exists")
     check(args.horizon_source.resolve(strict=True), args.java_fixture_inputs,
           args.export_fixture, args.fixture_owners, args.fixture_timers, args.fixture_container,
-          args.fixture_table, args.fixture_entity_refusal, args.fixture_filled_map, args.fixture_treasure_map)
+          args.fixture_table, args.fixture_entity_refusal, args.fixture_filled_map,
+          args.fixture_treasure_map, args.fixture_dimension)

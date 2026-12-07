@@ -17,6 +17,8 @@ LOOTR = "lootr-fabric-1.21.1-1.11.38.127.jar"
 GAMETEST = "fabric-gametest-api-v1-2.0.5+1bb677a619.jar"
 OFFLINE_NAMES = ("LootrFixtureA", "LootrFixtureB")
 OPENER_NAMES = ("LootrFixtureHistory", "LootrFixtureVisual")
+FIXTURE_DIMENSIONS = {"overworld": "minecraft:overworld", "nether": "minecraft:the_nether",
+                      "end": "minecraft:the_end"}
 INPUTS = {
     LAUNCHER: "305d89e545878953a425e998fd02712531f4694a5cff3651bd37d6d76a4f84b7",
     GAME: "e3bc55693e93cda0188f2e60aea28113fc647c5e85a15fa3d1b347349231b4bb",
@@ -52,8 +54,17 @@ def provision(inputs, root):
         shutil.copyfile(inputs / name, root / "mods" / name)
 
 
+def fixture_receipt(output, expected_dimension):
+    positions = re.findall(r"^LOOTR_FIXTURE_POS=(-?\d+,-?\d+,-?\d+)$", output, re.MULTILINE)
+    domains = re.findall(r"^LOOTR_FIXTURE_DIMENSION=([a-z_:]+)$", output, re.MULTILINE)
+    if len(positions) != 1 or domains != [FIXTURE_DIMENSIONS[expected_dimension]]:
+        raise ValueError("Java fixture did not identify the expected position and dimension")
+    return positions[0], domains[0]
+
+
 def generate(inputs, root, owners, with_timers=False, container="chest", table="simple_dungeon",
-             *, with_unclaimed_entity=False, with_filled_map=False, with_treasure_map=False):
+             *, dimension="overworld", with_unclaimed_entity=False, with_filled_map=False,
+             with_treasure_map=False):
     provision(inputs, root)
     fixtures = ROOT / "tools/save-preflight/fixtures"
     java = ["java", "-Xmx2G"]
@@ -83,7 +94,7 @@ def generate(inputs, root, owners, with_timers=False, container="chest", table="
          f"-Dlootr.fixture.stocked={owners[1]}", f"-Dlootr.fixture.timers={str(with_timers).lower()}",
          f"-Dlootr.fixture.historic={historic}", f"-Dlootr.fixture.visual={visual}",
          f"-Dlootr.fixture.container={container}",
-         f"-Dlootr.fixture.table={table}",
+         f"-Dlootr.fixture.table={table}", f"-Dlootr.fixture.dimension={dimension}",
          f"-Dlootr.fixture.filled_map={str(with_filled_map).lower()}",
          f"-Dlootr.fixture.treasure_map={str(with_treasure_map).lower()}",
          f"-Dlootr.fixture.unclaimed_entity={str(with_unclaimed_entity).lower()}",
@@ -91,9 +102,12 @@ def generate(inputs, root, owners, with_timers=False, container="chest", table="
         cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
         encoding="utf-8", errors="replace", timeout=180,
     )
-    positions = re.findall(r"^LOOTR_FIXTURE_POS=(-?\d+,-?\d+,-?\d+)$", result.stdout, re.MULTILINE)
-    if result.returncode or len(positions) != 1 or not (world / "level.dat").is_file():
+    try:
+        position, domain = fixture_receipt(result.stdout, dimension)
+        if result.returncode or not (world / "level.dat").is_file():
+            raise ValueError("Java fixture did not finish and save")
+    except ValueError as err:
         print(result.stdout)
-        raise SystemExit("Java Lootr GameTest did not generate the expected stopped fixture")
-    print(f"Java Lootr 1.11.38.127 generated and stopped the fixture at {positions[0]}", flush=True)
-    return world, positions[0]
+        raise SystemExit("Java Lootr GameTest did not generate the expected stopped fixture") from err
+    print(f"Java Lootr 1.11.38.127 generated and stopped the fixture at {position} in {domain}", flush=True)
+    return world, position

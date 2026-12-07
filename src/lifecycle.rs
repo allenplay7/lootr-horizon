@@ -9,6 +9,10 @@ refresh_ticks = 0
 decay_ticks = 0
 # Notify the opener about a timer this many ticks away. Zero disables notices.
 timer_notify_ticks = 600
+# Opt in to sparse, private hints for nearby unopened Lootr containers.
+ambient_unopened_particles = false
+# Also opt in to nearby hints for active refresh and decay timers.
+ambient_timer_particles = false
 # Upstream Lootr powers a comparator on a private container by default.
 power_comparators = true
 # Comma-separated namespaced IDs or namespace names. Empty means no restriction.
@@ -32,6 +36,8 @@ pub struct Settings {
     refresh_ticks: i64,
     decay_ticks: i64,
     timer_notify_ticks: i64,
+    ambient_unopened_particles: bool,
+    ambient_timer_particles: bool,
     power_comparators: bool,
     conversion_enabled: bool,
     conversion: Arc<ConversionPolicy>,
@@ -54,6 +60,8 @@ impl Default for Settings {
             refresh_ticks: 0,
             decay_ticks: 0,
             timer_notify_ticks: 600,
+            ambient_unopened_particles: false,
+            ambient_timer_particles: false,
             power_comparators: true,
             conversion_enabled: true,
             conversion: Arc::new(ConversionPolicy::default()),
@@ -108,6 +116,12 @@ impl Settings {
                 "timer_notify_ticks" => {
                     settings.timer_notify_ticks = i64::from(value.parse::<u32>().ok()?);
                 }
+                "ambient_unopened_particles" => {
+                    settings.ambient_unopened_particles = value.parse().ok()?
+                }
+                "ambient_timer_particles" => {
+                    settings.ambient_timer_particles = value.parse().ok()?
+                }
                 "power_comparators" => {
                     settings.power_comparators = match value {
                         "true" => true,
@@ -154,6 +168,15 @@ impl Settings {
             }
         }
         Some(settings)
+    }
+
+    pub(crate) fn ambient_policy(&self) -> crate::ambient::Policy {
+        crate::ambient::Policy {
+            unopened: self.ambient_unopened_particles,
+            timers: self.ambient_timer_particles,
+            refresh_enabled: self.refresh_ticks > 0,
+            decay_enabled: self.decay_ticks > 0,
+        }
     }
 
     pub fn power_comparators(&self) -> bool {

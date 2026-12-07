@@ -7,6 +7,8 @@ Copy the [fixture data pack](../tests/fixtures/custom-loot-pack) to a disposable
 3. Save and stop. Set `loot_table_blacklist = lootr_qa:chests/sample`. Restart and open the converted chest as a second player. Check for that player's own emerald, independent of the first player's empty claim.
 4. Place and open an ordinary chest with the same custom table. It should stay vanilla and contain the data-pack emerald. On another restart, verify the first player's converted claim is still empty and the seed metadata is unchanged.
 
+The [handoff fixture](QA-CONVERSION-HANDOFF.md) separately checks interrupted placements.
+
 The fixed reward exercises routing and persistence. It does not prove deterministic rolls from the saved seed.
 
 ## Regression check for conversion's old pending roll
@@ -33,6 +35,21 @@ Save and restart. The rich title and depleted shared chest should remain
 unchanged. The guest's spent private claim should still be empty and the
 host's should still be stocked. The ordinary diamond stays shared, the
 guest owns exactly two emeralds, and there should be no loose items.
+
+### Refuse a title that cannot be copied losslessly
+
+On a separate stopped disposable copy, replace the styled control's
+`CustomName` with an NBT string containing a lone UTF-16 high surrogate.
+Use an offline NBT editor that preserves raw Java modified-UTF units.
+For the valid literal control, use a non-BMP character such as `🧭`.
+
+The malformed string must not become a Lootr title containing a replacement
+character. Check that the holder stays vanilla and gives at most the one
+shared emerald. If the host already normalizes the string on load, record
+that result separately. It is not a live reproduction of the invalid-title
+case. The valid control should convert with the exact Unicode title,
+same seed and one private emerald per owner. Repeat the shared/depleted
+controls after a full LAN restart and count items as above.
 
 ### Check the recovered literal title
 

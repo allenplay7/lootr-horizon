@@ -1,8 +1,8 @@
 //! Sparse opt-in hints sourced from loaded holders, with no public claim data.
-use crate::api::{Compound, Host, LevelRef, ServerHost};
+use crate::api::{Compound, Host, LevelRef, PlayerRef, ServerHost};
 use crate::claim_feedback::Cue;
 use crate::{BARREL, CHEST, Container, SHULKER, TRAPPED_CHEST, claim_feedback, lifecycle, storage};
-use std::sync::Mutex;
+use std::{collections::HashMap, sync::Mutex};
 
 const INTERVAL: i64 = 20;
 const GROUPS: i64 = 4;
@@ -46,7 +46,13 @@ impl Policy {
 }
 
 #[derive(Default)]
-pub(crate) struct Queue(Mutex<Vec<(Container, i64)>>);
+pub(crate) struct Queue(Mutex<HashMap<LevelRef, Frame>>);
+
+struct Frame {
+    tick: i64,
+    viewers: Vec<[f64; 3]>,
+    holders: Vec<Container>,
+}
 
 fn phase([x, y, z]: [i32; 3]) -> i64 {
     // Stagger crowded rows of holders. Use i64 so full coordinate bounds are safe.
@@ -55,30 +61,67 @@ fn phase([x, y, z]: [i32; 3]) -> i64 {
 }
 
 impl Queue {
-    pub(crate) fn offer(&self, holder: Container, now: i64) {
+    pub(crate) fn offer(&self, host: &dyn Host, holder: Container, now: i64) {
+        self.offer_with_viewers(holder, now, || {
+            viewers_in_level(host, holder.level)
+                .into_iter()
+                .map(|(_, at)| at)
+                .collect()
+        });
+    }
+
+    fn offer_with_viewers(
+        &self,
+        holder: Container,
+        now: i64,
+        viewers: impl FnOnce() -> Vec<[f64; 3]>,
+    ) {
         if phase(holder.pos) != now.rem_euclid(GROUPS * INTERVAL) {
             return;
         }
         let mut queued = self.0.lock().unwrap();
-        queued.retain(|(entry, tick)| entry.level != holder.level || *tick == now);
-        if queued.len() < MAX_CANDIDATES && !queued.contains(&(holder, now)) {
-            queued.push((holder, now));
+        if queued
+            .get(&holder.level)
+            .is_none_or(|frame| frame.tick != now)
+        {
+            // Take one position snapshot for this level and tick. Do not
+            // spend its bounded candidate budget on distant loaded chunks.
+            queued.insert(
+                holder.level,
+                Frame {
+                    tick: now,
+                    viewers: viewers(),
+                    holders: Vec::new(),
+                },
+            );
+        }
+        let frame = queued.get_mut(&holder.level).unwrap();
+        if frame.holders.len() < MAX_CANDIDATES
+            && frame
+                .viewers
+                .iter()
+                .any(|&at| claim_feedback::in_range(at, holder.pos))
+            && !frame.holders.contains(&holder)
+        {
+            frame.holders.push(holder);
         }
     }
 
     fn drain(&self, level: LevelRef, now: i64) -> Vec<Container> {
-        let mut queued = self.0.lock().unwrap();
-        queued
-            .extract_if(.., |(holder, _)| holder.level == level)
-            .filter_map(|(holder, tick)| (tick == now).then_some(holder))
-            .collect()
+        self.0
+            .lock()
+            .unwrap()
+            .remove(&level)
+            .filter(|frame| frame.tick == now)
+            .map(|frame| frame.holders)
+            .unwrap_or_default()
     }
 
     pub(crate) fn unload(&self, dimension: &str) {
         self.0
             .lock()
             .unwrap()
-            .retain(|(holder, _)| holder.level.dimension_id() != dimension);
+            .retain(|level, _| level.dimension_id() != dimension);
     }
 
     pub(crate) fn flush(
@@ -92,14 +135,7 @@ impl Queue {
         if !policy.enabled() || holders.is_empty() {
             return;
         }
-        let Some(players) = level.online_players(host) else {
-            return;
-        };
-        let players: Vec<_> = players
-            .into_iter()
-            .filter(|player| player.is_spectator(host) == Some(false))
-            .filter_map(|player| player.entity().position(host).map(|at| (player, at)))
-            .collect();
+        let players = viewers_in_level(host, level);
         let candidates: Vec<_> = holders
             .into_iter()
             .filter(|holder| {
@@ -122,6 +158,16 @@ impl Queue {
             }
         }
     }
+}
+
+fn viewers_in_level(host: &dyn Host, level: LevelRef) -> Vec<(PlayerRef, [f64; 3])> {
+    level
+        .online_players(host)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|player| player.is_spectator(host) == Some(false))
+        .filter_map(|player| player.entity().position(host).map(|at| (player, at)))
+        .collect()
 }
 
 pub(crate) fn is_holder(host: &dyn Host, dimension: &str, pos: [i32; 3]) -> bool {
@@ -265,31 +311,92 @@ mod tests {
         let mut chosen = None;
         let pos = [1, 64, 0];
         assert_ne!(phase(pos), phase([0, 64, 0]));
-        for x in 0..1000 {
-            let pos = [x, 64, 0];
+        let positions =
+            (-5..=5).flat_map(|x| (59..=69).flat_map(move |y| (-5..=5).map(move |z| [x, y, z])));
+        let viewers = || vec![crate::center([0, 64, 0])];
+        for pos in positions {
             host.level.block_entity(pos);
             let holder = Container {
                 level,
                 pos,
                 entity: host.block_entity(level, pos).unwrap(),
             };
-            queue.offer(holder, 0);
-            if phase(pos) == 0 && chosen.is_none() {
+            queue.offer_with_viewers(holder, 0, viewers);
+            if phase(pos) == 0 && claim_feedback::in_range(viewers()[0], pos) && chosen.is_none() {
                 chosen = Some(holder);
-                queue.offer(holder, 0);
+                queue.offer_with_viewers(holder, 0, viewers);
             }
         }
         let chosen = chosen.unwrap();
+        let mut other = FakeHost::new();
+        other.level = crate::api::testing::FakeLevel::new("minecraft:the_nether");
+        let other_level = other.level.level();
+        other.level.block_entity(chosen.pos);
+        let other_holder = Container {
+            level: other_level,
+            entity: other.block_entity(other_level, chosen.pos).unwrap(),
+            pos: chosen.pos,
+        };
+        queue.offer_with_viewers(other_holder, 0, viewers);
+        let other_ready = queue.drain(other_level, 0);
+        assert_eq!(other_ready.len(), 1);
+        assert!(other_ready[0] == other_holder);
         let ready = queue.drain(level, 0);
         assert_eq!(ready.len(), MAX_CANDIDATES);
         assert_eq!(ready.iter().filter(|&&entry| entry == chosen).count(), 1);
         assert!(ready.iter().all(|entry| phase(entry.pos) == 0));
 
-        queue.offer(chosen, 0);
+        queue.offer_with_viewers(chosen, 0, viewers);
         assert!(queue.drain(level, 1).is_empty());
-        queue.offer(chosen, 80);
+        queue.offer_with_viewers(chosen, 80, viewers);
         queue.unload(level.dimension_id());
         assert!(queue.drain(level, 80).is_empty());
+    }
+
+    #[test]
+    fn out_of_range_holders_do_not_starve_a_nearby_viewer() {
+        use crate::api::prelude::BlockEntitiesHost;
+        use std::cell::Cell;
+        let mut host = FakeHost::new();
+        let level = host.level.level();
+        let queue = Queue::default();
+        let nearby = [0, 64, 0];
+        let now = phase(nearby);
+        let scans = Cell::new(0);
+        let viewers = || {
+            scans.set(scans.get() + 1);
+            vec![crate::center(nearby)]
+        };
+        let mut sampled = 0;
+        for x in 100..1000 {
+            let pos = [x, 64, 0];
+            if phase(pos) != now {
+                continue;
+            }
+            host.level.block_entity(pos);
+            queue.offer_with_viewers(
+                Container {
+                    level,
+                    pos,
+                    entity: host.block_entity(level, pos).unwrap(),
+                },
+                now,
+                viewers,
+            );
+            sampled += 1;
+        }
+        assert!(sampled > MAX_CANDIDATES);
+        host.level.block_entity(nearby);
+        let target = Container {
+            level,
+            pos: nearby,
+            entity: host.block_entity(level, nearby).unwrap(),
+        };
+        queue.offer_with_viewers(target, now, viewers);
+        let eligible = queue.drain(level, now);
+        assert_eq!(eligible.len(), 1);
+        assert!(eligible[0] == target);
+        assert_eq!(scans.get(), 1);
     }
 
     #[test]

@@ -293,6 +293,7 @@ impl api::BlockEntityPart for TimerPart {
             && let Some(entity) = host.block_entity_identity(level, event.pos)
         {
             self.ambient.offer(
+                host,
                 Container {
                     entity,
                     level,

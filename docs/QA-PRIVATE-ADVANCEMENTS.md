@@ -396,11 +396,35 @@ record only the new `Lootr unopened cue` lines or the separate WASM
    no history migration. An older client that declines the optional
    channel must still receive its loot and ordinary shared storage.
 
-The port samples loaded holders roughly once per four seconds, considers
-at most 64 candidates at a time, and selects at most one nearby target
-per viewer per sampled tick. It does not send another player's claim
+The port samples loaded holders roughly once per four seconds. Only holders
+within eight blocks of a nonspectator in the same level enter that level's
+64-candidate queue. The server checks range and holder identity again
+before selecting at most one target per viewer per sampled tick.
+It does not send another player's claim
 status, synchronize inventory NBT, or persist a visual flag. This does
 not reproduce upstream frustum culling or viewer-specific skins.
+
+### Load distant holders without suppressing a nearby cue
+
+Use a separate disposable LAN world with unopened hints on, timers off,
+and two profiles. Seed a crowded, force-loaded area with enough converted
+holders that more than 64 fall in the same sample phase. Keep these
+holders beyond eight blocks of either player. Use a nearby target in the
+same phase, with the host's saved claim depleted and no guest claim.
+Using offsets in multiples of 16 from the target keeps the sample phase
+the same and makes it easy to distribute the controls across loaded chunks.
+Use the local cue receipts to check the guest gets the nearby unopened
+hint during several full sampling cycles. The host should not get it.
+Keep one diamond in a nearby ordinary barrel throughout the check.
+
+Save and fully restart with the same loaded area and profiles. Repeat
+the checks before opening the nearby target. The guest must be able to
+take exactly one emerald, the host's claim must remain depleted, the
+ordinary diamond must be unaltered, and no loose items should appear.
+The cue should stop for the guest after taking the loot. If active users
+occupy two dimensions, repeat with a separate converted holder and the
+same geometry in the other dimension. A loaded holder in one dimension
+does not consume the other dimension's candidate budget.
 
 
 ## Verify refresh and decay hints without exposing claims

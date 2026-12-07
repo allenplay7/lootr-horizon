@@ -293,3 +293,31 @@ shared diamond. Use the same UUIDs after a full host restart.
 This is a diagnosis, not a repair command or a way to access another
 player's inventory. It applies the same saved layout and item decoder
 checks as a private menu without creating one.
+
+## Refuse an ambiguous owner in a targeted reset
+
+Use a disposable copy of the same two-player fixture, with automatic
+timers disabled. Leave the host's claim stocked and the guest's
+claim depleted. Keep an ordinary barrel with one shared diamond. Save
+and stop the host before changing any saved claim.
+
+1. Use the [owner spelling control](QA-PRIVATE-OVERFLOW.md#refuse-two-spellings-of-the-same-saved-owner)
+   to create two independent copies. Put only the noncanonical spelling
+   of the host's UUID key in the first copy. In the second put both
+   spellings, with different contents so a deletion cannot be missed.
+   Use test profiles with a hex letter in the target UUID and record
+   exact NBT for each copy. Leave the guest's saved claim unchanged.
+2. Start each copy. With the guest viewing their depleted claim, an
+   operator tries `reset-player` targeting the host and `reset-uuid`
+   with the same host UUID. Both must report an ambiguous owner key and
+   make no change. No window should close. Compare the entire saved
+   compound and the two player inventories. Repeat `reset-uuid` as
+   operator with the host identity offline, and verify that no private
+   record or item detail appears in the response.
+3. Restart fully, rejoin and repeat the refusals. No canonical claim is
+   recreated or removed, and no stacks spill. Verify ordinary shared
+   storage is unaffected. In a separate repaired copy restore only the
+   original canonical host claim, then retry the targeted reset.
+   The host can take exactly one new emerald after the intentional reset.
+   A repeat open yields nothing, the guest's claim is still depleted,
+   and the signed seed and ordinary diamond are unchanged.

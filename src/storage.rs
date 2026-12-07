@@ -59,12 +59,25 @@ fn player_key(player: u128) -> String {
     format!("{PLAYER_PREFIX}{player:032x}")
 }
 
-pub fn remove_inventory(data: &mut Compound, player: u128) -> bool {
-    let removed = data.remove(&player_key(player).as_str().into()).is_some();
-    if removed {
-        prepare_open_history(data, player, true);
+#[derive(Debug, PartialEq, Eq)]
+pub enum ResetClaim {
+    Removed,
+    Missing,
+    AmbiguousOwner,
+}
+
+pub fn remove_inventory(data: &mut Compound, player: u128) -> ResetClaim {
+    let key = player_key(player);
+    // A targeted reset cannot safely choose between two spellings of the
+    // same owner. Do not delete one record or rewrite its history marker.
+    if has_owner_alias(data, &key) {
+        return ResetClaim::AmbiguousOwner;
     }
-    removed
+    if data.remove(&key.as_str().into()).is_none() {
+        return ResetClaim::Missing;
+    }
+    prepare_open_history(data, player, true);
+    ResetClaim::Removed
 }
 
 fn claim_owner(name: &str) -> Option<u128> {
@@ -463,7 +476,7 @@ mod tests {
         }
         assert!(has_inventory(&data, 1));
         assert!(prepare_open_history(&mut data, 1, true)); // reopens an old claim
-        assert!(remove_inventory(&mut data, 2)); // reset before first open on this build
+        assert_eq!(remove_inventory(&mut data, 2), ResetClaim::Removed); // reset before first open on this build
         data.insert(opened_key(4).as_str().into(), Tag::Int(77)); // unknown marker
         clear_inventories(&mut data); // refresh or reset-all before any reopen for 3
         for player in [1, 2, 3, 4] {
@@ -486,7 +499,7 @@ mod tests {
         let host = FakeHost::new();
         set_inventory(&host, &mut data, 1, &[]).unwrap();
         assert!(prepare_open_history(&mut data, 1, false));
-        assert!(remove_inventory(&mut data, 1));
+        assert_eq!(remove_inventory(&mut data, 1), ResetClaim::Removed);
         assert!(pending_first_open(&data, 1));
         set_inventory(&host, &mut data, 1, &[]).unwrap();
         clear_inventories(&mut data);
@@ -581,7 +594,7 @@ mod tests {
         assert!(complete_first_open(&mut private, 1));
         assert!(!complete_first_open(&mut private, 2));
         assert!(!has_inventory(&private, 2));
-        assert!(remove_inventory(&mut private, 1));
+        assert_eq!(remove_inventory(&mut private, 1), ResetClaim::Removed);
         assert!(!prepare_open_history(&mut private, 1, false));
         assert_eq!(
             private.get(&TABLE_SEED.into()),
@@ -719,6 +732,45 @@ mod tests {
         assert_eq!(data, before);
         data.remove(&alias.into());
         assert_eq!(read_inventory(&host, &data, A).unwrap()[0], Some(stack));
+    }
+
+    #[test]
+    fn targeted_reset_never_removes_one_spelling_of_an_ambiguous_owner() {
+        const OWNER: u128 = 0xabcd;
+        const OTHER: u128 = 0xabce;
+        let key = player_key(OWNER);
+        let alias = "lootr_player_0000000000000000000000000000AbCd";
+        let mut data = Compound::from([
+            (TABLE.into(), Tag::String("lootr_qa:chests/sample".into())),
+            (TABLE_SEED.into(), Tag::Long(-555)),
+            ("lootr_refresh_at".into(), Tag::Long(800)),
+            (
+                player_key(OTHER).as_str().into(),
+                Tag::Compound(Compound::new()),
+            ),
+            (alias.into(), Tag::Compound(Compound::new())),
+        ]);
+        let alias_only = data.clone();
+        assert_eq!(
+            remove_inventory(&mut data, OWNER),
+            ResetClaim::AmbiguousOwner
+        );
+        assert_eq!(data, alias_only);
+
+        data.insert(key.as_str().into(), Tag::Compound(Compound::new()));
+        let duplicate = data.clone();
+        assert_eq!(
+            remove_inventory(&mut data, OWNER),
+            ResetClaim::AmbiguousOwner
+        );
+        assert_eq!(data, duplicate);
+
+        data.remove(&alias.into());
+        assert_eq!(remove_inventory(&mut data, OWNER), ResetClaim::Removed);
+        let mut expected = alias_only;
+        expected.remove(&alias.into());
+        expected.insert(opened_key(OWNER).as_str().into(), OPEN_ACCOUNTED);
+        assert_eq!(data, expected);
     }
 
     #[test]
@@ -892,8 +944,8 @@ mod tests {
             Tag::String("minecraft:chests/simple_dungeon".into()),
         );
         assert_eq!(claimed_players(&data), 2);
-        assert!(remove_inventory(&mut data, 1));
-        assert!(!remove_inventory(&mut data, 1));
+        assert_eq!(remove_inventory(&mut data, 1), ResetClaim::Removed);
+        assert_eq!(remove_inventory(&mut data, 1), ResetClaim::Missing);
         assert!(!has_inventory(&data, 1));
         assert!(has_inventory(&data, 2));
         assert_eq!(claimed_players(&data), 1);

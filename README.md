@@ -41,6 +41,8 @@ These commands require operator level 2 and use the command's execution dimensio
 
 `inspect-claim` reports whether the specified UUID has a saved claim and, if it cannot be read, a generic reason. It works for offline players and accepts the same UUID forms as `reset-uuid`. A fully looted claim still counts as saved. Inspection does not show any items, open a menu, reroll loot, or change the save. See the [operator permission fixture](docs/QA-CLAIM-INSPECTION.md).
 
+`reset-player` and `reset-uuid` refuse a target if a noncanonical spelling of its saved UUID key exists. They do not delete one record and leave the other behind or close any menu on refusal. Unambiguous targets and the explicit `reset-all` command keep their existing behavior.
+
 `openers` lists up to eight current saved claim UUIDs, including offline players and spent claims, to the invoking operator only. Follow the suggested next-page command for more. The list shows no player names, item stacks or historical credit, and makes no changes. See the [disposable LAN check](docs/QA-CLAIM-INSPECTION.md#list-current-claims-without-reading-private-items).
 
 `prepare` converts one unopened vanilla single chest, trapped chest, barrel, or uncoloured shulker box that already has a pending loot table. It respects the same conversion filters, preserves the table and signed seed, and does not roll loot, create claims or timers, or open a menu. It refuses paired chests, ordinary storage, locks, custom data, and existing Lootr blocks. It is not Java Lootr's reference-inventory conversion.

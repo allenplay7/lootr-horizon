@@ -964,16 +964,27 @@ impl Hooks for Lootr {
                 if action == "inspect-claim" {
                     let status = claim_status(host, &data, uuid);
                     respond(host, status.into());
-                } else if !storage::remove_inventory(&mut data, uuid) {
-                    respond(host, "That player has not claimed this container.".into());
-                } else if storage::replace(host, entity, data).is_ok() {
-                    self.close_container_menus(host, container, Some(uuid));
-                    respond(
-                        host,
-                        format!("Reset that player's personal loot at {location}."),
-                    );
                 } else {
-                    respond(host, "The Lootr reset could not be saved.".into());
+                    match storage::remove_inventory(&mut data, uuid) {
+                        storage::ResetClaim::Missing => {
+                            respond(host, "That player has not claimed this container.".into());
+                        }
+                        storage::ResetClaim::AmbiguousOwner => respond(
+                            host,
+                            "The saved Lootr owner key is ambiguous. No claim was reset.".into(),
+                        ),
+                        storage::ResetClaim::Removed => {
+                            if storage::replace(host, entity, data).is_ok() {
+                                self.close_container_menus(host, container, Some(uuid));
+                                respond(
+                                    host,
+                                    format!("Reset that player's personal loot at {location}."),
+                                );
+                            } else {
+                                respond(host, "The Lootr reset could not be saved.".into());
+                            }
+                        }
+                    }
                 }
             }
             "schedule-refresh" | "schedule-decay" => {
@@ -1864,7 +1875,10 @@ mod open_publication_tests {
 
         // A close hook ran after open prepared an already-accounted claim.
         // Resetting just this owner does not change the container generation.
-        assert!(storage::remove_inventory(&mut data, OWNER));
+        assert_eq!(
+            storage::remove_inventory(&mut data, OWNER),
+            storage::ResetClaim::Removed
+        );
         assert_eq!(
             finish_open(&mut host, data.clone(), OWNER, generation, |_, _| {
                 panic!("invalidated claim was sent to the window")
@@ -2587,7 +2601,10 @@ mod command_tests {
         let mut data = api::Compound::new();
         storage::set_inventory(&FakeHost::new(), &mut data, id, &[]).unwrap();
         assert!(storage::has_inventory(&data, id));
-        assert!(storage::remove_inventory(&mut data, id));
+        assert_eq!(
+            storage::remove_inventory(&mut data, id),
+            storage::ResetClaim::Removed
+        );
         assert!(!storage::has_inventory(&data, id));
         for invalid in [
             "123e4567-e89b-12d3-a456-42661417400",

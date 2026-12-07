@@ -73,9 +73,9 @@ opener records block export. As with claim UUIDs, this does not resolve
 team identities into individual accounts.
 
 Staging accepts supported plain items from the 1.21.1 `simple_dungeon`,
-`abandoned_mineshaft`, `desert_pyramid`, `buried_treasure`, and
-`shipwreck_supply`, `underwater_ruin_big`, and `underwater_ruin_small` loot
-tables, the standard Water Breathing potion from
+`abandoned_mineshaft`, `desert_pyramid`, `buried_treasure`,
+`shipwreck_supply`, `underwater_ruin_big`, `underwater_ruin_small`, and
+`village/village_weaponsmith` loot tables, the standard Water Breathing potion from
 buried treasure, single-effect shipwreck stew, standard enchanted books, plain emeralds
 and diamonds, and iron and diamond pickaxes with optional damage and vanilla
 enchantments. Item-specific stack limits must agree with the Java 1.21.1 and

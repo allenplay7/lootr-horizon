@@ -39,7 +39,9 @@ These commands require operator level 2 and use the command's execution dimensio
 
 `status` reports the number of players who claimed loot and the saved timer deadlines in game ticks. `reset-all` clears all personal inventories; `reset-player` clears one online player's claim; `reset-uuid` accepts a canonical or 32-digit hex UUID so an offline player's claim can be cleared. Affected open menus close immediately. Reset commands keep the container's loot table and existing timer deadlines. The next open rolls fresh loot. `decay` removes the block without dropping its private inventories; a waterlogged chest leaves water behind.
 
-`inspect-claim` reports only whether the specified UUID has a saved claim. It works for offline players and accepts the same UUID forms as `reset-uuid`. A fully looted claim still counts as saved. Inspection does not show any items, open a menu, reroll loot, or change the save. See the [operator permission fixture](docs/QA-CLAIM-INSPECTION.md).
+`inspect-claim` reports whether the specified UUID has a saved claim and, if it cannot be read, a generic reason. It works for offline players and accepts the same UUID forms as `reset-uuid`. A fully looted claim still counts as saved. Inspection does not show any items, open a menu, reroll loot, or change the save. See the [operator permission fixture](docs/QA-CLAIM-INSPECTION.md).
+
+`reset-player` and `reset-uuid` refuse a target if a noncanonical spelling of its saved UUID key exists. They do not delete one record and leave the other behind or close any menu on refusal. Unambiguous targets and the explicit `reset-all` command keep their existing behavior.
 
 `openers` lists up to eight current saved claim UUIDs, including offline players and spent claims, to the invoking operator only. Follow the suggested next-page command for more. The list shows no player names, item stacks or historical credit, and makes no changes. See the [disposable LAN check](docs/QA-CLAIM-INSPECTION.md#list-current-claims-without-reading-private-items).
 

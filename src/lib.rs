@@ -673,7 +673,9 @@ impl Lootr {
                 let (found, mut data) = reset_target(host, level, target.pos, uuid)
                     .and_then(|record| record.ok_or(()))
                     .map_err(|_| target.pos)?;
-                if found != *target || !storage::remove_inventory(&mut data, uuid) {
+                if found != *target
+                    || storage::remove_inventory(&mut data, uuid) != storage::ResetClaim::Removed
+                {
                     return Err(target.pos);
                 }
                 storage::replace(host, target.entity, data).map_err(|_| target.pos)?;
@@ -1239,17 +1241,29 @@ impl Hooks for Lootr {
                     uuid
                 };
                 if action == "inspect-claim" {
-                    respond(host, claim_status(&data, uuid).into());
-                } else if !storage::remove_inventory(&mut data, uuid) {
-                    respond(host, "That player has not claimed this container.".into());
-                } else if storage::replace(host, entity, data).is_ok() {
-                    self.close_container_menus(host, container, Some(uuid));
-                    respond(
-                        host,
-                        format!("Reset that player's personal loot at {location}."),
-                    );
+                    let status = claim_status(host, &data, uuid);
+                    respond(host, status.into());
                 } else {
-                    respond(host, "The Lootr reset could not be saved.".into());
+                    match storage::remove_inventory(&mut data, uuid) {
+                        storage::ResetClaim::Missing => {
+                            respond(host, "That player has not claimed this container.".into());
+                        }
+                        storage::ResetClaim::AmbiguousOwner => respond(
+                            host,
+                            "The saved Lootr owner key is ambiguous. No claim was reset.".into(),
+                        ),
+                        storage::ResetClaim::Removed => {
+                            if storage::replace(host, entity, data).is_ok() {
+                                self.close_container_menus(host, container, Some(uuid));
+                                respond(
+                                    host,
+                                    format!("Reset that player's personal loot at {location}."),
+                                );
+                            } else {
+                                respond(host, "The Lootr reset could not be saved.".into());
+                            }
+                        }
+                    }
                 }
             }
             "schedule-refresh" | "schedule-decay" => {
@@ -1466,21 +1480,21 @@ impl Hooks for Lootr {
                 let limit = private_transfer::stack_limit(host, &stack).ok_or(())?;
                 let transfer = private_transfer::plan(&stack, amount, limit, inventory);
                 if transfer.taken == 0 {
-                    return Ok(None);
+                    return Ok(0);
                 }
-                let mut updated = slots.clone();
-                updated[slot] = stack.shrink(transfer.taken);
-                storage::set_inventory(host, &mut data, event.uuid, &updated)?;
+                storage::withdraw_slot(host, &mut data, event.uuid, slot, &stack, transfer.taken)?;
                 storage::replace(host, session.container.entity, data)?;
                 for (slot, stack) in transfer.writes {
                     player
                         .set_inventory_slot(host, slot, Some(stack))
                         .map_err(|_| ())?;
                 }
-                Ok(Some(updated))
+                Ok(transfer.taken)
             });
-            if let Ok(Some(updated)) = result {
-                slots = updated;
+            if let Ok(taken) = result
+                && taken != 0
+            {
+                slots[slot] = stack.shrink(taken);
             }
         }
         // Send the authoritative contents, including the carried stack and player inventory.
@@ -1553,13 +1567,26 @@ fn center(pos: [i32; 3]) -> [f64; 3] {
     pos.map(|coordinate| f64::from(coordinate) + 0.5)
 }
 
-// Inspect the saved marker only. A depleted claim still exists, and inspection
-// must never decode its contents, roll an inventory, or open a menu as its owner.
-fn claim_status(data: &api::Compound, uuid: u128) -> &'static str {
-    if storage::has_inventory(data, uuid) {
-        "That UUID has a saved Lootr claim."
-    } else {
-        "That UUID does not have a saved Lootr claim."
+// Do not expose any detail from the private save, or roll/reopen a claim.
+fn claim_status(host: &dyn api::Host, data: &api::Compound, uuid: u128) -> &'static str {
+    use storage::SavedClaimError as Problem;
+    match storage::inspect_inventory(host, data, uuid) {
+        Ok(()) => "That UUID has a saved Lootr claim.",
+        Err(Problem::Missing) => "That UUID does not have a saved Lootr claim.",
+        Err(Problem::OwnerKey) => "That UUID has saved Lootr data with an ambiguous owner key.",
+        Err(Problem::Inventory) => {
+            "That UUID has saved Lootr data, but its claim record is not an inventory."
+        }
+        Err(Problem::Slots) => "That UUID has a saved Lootr claim with an unsupported slot layout.",
+        Err(Problem::StackFormat) => {
+            "That UUID has a saved Lootr claim with an unsupported stack record."
+        }
+        Err(Problem::ItemRegistry) => {
+            "That UUID has a saved Lootr claim that needs an item missing from this registry."
+        }
+        Err(Problem::ItemDecode) => {
+            "That UUID has a saved Lootr claim the pinned item decoder cannot read."
+        }
     }
 }
 
@@ -2446,7 +2473,10 @@ mod open_publication_tests {
 
         // A close hook ran after open prepared an already-accounted claim.
         // Resetting just this owner does not change the container generation.
-        assert!(storage::remove_inventory(&mut data, OWNER));
+        assert_eq!(
+            storage::remove_inventory(&mut data, OWNER),
+            storage::ResetClaim::Removed
+        );
         assert_eq!(
             finish_open(&mut host, data.clone(), OWNER, generation, |_, _| {
                 panic!("invalidated claim was sent to the window")
@@ -3205,24 +3235,99 @@ mod command_tests {
         let mut data = api::Compound::new();
         let host = FakeHost::new();
         storage::set_inventory(&host, &mut data, 1, &[]).unwrap();
-        // A saved marker can be inspected without decoding any private slots.
+        // A non-inventory record is not an absent or usable claim.
         data.insert(
             "lootr_player_00000000000000000000000000000002".into(),
             Tag::Int(7),
         );
         let before = data.clone();
 
-        for uuid in [1, 2] {
-            assert_eq!(
-                claim_status(&data, uuid),
-                "That UUID has a saved Lootr claim."
-            );
-        }
         assert_eq!(
-            claim_status(&data, 3),
+            claim_status(&host, &data, 1),
+            "That UUID has a saved Lootr claim."
+        );
+        assert_eq!(
+            claim_status(&host, &data, 2),
+            "That UUID has saved Lootr data, but its claim record is not an inventory."
+        );
+        assert_eq!(
+            claim_status(&host, &data, 3),
             "That UUID does not have a saved Lootr claim."
         );
         assert_eq!(data, before);
+    }
+
+    #[test]
+    fn claim_inspection_redacts_distinct_saved_data_failures_and_does_not_touch_other_owners() {
+        let mut host = FakeHost::new();
+        let emerald = api::Identifier::parse("minecraft:emerald").unwrap();
+        host.registries.resolve_items([emerald.clone()]).unwrap();
+        let key = |owner: u128| format!("lootr_player_{owner:032x}");
+        let payload = |slot: &str, stack: Tag| Tag::compound([(slot, stack)]);
+        let stack =
+            |item: &str| Tag::compound([("id", Tag::String(item.into())), ("count", Tag::Int(1))]);
+        let mut data = api::Compound::new();
+        let valid = stack("minecraft:emerald");
+        data.insert(key(2).as_str().into(), payload("0", valid.clone()));
+        storage::set_inventory(&host, &mut data, 3, &[]).unwrap();
+        let controls = [
+            (
+                payload("27", valid.clone()),
+                "That UUID has a saved Lootr claim with an unsupported slot layout.",
+            ),
+            (
+                payload(
+                    "0",
+                    Tag::compound([("id", Tag::String("minecraft:emerald".into()))]),
+                ),
+                "That UUID has a saved Lootr claim with an unsupported stack record.",
+            ),
+            (
+                payload("0", stack("fixture:private_item_sentinel")),
+                "That UUID has a saved Lootr claim that needs an item missing from this registry.",
+            ),
+            (
+                payload(
+                    "0",
+                    Tag::compound([
+                        ("id", Tag::String("minecraft:emerald".into())),
+                        ("count", Tag::Int(1)),
+                        (
+                            "components",
+                            Tag::compound([("minecraft:damage", Tag::Int(-1))]),
+                        ),
+                    ]),
+                ),
+                "That UUID has a saved Lootr claim the pinned item decoder cannot read.",
+            ),
+        ];
+        let original = data.clone();
+        for (claim, expected) in controls {
+            data.insert(key(1).as_str().into(), claim);
+            let before = data.clone();
+            assert_eq!(claim_status(&host, &data, 1), expected);
+            assert!(storage::read_inventory(&host, &data, 1).is_err());
+            for other in [2, 3] {
+                assert_eq!(
+                    claim_status(&host, &data, other),
+                    "That UUID has a saved Lootr claim."
+                );
+                assert!(storage::read_inventory(&host, &data, other).is_ok());
+            }
+            assert_eq!(data, before);
+        }
+        data.remove(&key(1).as_str().into());
+        assert_eq!(data, original);
+
+        let alias = "lootr_player_0000000000000000000000000000000A";
+        data.insert(alias.into(), payload("0", valid.clone()));
+        let expected = "That UUID has saved Lootr data with an ambiguous owner key.";
+        assert_eq!(claim_status(&host, &data, 10), expected);
+        data.insert(key(10).as_str().into(), payload("0", valid));
+        let before = data.clone();
+        assert_eq!(claim_status(&host, &data, 10), expected);
+        assert_eq!(data, before);
+        assert!(!expected.contains(alias));
     }
 
     #[test]
@@ -3350,7 +3455,10 @@ mod command_tests {
         let mut data = api::Compound::new();
         storage::set_inventory(&FakeHost::new(), &mut data, id, &[]).unwrap();
         assert!(storage::has_inventory(&data, id));
-        assert!(storage::remove_inventory(&mut data, id));
+        assert_eq!(
+            storage::remove_inventory(&mut data, id),
+            storage::ResetClaim::Removed
+        );
         assert!(!storage::has_inventory(&data, id));
         for invalid in [
             "123e4567-e89b-12d3-a456-42661417400",

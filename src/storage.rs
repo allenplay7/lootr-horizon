@@ -59,12 +59,25 @@ fn player_key(player: u128) -> String {
     format!("{PLAYER_PREFIX}{player:032x}")
 }
 
-pub fn remove_inventory(data: &mut Compound, player: u128) -> bool {
-    let removed = data.remove(&player_key(player).as_str().into()).is_some();
-    if removed {
-        prepare_open_history(data, player, true);
+#[derive(Debug, PartialEq, Eq)]
+pub enum ResetClaim {
+    Removed,
+    Missing,
+    AmbiguousOwner,
+}
+
+pub fn remove_inventory(data: &mut Compound, player: u128) -> ResetClaim {
+    let key = player_key(player);
+    // A targeted reset cannot safely choose between two spellings of the
+    // same owner. Do not delete one record or rewrite its history marker.
+    if has_owner_alias(data, &key) {
+        return ResetClaim::AmbiguousOwner;
     }
-    removed
+    if data.remove(&key.as_str().into()).is_none() {
+        return ResetClaim::Missing;
+    }
+    prepare_open_history(data, player, true);
+    ResetClaim::Removed
 }
 
 fn claim_owner(name: &str) -> Option<u128> {
@@ -143,7 +156,7 @@ fn bulk_reset_matches_depleted_claims_but_not_malformed_or_absent_ones() {
     assert_eq!(resettable_claim(&data, 2), Err(()));
     assert_eq!(resettable_claim(&data, 3), Ok(false));
     assert_eq!(resettable_claim(&data, 4), Err(()));
-    assert!(remove_inventory(&mut data, 1));
+    assert_eq!(remove_inventory(&mut data, 1), ResetClaim::Removed);
     assert_eq!(resettable_claim(&data, 1), Ok(false));
     assert_eq!(resettable_claim(&data, 2), Err(()));
 }
@@ -269,33 +282,52 @@ fn portable_saved_stack(stack: &Compound) -> bool {
     (1..=i64::from(u32::MAX)).contains(&count)
 }
 
-// A menu withdrawal replaces the stored inventory with its known slots.
+/// Redacted categories for operator inspection. Never include a slot,
+/// item ID, component, owner key or count in command feedback.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SavedClaimError {
+    Missing,
+    OwnerKey,
+    Inventory,
+    Slots,
+    StackFormat,
+    ItemRegistry,
+    ItemDecode,
+}
+
 // Refuse an ambiguous layout instead of treating unrecognized keys as empty.
-fn saved_slots(data: &Compound, player: u128) -> Result<[Option<&Compound>; SLOTS], ()> {
+fn saved_slots(
+    data: &Compound,
+    player: u128,
+) -> Result<[Option<&Compound>; SLOTS], SavedClaimError> {
     let key = player_key(player);
     if has_owner_alias(data, &key) {
-        return Err(());
+        return Err(SavedClaimError::OwnerKey);
     }
-    let Some(Tag::Compound(inventory)) = data.get(&key.as_str().into()) else {
-        return Err(());
+    let inventory = match data.get(&key.as_str().into()) {
+        Some(Tag::Compound(inventory)) => inventory,
+        Some(_) => return Err(SavedClaimError::Inventory),
+        None => return Err(SavedClaimError::Missing),
     };
     portable_slots(inventory)
 }
 
-fn portable_slots(inventory: &Compound) -> Result<[Option<&Compound>; SLOTS], ()> {
+fn portable_slots(inventory: &Compound) -> Result<[Option<&Compound>; SLOTS], SavedClaimError> {
     if inventory.len() > SLOTS {
-        return Err(());
+        return Err(SavedClaimError::Slots);
     }
     let mut slots = [None; SLOTS];
     for (key, value) in inventory {
-        let Some(index) = slot_index(&key.to_string().map_err(|_| ())?) else {
-            return Err(());
-        };
+        let index = key
+            .to_string()
+            .ok()
+            .and_then(|key| slot_index(&key))
+            .ok_or(SavedClaimError::Slots)?;
         let Tag::Compound(stack) = value else {
-            return Err(());
+            return Err(SavedClaimError::StackFormat);
         };
         if !portable_saved_stack(stack) {
-            return Err(());
+            return Err(SavedClaimError::StackFormat);
         }
         slots[index] = Some(stack);
     }
@@ -303,7 +335,33 @@ fn portable_slots(inventory: &Compound) -> Result<[Option<&Compound>; SLOTS], ()
 }
 
 pub fn validate_inventory_layout(data: &Compound, player: u128) -> Result<(), ()> {
-    saved_slots(data, player).map(|_| ())
+    saved_slots(data, player).map(|_| ()).map_err(|_| ())
+}
+
+/// Apply the same format and item decode checks as the private menu, using
+/// only a snapshot. A usable depleted claim is indistinguishable from a
+/// usable stocked claim in the report.
+pub(crate) fn inspect_inventory(
+    host: &dyn Host,
+    data: &Compound,
+    player: u128,
+) -> Result<(), SavedClaimError> {
+    for stack in saved_slots(data, player)?.into_iter().flatten() {
+        if ItemStack::from_nbt(host, stack).is_some() {
+            continue;
+        }
+        let Some(Tag::String(id)) = stack.get(&"id".into()) else {
+            return Err(SavedClaimError::StackFormat);
+        };
+        let id = id.to_string().map_err(|_| SavedClaimError::StackFormat)?;
+        let id = Identifier::parse(&id).map_err(|_| SavedClaimError::StackFormat)?;
+        return Err(if host.item_key(&id).is_none() {
+            SavedClaimError::ItemRegistry
+        } else {
+            SavedClaimError::ItemDecode
+        });
+    }
+    Ok(())
 }
 
 fn readable_claim_owners<'a>(
@@ -323,7 +381,7 @@ fn readable_claim_owners<'a>(
         let Tag::Compound(inventory) = inventory else {
             return Some(Err(()));
         };
-        Some(portable_slots(inventory).and_then(|slots| {
+        Some(portable_slots(inventory).map_err(|_| ()).and_then(|slots| {
             // Use the same codec as private inventory reads. A well-formed
             // ID may not resolve after a mod is removed. Do not discard its
             // saved slot (or anyone else's) while the current host refuses it.
@@ -387,13 +445,60 @@ pub fn read_inventory(
     data: &Compound,
     player: u128,
 ) -> Result<Vec<Option<ItemStack>>, ()> {
-    saved_slots(data, player)?
+    saved_slots(data, player)
+        .map_err(|_| ())?
         .into_iter()
         .map(|stack| match stack {
             Some(stack) => ItemStack::from_nbt(host, stack).map(Some).ok_or(()),
             None => Ok(None),
         })
         .collect()
+}
+
+/// Debit just the selected saved slot. The inventory is already decoded for
+/// the menu, but revalidate the target and keep its original NBT representation
+/// and every other slot intact. A depleted claim remains present.
+pub fn withdraw_slot(
+    host: &dyn Host,
+    data: &mut Compound,
+    player: u128,
+    slot: usize,
+    expected: &ItemStack,
+    taken: u32,
+) -> Result<(), ()> {
+    let remaining = expected.count().checked_sub(taken).ok_or(())?;
+    if taken == 0 {
+        return Err(());
+    }
+    let saved = saved_slots(data, player)
+        .map_err(|_| ())?
+        .get(slot)
+        .copied()
+        .flatten()
+        .ok_or(())?;
+    if ItemStack::from_nbt(host, saved).as_ref() != Some(expected) {
+        return Err(());
+    }
+    let count = match saved.get(&"count".into()) {
+        Some(Tag::Byte(_)) => Tag::Byte(i8::try_from(remaining).map_err(|_| ())?),
+        Some(Tag::Short(_)) => Tag::Short(i16::try_from(remaining).map_err(|_| ())?),
+        Some(Tag::Int(_)) => Tag::Int(i32::try_from(remaining).map_err(|_| ())?),
+        Some(Tag::Long(_)) => Tag::Long(i64::from(remaining)),
+        _ => return Err(()),
+    };
+    let Some(Tag::Compound(inventory)) = data.get_mut(&player_key(player).as_str().into()) else {
+        return Err(());
+    };
+    let key = slot.to_string();
+    if remaining == 0 {
+        inventory.remove(&key.as_str().into());
+    } else {
+        let Some(Tag::Compound(stack)) = inventory.get_mut(&key.as_str().into()) else {
+            return Err(());
+        };
+        stack.insert("count".into(), count);
+    }
+    Ok(())
 }
 
 fn encode(host: &dyn Host, slots: &[Option<ItemStack>]) -> Result<Compound, ()> {
@@ -476,7 +581,7 @@ mod tests {
         }
         assert!(has_inventory(&data, 1));
         assert!(prepare_open_history(&mut data, 1, true)); // reopens an old claim
-        assert!(remove_inventory(&mut data, 2)); // reset before first open on this build
+        assert_eq!(remove_inventory(&mut data, 2), ResetClaim::Removed); // reset before first open on this build
         data.insert(opened_key(4).as_str().into(), Tag::Int(77)); // unknown marker
         clear_inventories(&mut data); // refresh or reset-all before any reopen for 3
         for player in [1, 2, 3, 4] {
@@ -499,7 +604,7 @@ mod tests {
         let host = FakeHost::new();
         set_inventory(&host, &mut data, 1, &[]).unwrap();
         assert!(prepare_open_history(&mut data, 1, false));
-        assert!(remove_inventory(&mut data, 1));
+        assert_eq!(remove_inventory(&mut data, 1), ResetClaim::Removed);
         assert!(pending_first_open(&data, 1));
         set_inventory(&host, &mut data, 1, &[]).unwrap();
         clear_inventories(&mut data);
@@ -594,7 +699,7 @@ mod tests {
         assert!(complete_first_open(&mut private, 1));
         assert!(!complete_first_open(&mut private, 2));
         assert!(!has_inventory(&private, 2));
-        assert!(remove_inventory(&mut private, 1));
+        assert_eq!(remove_inventory(&mut private, 1), ResetClaim::Removed);
         assert!(!prepare_open_history(&mut private, 1, false));
         assert_eq!(
             private.get(&TABLE_SEED.into()),
@@ -735,6 +840,45 @@ mod tests {
     }
 
     #[test]
+    fn targeted_reset_never_removes_one_spelling_of_an_ambiguous_owner() {
+        const OWNER: u128 = 0xabcd;
+        const OTHER: u128 = 0xabce;
+        let key = player_key(OWNER);
+        let alias = "lootr_player_0000000000000000000000000000AbCd";
+        let mut data = Compound::from([
+            (TABLE.into(), Tag::String("lootr_qa:chests/sample".into())),
+            (TABLE_SEED.into(), Tag::Long(-555)),
+            ("lootr_refresh_at".into(), Tag::Long(800)),
+            (
+                player_key(OTHER).as_str().into(),
+                Tag::Compound(Compound::new()),
+            ),
+            (alias.into(), Tag::Compound(Compound::new())),
+        ]);
+        let alias_only = data.clone();
+        assert_eq!(
+            remove_inventory(&mut data, OWNER),
+            ResetClaim::AmbiguousOwner
+        );
+        assert_eq!(data, alias_only);
+
+        data.insert(key.as_str().into(), Tag::Compound(Compound::new()));
+        let duplicate = data.clone();
+        assert_eq!(
+            remove_inventory(&mut data, OWNER),
+            ResetClaim::AmbiguousOwner
+        );
+        assert_eq!(data, duplicate);
+
+        data.remove(&alias.into());
+        assert_eq!(remove_inventory(&mut data, OWNER), ResetClaim::Removed);
+        let mut expected = alias_only;
+        expected.remove(&alias.into());
+        expected.insert(opened_key(OWNER).as_str().into(), OPEN_ACCOUNTED);
+        assert_eq!(data, expected);
+    }
+
+    #[test]
     fn saved_stacks_never_default_a_missing_count_or_drop_an_unknown_field() {
         let mut host = FakeHost::new();
         let diamond = Identifier::parse("minecraft:diamond").unwrap();
@@ -795,6 +939,101 @@ mod tests {
     }
 
     #[test]
+    fn withdrawal_preserves_the_untouched_slots_and_raw_remainder() {
+        let mut host = FakeHost::new();
+        let emerald = Identifier::parse("minecraft:emerald").unwrap();
+        let diamond = Identifier::parse("minecraft:diamond").unwrap();
+        host.registries
+            .resolve_items([emerald.clone(), diamond.clone()])
+            .unwrap();
+        let saved_stack = |id: &Identifier, count: Tag| {
+            Compound::from([
+                ("id".into(), Tag::String(id.to_string().as_str().into())),
+                ("count".into(), count),
+                (
+                    "components".into(),
+                    Tag::compound([
+                        ("minecraft:custom_name", Tag::String("Stocked".into())),
+                        (
+                            "minecraft:custom_data",
+                            Tag::compound([("fixture", Tag::Short(25))]),
+                        ),
+                    ]),
+                ),
+            ])
+        };
+        for (before, remaining) in [
+            (Tag::Byte(4), Tag::Byte(3)),
+            (Tag::Short(4), Tag::Short(3)),
+            (Tag::Int(4), Tag::Int(3)),
+            (Tag::Long(4), Tag::Long(3)),
+        ] {
+            let selected = saved_stack(&emerald, before);
+            let expected = ItemStack::from_nbt(&host, &selected).unwrap();
+            let sibling = Tag::Compound(saved_stack(&diamond, Tag::Short(2)));
+            let other = Tag::compound([("13", sibling.clone())]);
+            let mut data = Compound::from([
+                (
+                    player_key(1).as_str().into(),
+                    Tag::compound([
+                        ("3", Tag::Compound(selected.clone())),
+                        ("5", sibling.clone()),
+                    ]),
+                ),
+                (player_key(2).as_str().into(), other.clone()),
+                (TABLE_SEED.into(), Tag::Long(-4000000000)),
+                ("lootr_refresh_at".into(), Tag::Long(200)),
+            ]);
+            let pristine = data.clone();
+
+            for (slot, source, taken) in [
+                (3, expected.clone(), 0),
+                (3, expected.clone(), 5),
+                (5, expected.clone(), 1),
+                (8, expected.clone(), 1),
+                (SLOTS, expected.clone(), 1),
+            ] {
+                assert!(withdraw_slot(&host, &mut data, 1, slot, &source, taken).is_err());
+                assert_eq!(data, pristine);
+            }
+            assert_eq!(withdraw_slot(&host, &mut data, 1, 3, &expected, 1), Ok(()));
+            let mut exact_remainder = selected;
+            exact_remainder.insert("count".into(), remaining);
+            let claim =
+                |root: &Compound, player| root.get(&player_key(player).as_str().into()).cloned();
+            assert_eq!(
+                claim(&data, 1),
+                Some(Tag::compound([
+                    ("3", Tag::Compound(exact_remainder)),
+                    ("5", sibling.clone()),
+                ]))
+            );
+            assert_eq!(claim(&data, 2), Some(other));
+            assert_eq!(
+                data.get(&TABLE_SEED.into()),
+                pristine.get(&TABLE_SEED.into())
+            );
+            assert_eq!(
+                data.get(&"lootr_refresh_at".into()),
+                pristine.get(&"lootr_refresh_at".into())
+            );
+
+            let after = read_inventory(&host, &data, 1).unwrap();
+            assert_eq!(after[3].as_ref().unwrap().count(), 3);
+            assert!(withdraw_slot(&host, &mut data, 1, 3, &expected, 1).is_err());
+            let remaining = after[3].as_ref().unwrap();
+            assert_eq!(withdraw_slot(&host, &mut data, 1, 3, remaining, 3), Ok(()));
+            assert_eq!(claim(&data, 1), Some(Tag::compound([("5", sibling)])));
+            assert_eq!(
+                withdraw_slot(&host, &mut data, 1, 5, after[5].as_ref().unwrap(), 2),
+                Ok(())
+            );
+            assert_eq!(claim(&data, 1), Some(Tag::Compound(Compound::new())));
+            assert!(has_inventory(&data, 1));
+        }
+    }
+
+    #[test]
     fn resetting_one_claim_does_not_change_another() {
         let mut data = Compound::new();
         data.insert(
@@ -810,8 +1049,8 @@ mod tests {
             Tag::String("minecraft:chests/simple_dungeon".into()),
         );
         assert_eq!(claimed_players(&data), 2);
-        assert!(remove_inventory(&mut data, 1));
-        assert!(!remove_inventory(&mut data, 1));
+        assert_eq!(remove_inventory(&mut data, 1), ResetClaim::Removed);
+        assert_eq!(remove_inventory(&mut data, 1), ResetClaim::Missing);
         assert!(!has_inventory(&data, 1));
         assert!(has_inventory(&data, 2));
         assert_eq!(claimed_players(&data), 1);

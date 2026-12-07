@@ -1,6 +1,6 @@
 //! Build copy-only region replacements for a stopped, already upgraded fixture.
 use super::{
-    Claim, LIMIT, Result, block_state, int, io_err, list,
+    Claim, LIMIT, Result, block_state, int, io_err, list, map_refs,
     overlay_manifest::{Manifest, base_file, claim_tree, fingerprint},
     read_nbt, region, stage, string, uuid, verify_block_entity,
 };
@@ -30,9 +30,12 @@ pub(super) fn write(
     if claim_tree(&destination)? != source_lootr {
         return Err("offline upgrade and Java source have different Lootr sidecars".into());
     }
+    let map_ids = map_refs::referenced_ids(&records)?;
+    let maps = map_refs::verify_upgrade(&source, &destination, map_ids.clone())?;
     let mut manifest = Manifest {
         base_level,
         base_lootr: source_lootr,
+        maps,
         regions: BTreeMap::new(),
     };
 
@@ -91,6 +94,9 @@ pub(super) fn write(
         }
         if claim_tree(&source)? != manifest.base_lootr {
             return Err("Java Lootr sidecars changed while preparing the overlay".into());
+        }
+        if map_refs::verify_upgrade(&source, &destination, map_ids)? != manifest.maps {
+            return Err("map inputs changed while preparing the overlay".into());
         }
         manifest.publish(&destination, &output)?;
         Ok(regions.len())

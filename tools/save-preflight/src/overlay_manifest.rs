@@ -1,5 +1,5 @@
 //! Read-only byte checks for a stopped overlay base and its replacement files.
-use super::{Result, io_err, open, region};
+use super::{Result, io_err, map_refs, open, region};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, OpenOptions};
@@ -7,7 +7,8 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 const NAME: &str = "OVERLAY.txt";
-const HEADER: &str = "Lootr region overlay v2; not a world.";
+const HEADER: &str = "Lootr region overlay v3; not a world.";
+const LEGACY_HEADER: &str = "Lootr region overlay v2; not a world.";
 const MAX_BYTES: usize = 1024 * 1024;
 const MAX_REGIONS: usize = 2048;
 
@@ -82,11 +83,19 @@ fn hash_claim_files(
 pub(super) struct Manifest {
     pub base_level: String,
     pub base_lootr: String,
+    pub maps: Option<map_refs::Binding>,
     // Path -> SHA-256 of the exact region copied, and of its replacement.
     pub regions: BTreeMap<PathBuf, (String, String)>,
 }
 
 impl Manifest {
+    pub(super) fn verify_maps(&self, base: &Path) -> Result<()> {
+        if let Some(maps) = &self.maps {
+            maps.verify(base)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn verify_base(&self, base: &Path) -> Result<()> {
         if fingerprint(base_file(base, Path::new("level.dat"))?)? != self.base_level {
             return Err("stopped base level.dat differs from the overlay input".into());
@@ -94,6 +103,7 @@ impl Manifest {
         if claim_tree(base)? != self.base_lootr {
             return Err("stopped base Java Lootr sidecars differ from the overlay input".into());
         }
+        self.verify_maps(base)?;
         for (relative, (base_hash, _)) in &self.regions {
             if fingerprint(base_file(base, relative)?)? != *base_hash {
                 return Err(format!(
@@ -119,6 +129,17 @@ impl Manifest {
             self.base_level, self.base_lootr
         )
         .map_err(io_err)?;
+        if let Some(maps) = &self.maps {
+            let ids = maps
+                .ids
+                .iter()
+                .map(i32::to_string)
+                .collect::<Vec<_>>()
+                .join(",");
+            writeln!(manifest, "maps {} {ids}", maps.hash).map_err(io_err)?;
+        } else {
+            writeln!(manifest, "maps -").map_err(io_err)?;
+        }
         for (path, (base, patched)) in &self.regions {
             let path = path.to_str().ok_or("invalid overlay region path")?;
             let path = path.replace('\\', "/");
@@ -151,9 +172,11 @@ fn digest(s: &str) -> Result<String> {
 
 fn parse(text: &str) -> Result<Manifest> {
     let mut lines = text.lines();
-    if lines.next() != Some(HEADER) {
-        return Err("missing or unsupported overlay manifest version".into());
-    }
+    let legacy = match lines.next() {
+        Some(HEADER) => false,
+        Some(LEGACY_HEADER) => true,
+        _ => return Err("missing or unsupported overlay manifest version".into()),
+    };
     let base_level = digest(
         lines
             .next()
@@ -166,6 +189,24 @@ fn parse(text: &str) -> Result<Manifest> {
             .and_then(|line| line.strip_prefix("data/lootr "))
             .ok_or("missing destination Java Lootr sidecar fingerprint")?,
     )?;
+    let maps = if legacy {
+        None
+    } else {
+        match lines.next() {
+            Some("maps -") => None,
+            Some(line) => {
+                let raw = line
+                    .strip_prefix("maps ")
+                    .ok_or("missing map dependencies")?;
+                let (hash, ids) = raw.split_once(' ').ok_or("invalid map dependencies")?;
+                Some(map_refs::Binding {
+                    ids: map_refs::parse_ids(ids)?,
+                    hash: digest(hash)?,
+                })
+            }
+            None => return Err("missing map dependencies".into()),
+        }
+    };
     let mut regions = BTreeMap::new();
     while let Some(line) = lines.next() {
         if let Some(count) = line.strip_prefix("end ") {
@@ -173,6 +214,7 @@ fn parse(text: &str) -> Result<Manifest> {
                 return Ok(Manifest {
                     base_level,
                     base_lootr,
+                    maps,
                     regions,
                 });
             }
@@ -289,10 +331,44 @@ mod tests {
     use super::*;
 
     #[test]
+    fn v3_binds_canonical_map_ids_and_v2_remains_map_free() {
+        let hash = "a".repeat(64);
+        let header = |version: &str| format!("{version}\nlevel.dat {hash}\ndata/lootr {hash}\n");
+        let region =
+            format!("{hash} {hash} dimensions/minecraft/overworld/region/r.0.0.mca\nend 1\n");
+        let legacy = format!("{}{region}", header(LEGACY_HEADER));
+        assert!(parse(&legacy).unwrap().maps.is_none());
+        assert!(parse(&format!("{}{region}", header(HEADER))).is_err());
+
+        let newer = |value: &str| format!("{}maps {value}\n{region}", header(HEADER));
+        let bound = parse(&newer(&format!("{hash} 0,17")))
+            .unwrap()
+            .maps
+            .unwrap();
+        assert_eq!(bound.ids, BTreeSet::from([0, 17]));
+        assert_eq!(bound.hash, hash);
+        for value in [
+            format!("{hash} 00,17"),
+            format!("{hash} 17,0"),
+            format!("{hash} 17,17"),
+            format!("{hash} -1"),
+            format!("{hash} 1,"),
+            format!("{hash} 2147483647"),
+            format!(
+                "{hash} {}",
+                (0..65).map(|i| i.to_string()).collect::<Vec<_>>().join(",")
+            ),
+            "invalid 17".to_owned(),
+        ] {
+            assert!(parse(&newer(&value)).is_err(), "{value}");
+        }
+    }
+
+    #[test]
     fn strict_manifest_accepts_canonical_regions_and_rejects_ambiguous_paths() {
         let hash = "0".repeat(64);
         let entry = |path| format!("{hash} {hash} {path}\n");
-        let head = format!("{HEADER}\nlevel.dat {hash}\ndata/lootr {hash}\n");
+        let head = format!("{HEADER}\nlevel.dat {hash}\ndata/lootr {hash}\nmaps -\n");
         let valid = entry("dimensions/minecraft/the_end/region/r.-12.3.mca");
         assert_eq!(
             parse(&format!("{head}{valid}end 1\n"))

@@ -8,6 +8,7 @@ use std::process::ExitCode;
 
 mod block_state;
 mod fixture_copy;
+mod map_refs;
 mod overlay;
 mod overlay_manifest;
 mod region;
@@ -415,6 +416,10 @@ fn audit_with(
 fn stage_claims(world: &Path, output: &Path, mut out: impl Write) -> Result<bool> {
     let mut staged = stage::Stage::default();
     if !audit_with(world, &mut out, Some(&mut staged))? {
+        return Ok(false);
+    }
+    if !map_refs::referenced_ids(staged.as_records())?.is_empty() {
+        writeln!(out, "BLOCKED filled maps require a verified world overlay").map_err(io_err)?;
         return Ok(false);
     }
     staged.finish(world, output)?;

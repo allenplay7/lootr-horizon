@@ -1093,6 +1093,7 @@ fn overlay_reads_the_hashed_snapshot_and_refuses_a_changed_input_before_publicat
     let manifest = overlay_manifest::Manifest {
         base_level,
         base_lootr: overlay_manifest::claim_tree(&base).unwrap(),
+        maps: None,
         regions: BTreeMap::from([(relative.clone(), (base_region, String::new()))]),
     };
     assert_eq!(manifest.verify_base(&base), Ok(()));
@@ -1289,7 +1290,10 @@ fn pinned_offline_datafix_then_lootr_overlay() {
         std::env::var_os("LOOTR_FIXTURE_DATAFIXER").expect("set LOOTR_FIXTURE_DATAFIXER");
     let holder = block("lootr:lootr_chest", ID, SEED);
     let source = staging_world(
-        vec![inventory(11, None), inventory(22, Some(vec![item(7)]))],
+        vec![
+            inventory(11, None),
+            inventory(22, Some(vec![item(7), plain_map(17)])),
+        ],
         holder.clone(),
     );
     let mut chunk = chunk_tag(vec![holder]);
@@ -1317,8 +1321,15 @@ fn pinned_offline_datafix_then_lootr_overlay() {
     );
     let (source_region, _) = region::address("minecraft:overworld", POS).unwrap();
     write_region(&source.0.join(&source_region), chunk);
+    gzip(&source.0.join("data/map_17.dat"), map_data(VERSION, 31));
+    gzip(
+        &source.0.join("data/idcounts.dat"),
+        map_counter(VERSION, 19),
+    );
     let input_files = [
         source.0.join("level.dat"),
+        source.0.join("data/map_17.dat"),
+        source.0.join("data/idcounts.dat"),
         source.0.join(&source_region),
         source.0.join(format!("data/lootr/{}.dat", uuid_key(ID))),
     ];
@@ -1365,6 +1376,18 @@ fn pinned_offline_datafix_then_lootr_overlay() {
     let two = entity.get(&format!("lootr_player_{:032x}", 22)).unwrap();
     assert_eq!(one, &Tag::compound([] as [(&str, Tag); 0]));
     assert!(entity.get("Items").is_none());
+    assert_eq!(
+        int(
+            two.get("12").unwrap().get("components").unwrap(),
+            "minecraft:map_id"
+        ),
+        Ok(17)
+    );
+    assert_eq!(overlay_manifest::verify(&upgraded.0, &output), Ok(1));
+    assert_eq!(
+        saved_map(&upgraded.0, Path::new("data/minecraft/maps/17.dat")),
+        map_data(VERSION, 31).get("data").unwrap().clone()
+    );
     let stack = two.get("7").unwrap();
     assert_eq!(string(stack, "id").unwrap(), "minecraft:diamond_pickaxe");
     assert_eq!(
@@ -1640,15 +1663,6 @@ fn ocean_ruin_stacks_preserve_only_compatible_single_rod_enchantments() {
     };
     components.insert("minecraft:damage".into(), Tag::Int(1));
     assert!(stage::portable_stack(&altered).is_err());
-    let mut map = plain_stack("minecraft:filled_map", 1);
-    let Tag::Compound(fields) = &mut map else {
-        unreachable!();
-    };
-    fields.insert(
-        "components".into(),
-        Tag::compound([("minecraft:map_id", Tag::Int(0))]),
-    );
-    assert!(stage::portable_stack(&map).is_err());
     assert!(
         stage::portable_stack(&java_applied_enchant_stack(
             "minecraft:golden_helmet",
@@ -1661,14 +1675,13 @@ fn ocean_ruin_stacks_preserve_only_compatible_single_rod_enchantments() {
 
 #[test]
 fn exploration_map_in_a_claim_refuses_both_exports_without_changes() {
-    let mut map = plain_stack("minecraft:filled_map", 1);
-    let Tag::Compound(fields) = &mut map else {
+    let mut map = plain_map(0);
+    let Tag::Compound(patch) = map.get_mut("components").unwrap() else {
         unreachable!();
     };
-    fields.insert("Slot".into(), Tag::Byte(12));
-    fields.insert(
-        "components".into(),
-        Tag::compound([("minecraft:map_id", Tag::Int(0))]),
+    patch.insert(
+        "minecraft:map_decorations".into(),
+        Tag::Compound(Compound::new()),
     );
     let holder = block("lootr:lootr_chest", ID, SEED);
     let source = staging_world(
@@ -1693,6 +1706,143 @@ fn exploration_map_in_a_claim_refuses_both_exports_without_changes() {
     assert!(!stage.exists() && !overlay.exists());
     assert_eq!(snapshot(&source.0), before_source);
     assert_eq!(snapshot(&destination.0), before_destination);
+}
+
+fn plain_map(id: i32) -> Tag {
+    Tag::compound([
+        ("id", text("minecraft:filled_map")),
+        ("Slot", Tag::Byte(12)),
+        ("count", Tag::Int(1)),
+        (
+            "components",
+            Tag::compound([("minecraft:map_id", Tag::Int(id))]),
+        ),
+    ])
+}
+
+fn map_data(version: i32, color: u8) -> Tag {
+    let mut colors = vec![0; 128 * 128];
+    colors[712] = color;
+    Tag::compound([
+        ("DataVersion", Tag::Int(version)),
+        (
+            "data",
+            Tag::compound([
+                ("dimension", text("minecraft:overworld")),
+                ("xCenter", Tag::Int(192)),
+                ("zCenter", Tag::Int(-64)),
+                ("scale", Tag::Byte(1)),
+                ("colors", Tag::ByteArray(colors)),
+            ]),
+        ),
+    ])
+}
+
+fn map_counter(version: i32, count: i32) -> Tag {
+    Tag::compound([
+        ("DataVersion", Tag::Int(version)),
+        ("data", Tag::compound([("map", Tag::Int(count))])),
+    ])
+}
+
+#[test]
+fn filled_map_needs_bound_world_pixels_and_an_unchanged_allocator() {
+    let sample = plain_map(17);
+    let holder = block("lootr:lootr_chest", ID, SEED);
+    let source = staging_world(
+        vec![
+            inventory(11, None),
+            inventory(22, Some(vec![item(7), sample])),
+        ],
+        holder.clone(),
+    );
+    let destination = upgraded_world(vec![holder], 1230);
+    copy_java_sidecars(&source.0, &destination.0);
+    let output = Scratch::new();
+    let stage = output.0.join("refused.lootr-stage");
+    let overlay = output.0.join("overlay");
+    assert!(!stage_claims(&source.0, &stage, io::sink()).unwrap());
+    assert!(!stage.exists());
+    assert!(build_region_overlay(&source.0, &destination.0, &overlay, io::sink()).is_err());
+    assert!(!overlay.exists());
+
+    let map_path = Path::new("data/minecraft/maps/17.dat");
+    let counter_path = Path::new("data/minecraft/maps/last_id.dat");
+    let target_map = destination.0.join(map_path);
+    let target_counter = destination.0.join(counter_path);
+    let ver = horizon_core::version::DATA_VERSION;
+    gzip(&source.0.join("data/map_17.dat"), map_data(VERSION, 31));
+    gzip(
+        &source.0.join("data/idcounts.dat"),
+        map_counter(VERSION, 19),
+    );
+    gzip(&target_map, map_data(ver, 99));
+    gzip(&target_counter, map_counter(ver, 19));
+    assert!(build_region_overlay(&source.0, &destination.0, &overlay, io::sink()).is_err());
+    assert!(!overlay.exists());
+
+    gzip(&target_map, map_data(ver, 31));
+    for bad in [16, 20] {
+        gzip(&target_counter, map_counter(ver, bad));
+        assert!(build_region_overlay(&source.0, &destination.0, &overlay, io::sink()).is_err());
+        assert!(!overlay.exists());
+    }
+    gzip(&target_counter, map_counter(ver, 19));
+    assert!(build_region_overlay(&source.0, &destination.0, &overlay, io::sink()).unwrap());
+    assert_eq!(overlay_manifest::verify(&destination.0, &overlay), Ok(1));
+    let checked = output.0.join("fixture");
+    assert_eq!(
+        fixture_copy::create(&destination.0, &overlay, &checked),
+        Ok(1)
+    );
+    assert_eq!(
+        fs::read(checked.join(map_path)).unwrap(),
+        fs::read(&target_map).unwrap()
+    );
+    assert_eq!(
+        fs::read(checked.join(counter_path)).unwrap(),
+        fs::read(&target_counter).unwrap()
+    );
+
+    let (relative, index) = region::upgraded_address("minecraft:overworld", POS).unwrap();
+    let patched = region::Region::open(&checked, &checked.join(relative))
+        .unwrap()
+        .chunk_version(index, ver)
+        .unwrap();
+    let entity = block_entity(&patched, POS).unwrap();
+    assert_eq!(
+        entity.get(&format!("lootr_player_{:032x}", 11)),
+        Some(&Tag::Compound(Compound::new()))
+    );
+    let saved = entity
+        .get(&format!("lootr_player_{:032x}", 22))
+        .unwrap()
+        .get("12")
+        .unwrap();
+    assert_eq!(
+        int(saved.get("components").unwrap(), "minecraft:map_id"),
+        Ok(17)
+    );
+    assert_eq!(int(saved, "count"), Ok(1));
+    assert!(entity.get("Items").is_none());
+
+    let pristine = fs::read(&target_map).unwrap();
+    gzip(&target_map, map_data(ver, 45));
+    assert!(overlay_manifest::verify(&destination.0, &overlay).is_err());
+    assert!(fixture_copy::create(&destination.0, &overlay, &output.0.join("refused")).is_err());
+    assert!(!output.0.join("refused").exists());
+    fs::write(&target_map, pristine).unwrap();
+    gzip(&target_counter, map_counter(ver, 20));
+    assert!(overlay_manifest::verify(&destination.0, &overlay).is_err());
+    assert_eq!(int(&saved_map(&checked, counter_path), "map"), Ok(19));
+}
+
+fn saved_map(root: &Path, relative: &Path) -> Tag {
+    saved(root, &root.join(relative))
+        .unwrap()
+        .get("data")
+        .unwrap()
+        .clone()
 }
 
 fn stew(count: i32, effects: Vec<Tag>) -> Tag {
@@ -2091,6 +2241,10 @@ fn pinned_offline_datafix_checks_portable_item_shapes() {
             java_applied_enchant_stack("minecraft:fishing_rod", &[(enchantment, level)], hidden),
         );
     }
+    samples.insert(
+        "plain_filled_map".into(),
+        stage::portable_stack(&plain_map(17)).unwrap(),
+    );
     samples.insert("buried_treasure_potion".into(), water_breathing_potion(1));
     samples.insert(
         "shipwreck_stew_poison".into(),
@@ -2355,6 +2509,11 @@ fn upstream_java_gametest_then_lootr_overlay() {
             ("minecraft:chests/underwater_ruin_small", RUIN_SMALL_SAMPLE)
         }
         _ => panic!("fixture generator must set a supported loot table"),
+    };
+    let with_map = match std::env::var("LOOTR_FIXTURE_FILLED_MAP").as_deref() {
+        Ok("yes") => true,
+        Ok("no") | Err(_) => false,
+        _ => panic!("fixture generator must set a valid map mode"),
     };
     let with_timers = match std::env::var("LOOTR_FIXTURE_TIMERS").as_deref() {
         Ok("yes") => true,
@@ -2717,7 +2876,33 @@ fn upstream_java_gametest_then_lootr_overlay() {
     let Some(Tag::Compound(items)) = entity.get(&stocked) else {
         panic!("missing second claim");
     };
-    assert_eq!(items.len(), 3 + extra_stacks.len());
+    assert_eq!(items.len(), 3 + extra_stacks.len() + usize::from(with_map));
+    if with_map {
+        let map = items.get(&"26".into()).expect("stocked map slot");
+        let id = int(map.get("components").unwrap(), "minecraft:map_id").unwrap();
+        assert_eq!(string(map, "id"), Ok("minecraft:filled_map".into()));
+        assert_eq!(int(map, "count"), Ok(1));
+        let source_path = PathBuf::from(format!("data/map_{id}.dat"));
+        let base_path = PathBuf::from(format!("data/minecraft/maps/{id}.dat"));
+        let original_map = saved_map(&source, &source_path);
+        assert!(
+            matches!(original_map.get("colors"), Some(Tag::ByteArray(pixels)) if pixels[712] == 31)
+        );
+        assert_eq!(saved_map(&upgraded.0, &base_path), original_map);
+        assert_eq!(
+            saved_map(&source, Path::new("data/idcounts.dat")),
+            saved_map(&upgraded.0, Path::new("data/minecraft/maps/last_id.dat")),
+        );
+        assert_eq!(
+            overlay_manifest::checked(&upgraded.0, &output)
+                .unwrap()
+                .2
+                .maps
+                .unwrap()
+                .ids,
+            BTreeSet::from([id])
+        );
+    }
     for (offset, &(id, count)) in extra_stacks.iter().enumerate() {
         let slot = (10 + offset).to_string();
         let stack = items.get(&slot.as_str().into()).unwrap();

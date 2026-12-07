@@ -107,11 +107,14 @@ level and hidden-tooltip setting. It refuses multiple enchantments, dye,
 damage, trims, and unsupported component patches instead of discarding
 them. Undamaged fishing rods can likewise preserve one compatible vanilla
 `on_random_loot` enchantment with its tooltip visibility. Unknown or
-multiple enchantments and other custom rod components are refused. Filled
-exploration maps are not covered: the item references separate world map
-data, and the exporter does not validate or translate that reference or
-its decorations. A claim with one of those items blocks both exports rather
-than dropping the map or producing a partial claim.
+multiple enchantments and other custom rod components are refused.
+
+Inert staging still refuses filled maps because it does not bind world data.
+The region overlay described below supports one plain filled map per stack,
+with only a real map ID and an optional literal name. Decorated exploration
+maps, banner or frame markers, custom dimensions and unsupported map fields
+still refuse the entire export. They are never reduced to blank maps or
+dropped from a claim.
 Supported stacks can also keep a plain anvil name in the Java
 `minecraft:custom_name` component. The same literal-only validation as the
 container title applies. Styled or translated names and unknown components
@@ -159,6 +162,14 @@ Likewise, the destination clock and its fingerprint come from the same
 `level.dat` bytes. Before publishing the manifest, the writer rechecks
 the touched input regions, `level.dat`, and both Java Lootr sidecar trees
 and refuses if they changed.
+
+For plain filled maps it also verifies the referenced 128×128 pixel data,
+map centers, scale and supported flags against both stopped inputs. It
+requires the same allocation counter in both, covering every referenced
+ID. It does not allocate IDs or remap a map onto another world's pixels.
+Missing files, changed pixels, malformed data, marks beyond the supported
+shape, or more than 64 distinct referenced IDs refuse the entire overlay.
+
 This check does not replace stopping the worlds. Output preserves
 Horizon 26.3's `dimensions/minecraft/<dimension>/region` layout, not
 Java 1.21.1's region paths. Supported targets are
@@ -187,8 +198,10 @@ Java Lootr sidecar tree, each affected original region, and each replacement
 region against `OVERLAY.txt`. It refuses incomplete manifests, extra or
 missing overlay files, and regions that already contain the replacement.
 This is not a signature or a live save lock. Rebuild older overlays with a
-v1 or missing manifest. The v2 manifest is required because older overlays
-did not bind the private claim and timer files.
+v1 or missing manifest. New v3 manifests also bind the referenced Horizon
+map files and allocation counter, when present. Older v2 overlays remain
+readable for fixtures without supported filled maps. Materialization checks
+the copied map data before exposing a usable `level.dat`.
 
 For a **live disposable fixture only**, materialize the overlay and the same
 stopped upgrade in one new directory. Do not point this command at a real save.
@@ -417,6 +430,14 @@ components, not structure generation or fishing behavior.
 | 11 | One plain golden helmet | One plain golden helmet |
 | 12 | One fishing rod with Luck of the Sea III, enchantment tooltip hidden | One fishing rod with Lure II, enchantment tooltip visible |
 
+Add `--fixture-filled-map` to create one plain filled map with the Java
+server's real map allocation and persistence API. Lootr stores it in slot
+26 of the stocked owner's private claim. The fixture writes one known
+test pixel and requires the pinned upgrade and overlay to keep its ID,
+pixel data and last-allocated ID. The optional `filled_map_slot` manifest
+field identifies the seeded slot. This is not the Java `custom-map`
+operator job or a test of exploration map generation.
+
 ### Hand the checked fixture to two Horizon players
 
 Use `--export-fixture` with a **new** directory to retain the checked
@@ -492,6 +513,14 @@ withdrawn rod after the second restart. Both players' menus must stay empty
 after withdrawal and neither player should pick up an extra loose item or
 rod. The other player must still see the same one remaining shared ingot
 in the ordinary chest.
+
+For a filled-map export, also check slot 26 on the stocked owner's menu
+before and after the first restart. The depleted owner must never see it.
+Have the stocked owner take and hold the map, compare its ID and saved
+pixels, and repeat after the second restart. Both private menus must stay
+empty after withdrawal and no loose map should appear. In a separate
+disposable copy, create one ordinary new map after the restart. Its ID
+must differ and the migrated map must still show its original data.
 
 The export and these expected results do not substitute for running those
 checks on two installed Horizon clients.

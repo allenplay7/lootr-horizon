@@ -241,6 +241,10 @@ pub(super) struct Stage {
 }
 
 impl Stage {
+    pub(super) fn as_records(&self) -> &[Tag] {
+        &self.containers
+    }
+
     pub(super) fn records(self) -> Vec<Tag> {
         self.containers
     }
@@ -401,7 +405,10 @@ pub(super) fn portable_stack(item: &Tag) -> Result<Tag> {
     }
     let id = string(item, "id")?;
     let count = int(item, "count")?;
-    let limit = if matches!(id.as_str(), ENCHANTED_BOOK | POTION | SUSPICIOUS_STEW) {
+    let limit = if matches!(
+        id.as_str(),
+        ENCHANTED_BOOK | POTION | SUSPICIOUS_STEW | super::map_refs::ITEM
+    ) {
         1
     } else {
         PORTABLE_STACK_LIMITS
@@ -424,6 +431,7 @@ pub(super) fn portable_stack(item: &Tag) -> Result<Tag> {
     let name = patch.remove(&CUSTOM_NAME.into());
     let mut converted = match id.as_str() {
         ENCHANTED_BOOK => migrate_book_components(&patch)?,
+        super::map_refs::ITEM => super::map_refs::portable_patch(patch)?,
         POTION => migrate_buried_treasure_potion(patch)?,
         SUSPICIOUS_STEW => migrate_shipwreck_stew(patch)?,
         DIAMOND_PICKAXE => migrate_pickaxe_components(&patch, 1561)?,

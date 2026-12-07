@@ -8,6 +8,7 @@ import net.minecraft.class_1275;
 import net.minecraft.class_1294;
 import net.minecraft.class_1799;
 import net.minecraft.class_1802;
+import net.minecraft.class_1806;
 import net.minecraft.class_1844;
 import net.minecraft.class_1847;
 import net.minecraft.class_1890;
@@ -120,6 +121,14 @@ public final class JavaLootrFixture implements FabricGameTest {
             enchantments.method_57547(efficiency, 3);
             class_1890.method_57530(book, enchantments.method_57549().method_58449(false));
             inventory.method_5447(9, book);
+            if (Boolean.getBoolean("lootr.fixture.filled_map")) {
+                var world = test.method_35943();
+                var map = class_1806.method_8005(world, 192, -64, (byte) 1, true, false);
+                var mapData = class_1806.method_8001(map, world);
+                if (mapData == null) throw new IllegalStateException("vanilla failed to create map data");
+                mapData.method_32370(72, 5, (byte) 31);
+                inventory.method_5447(26, map);
+            }
             for (int i = 0; i < extras.length; i++) {
                 var id = class_2960.method_60654("minecraft:" + extras[i]);
                 var item = class_7923.field_41178.method_10223(id);

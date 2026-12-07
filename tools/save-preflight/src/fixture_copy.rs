@@ -18,6 +18,7 @@ pub(super) fn create(base: &Path, overlay: &Path, output: &Path) -> Result<usize
     builder.create(&output).map_err(io_err)?;
     let result = (|| {
         copy_base(&base, &output, &manifest)?;
+        manifest.verify_maps(&output)?;
         for (relative, (_, expected)) in &manifest.regions {
             let path = output.join(relative);
             copy_file(&overlay, &overlay.join(relative), &path)?;

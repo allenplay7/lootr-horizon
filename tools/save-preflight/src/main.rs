@@ -342,7 +342,13 @@ fn discover(dir: &Path, depth: usize, files: &mut Vec<PathBuf>) -> Result<()> {
                 return Err("unexpected Java Lootr data nesting".into());
             }
             discover(&entry.path(), depth - 1, files)?;
-        } else if ty.is_file() && entry.path().extension().is_some_and(|x| x == "dat") {
+        } else if ty.is_file()
+            && entry
+                .path()
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("dat"))
+        {
             files.push(entry.path());
         }
     }
@@ -398,8 +404,19 @@ fn audit_with(
     for file in claims {
         let relative = file.strip_prefix(&dir).unwrap();
         let stem = relative.file_stem().and_then(|s| s.to_str()).unwrap_or("");
-        if stem.starts_with("Lootr-") || stem.starts_with("lootr-") {
+        if relative == Path::new("Lootr-AdvancementData.dat") {
+            // This exact root file is obsolete in the pinned Java writer.
             metadata += 1;
+            continue;
+        }
+        if stem.to_ascii_lowercase().starts_with("lootr-") {
+            blocked += 1;
+            writeln!(
+                out,
+                "BLOCKED {}: unrecognized Java Lootr metadata file",
+                relative.display()
+            )
+            .map_err(io_err)?;
             continue;
         }
         let report = saved(&world, &file).and_then(|root| {

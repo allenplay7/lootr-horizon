@@ -49,6 +49,14 @@ inventory contents.
   invalid invocation or unreadable/unsupported world. None of these exits
   writes a world or certifies that every block or entity was inspected.
 
+Use the original Java filename casing for timer buckets and legacy timer
+files. A case alias such as `ticking/refresh/f0.DAT` or
+`lootr-refreshdata.dat` can be active on Windows and must not be treated as
+an absent timer. Preflight refuses those paths, as well as unrecognized
+`Lootr-*.dat` metadata, instead of exporting without them. The exact
+deprecated `Lootr-AdvancementData.dat` file is still reported as other
+metadata and is not converted.
+
 ## Stage a small fixture for the future writer
 
 Use this only on a stopped disposable world with Java team loot known to be

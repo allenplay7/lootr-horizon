@@ -12,34 +12,54 @@ pub(super) enum Kind {
 
 impl Kind {
     pub(super) fn identify(relative: &Path) -> Option<Result<(Self, Option<&str>)>> {
-        if relative == Path::new("Lootr-RefreshData.dat") {
-            return Some(Ok((Self::Refresh, None)));
+        for (name, kind) in [
+            ("Lootr-RefreshData.dat", Self::Refresh),
+            ("Lootr-DecayData.dat", Self::Decay),
+        ] {
+            if relative
+                .to_str()
+                .is_some_and(|path| path.eq_ignore_ascii_case(name))
+            {
+                return Some(if relative == Path::new(name) {
+                    Ok((kind, None))
+                } else {
+                    Err("noncanonical timer path".into())
+                });
+            }
         }
-        if relative == Path::new("Lootr-DecayData.dat") {
-            return Some(Ok((Self::Decay, None)));
-        }
-        if !relative.starts_with("ticking") {
+        let folder = relative.components().next()?.as_os_str().to_str()?;
+        if !folder.eq_ignore_ascii_case("ticking") {
             return None;
         }
         Some((|| {
             let bucket = relative
                 .file_stem()
                 .and_then(|stem| stem.to_str())
-                .filter(|stem| {
-                    stem.len() == 2
-                        && stem
-                            .bytes()
-                            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-                })
+                .filter(|stem| stem.len() == 2 && stem.bytes().all(|b| b.is_ascii_hexdigit()))
                 .ok_or("invalid timer bucket filename")?;
             let parent = relative.parent().ok_or("missing timer directory")?;
-            let kind = if parent == Path::new("ticking/refresh") {
-                Self::Refresh
-            } else if parent == Path::new("ticking/decay") {
-                Self::Decay
+            let directory = parent
+                .file_name()
+                .and_then(|name| name.to_str())
+                .ok_or("unknown timer directory")?;
+            let (kind, canonical) = if directory.eq_ignore_ascii_case("refresh") {
+                (Self::Refresh, "ticking/refresh")
+            } else if directory.eq_ignore_ascii_case("decay") {
+                (Self::Decay, "ticking/decay")
             } else {
                 return Err("unknown timer directory".into());
             };
+            // Preserve the Java writer's exact layout. On Windows these
+            // spellings can name active files, so failing to recognize one
+            // must block export instead of silently canceling its deadline.
+            if parent != Path::new(canonical)
+                || !bucket
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                || relative.extension().is_none_or(|ext| ext != "dat")
+            {
+                return Err("noncanonical timer path".into());
+            }
             Ok((kind, Some(bucket)))
         })())
     }

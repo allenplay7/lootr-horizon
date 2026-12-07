@@ -3626,6 +3626,29 @@ fn upstream_java_gametest_then_lootr_overlay() {
         "futureOwnerData",
     );
     println!("A Java-written sidecar with a top-level claim extension blocked both exports.");
+    if with_timers {
+        let bucket = format!("{:02x}", holder_id >> 120);
+        let relative = PathBuf::from(format!("data/lootr/ticking/refresh/{bucket}.dat"));
+        assert!(before.contains_key(&relative));
+        for copy in [&extended_source.0, &extended_dest.0] {
+            // Restore the claim, then move the authentic timer through a
+            // temporary name so this control also changes case on Windows.
+            fs::write(copy.join(&sidecar), &before[&sidecar]).unwrap();
+            let canonical = copy.join(&relative);
+            let temporary = canonical.with_extension("tmp");
+            fs::rename(&canonical, &temporary).unwrap();
+            fs::rename(&temporary, canonical.with_extension("DAT")).unwrap();
+        }
+        assert_redacted_sidecar_refusal(
+            &extended_source.0,
+            &extended_dest.0,
+            "noncanonical timer path",
+            "nonpublic test sentinel",
+        );
+        println!(
+            "An authentic Java refresh bucket with a case-aliased filename blocked both exports."
+        );
+    }
 
     // Leave the real source and checked destination alone. In a scratch
     // copy, use Java-written packed terrain from the genuine holder's chunk
@@ -4464,6 +4487,54 @@ fn rejects_ambiguous_timers_without_admitting_partial_bucket_data() {
 }
 
 #[test]
+fn audit_refuses_timer_aliases_and_unknown_lootr_metadata_instead_of_dropping_them() {
+    for (path, bucket, reason) in [
+        ("lootr-refreshdata.dat", None, "noncanonical timer path"),
+        ("Lootr-DecayData.DAT", None, "noncanonical timer path"),
+        (
+            "TICKING/refresh/f0.dat",
+            Some("f0"),
+            "noncanonical timer path",
+        ),
+        (
+            "ticking/DECAY/f0.dat",
+            Some("f0"),
+            "noncanonical timer path",
+        ),
+        (
+            "ticking/refresh/F0.dat",
+            Some("f0"),
+            "noncanonical timer path",
+        ),
+        (
+            "ticking/decay/f0.DAT",
+            Some("f0"),
+            "noncanonical timer path",
+        ),
+        (
+            "Lootr-OtherClaimData.dat",
+            None,
+            "unrecognized Java Lootr metadata file",
+        ),
+        (
+            "other/Lootr-AdvancementData.dat",
+            None,
+            "unrecognized Java Lootr metadata file",
+        ),
+    ] {
+        let holder = block("lootr:lootr_chest", ID, SEED);
+        let source = staging_world(vec![inventory(11, None)], holder.clone());
+        let upgrade = upgraded_world(vec![holder], 1230);
+        gzip(
+            &source.0.join("data/lootr").join(path),
+            timer_file(bucket, vec![timer_row(ID, Tag::Long(SOURCE_TIME + 250))]),
+        );
+        copy_java_sidecars(&source.0, &upgrade.0);
+        assert_redacted_sidecar_refusal(&source.0, &upgrade.0, reason, "nonpublic test sentinel");
+    }
+}
+
+#[test]
 fn empty_legacy_files_are_safe_but_live_legacy_records_are_not_mixed_in() {
     use timers::{Kind, Timers};
     let mut timers = Timers::default();
@@ -4493,6 +4564,35 @@ fn empty_legacy_files_are_safe_but_live_legacy_records_are_not_mixed_in() {
         Kind::identify(Path::new("ticking/not_refresh/f0.dat")),
         Some(Err(_))
     ));
+
+    let holder = block("lootr:lootr_chest", ID, SEED);
+    let source = staging_world(vec![inventory(11, None)], holder.clone());
+    let upgrade = upgraded_world(vec![holder], 1230);
+    gzip(
+        &source.0.join("data/lootr/Lootr-AdvancementData.dat"),
+        Tag::compound([
+            ("DataVersion", Tag::Int(VERSION)),
+            ("data", Tag::compound([("data", Tag::List(vec![]))])),
+        ]),
+    );
+    copy_java_sidecars(&source.0, &upgrade.0);
+    let mut report = Vec::new();
+    assert!(audit(&source.0, &mut report).unwrap());
+    assert!(
+        String::from_utf8(report)
+            .unwrap()
+            .contains("other_metadata=1")
+    );
+    let scratch = Scratch::new();
+    assert!(
+        build_region_overlay(
+            &source.0,
+            &upgrade.0,
+            &scratch.0.join("overlay"),
+            io::sink()
+        )
+        .unwrap()
+    );
 }
 
 #[test]

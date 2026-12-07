@@ -1147,7 +1147,11 @@ fn materialized_fixture_has_independent_vanilla_files_and_no_stale_claim_data() 
     let output = temp.0.join("fixture");
     let (relative, _) = region::upgraded_address("minecraft:overworld", POS).unwrap();
     let ordinary = relative.with_file_name("r.1.1.mca");
-    fs::write(base.0.join(&ordinary), b"untouched ordinary region").unwrap();
+    write_region_at(
+        &base.0.join(&ordinary),
+        upgraded_neighbor([32, 32], None),
+        [32, 32],
+    );
     copy_java_sidecars(&source.0, &base.0);
     fs::write(base.0.join("data/map_0.dat"), b"ordinary map").unwrap();
     fs::write(base.0.join("level.dat_old"), b"old level").unwrap();
@@ -1260,6 +1264,152 @@ fn materializer_never_copies_case_variants_of_backup_or_session_files() {
         fs::read(base.0.join("SESSION.LOCK")).unwrap(),
         b"input lock"
     );
+}
+
+fn upgraded_neighbor([x, z]: [i32; 2], unexpected: Option<&str>) -> Tag {
+    let blocks = unexpected
+        .filter(|&kind| kind != "orphan")
+        .map(|kind| {
+            let mut holder = block(kind, ID + 2, SEED);
+            *holder.get_mut("x").unwrap() = Tag::Int(x * 16);
+            *holder.get_mut("z").unwrap() = Tag::Int(z * 16);
+            holder
+        })
+        .into_iter()
+        .collect();
+    let state = if unexpected.is_some() {
+        "lootr:lootr_chest"
+    } else {
+        "minecraft:chest"
+    };
+    Tag::compound([
+        ("DataVersion", Tag::Int(horizon_core::version::DATA_VERSION)),
+        ("xPos", Tag::Int(x)),
+        ("zPos", Tag::Int(z)),
+        ("block_entities", Tag::List(blocks)),
+        (
+            "sections",
+            Tag::List(vec![section(vec![text(state)], None)]),
+        ),
+    ])
+}
+
+#[test]
+fn overlay_refuses_unverified_holders_in_unselected_chunks_and_dimensions() {
+    let holder = block("lootr:lootr_chest", ID, SEED);
+    let source = staging_world(vec![inventory(11, None)], holder.clone());
+    let scratch = Scratch::new();
+    let (relative, _) = region::upgraded_address("minecraft:overworld", POS).unwrap();
+    for (location, kind) in [
+        (relative.clone(), "lootr:personal_loot"),
+        (relative.with_file_name("r.0.0.mca"), "orphan"),
+        (
+            PathBuf::from("dimensions/fixture/ruins/side/region/r.0.0.mca"),
+            "lootr:lootr_chest",
+        ),
+    ] {
+        let base = upgraded_world(vec![holder.clone()], 1230);
+        copy_java_sidecars(&source.0, &base.0);
+        let path = base.0.join(&location);
+        if location == relative {
+            let [x, z] = [POS[0].div_euclid(16) - 1, POS[2].div_euclid(16)];
+            let index = (x.rem_euclid(32) + 32 * z.rem_euclid(32)) as usize;
+            let mut file = fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&path)
+                .unwrap();
+            overlay::append_chunk(&mut file, index, &upgraded_neighbor([x, z], Some(kind)))
+                .unwrap();
+        } else {
+            write_region_at(&path, upgraded_neighbor([0, 0], Some(kind)), [0, 0]);
+        }
+        let before = fs::read(&path).unwrap();
+        let output = scratch.0.join("refused-overlay");
+        let error = build_region_overlay(&source.0, &base.0, &output, io::sink())
+            .expect_err("an orphan or extra holder outside staged chunks must refuse the overlay");
+        assert!(error.contains("unverified Lootr"), "{error}");
+        assert!(!output.exists());
+        assert_eq!(fs::read(path).unwrap(), before);
+    }
+}
+
+#[test]
+fn materializer_refuses_unverified_terrain_added_after_overlay_publication() {
+    let holder = block("lootr:lootr_chest", ID, SEED);
+    let source = staging_world(vec![inventory(11, None)], holder.clone());
+    let base = upgraded_world(vec![holder], 1230);
+    copy_java_sidecars(&source.0, &base.0);
+    let scratch = Scratch::new();
+    let overlay = scratch.0.join("overlay");
+    assert!(build_region_overlay(&source.0, &base.0, &overlay, io::sink()).unwrap());
+    let extra = base.0.join("dimensions/minecraft/the_end/region/r.0.0.mca");
+    write_region_at(
+        &extra,
+        upgraded_neighbor([0, 0], Some("lootr:lootr_chest")),
+        [0, 0],
+    );
+    let before = fs::read(&extra).unwrap();
+    let output = scratch.0.join("refused-fixture");
+    let error = fixture_copy::create(&base.0, &overlay, &output)
+        .expect_err("an unverified holder in the copied terrain must refuse a playable fixture");
+    assert!(error.contains("unverified Lootr"), "{error}");
+    assert!(!output.exists());
+    assert_eq!(fs::read(extra).unwrap(), before);
+}
+
+#[test]
+fn materializer_checks_unchanged_slots_in_an_older_overlay_with_matching_hashes() {
+    let holder = block("lootr:lootr_chest", ID, SEED);
+    let source = staging_world(vec![inventory(11, None)], holder.clone());
+    let base = upgraded_world(vec![holder], 1230);
+    copy_java_sidecars(&source.0, &base.0);
+    let scratch = Scratch::new();
+    let overlay_dir = scratch.0.join("overlay");
+    assert!(build_region_overlay(&source.0, &base.0, &overlay_dir, io::sink()).unwrap());
+    let (base_root, overlay_root, mut manifest) =
+        overlay_manifest::checked(&base.0, &overlay_dir).unwrap();
+    let (relative, selected) = region::upgraded_address("minecraft:overworld", POS).unwrap();
+    let replacement_path = overlay_root.join(&relative);
+    let selected_chunk = region::Region::open(&overlay_root, &replacement_path)
+        .unwrap()
+        .chunk_version(selected, horizon_core::version::DATA_VERSION)
+        .unwrap();
+
+    // Reconstruct the old writer result: both files have the same retained
+    // slot and only the selected slot points to a new record. The manifest
+    // honestly hashes them, so hash validation alone cannot catch the holder.
+    let [x, z] = [POS[0].div_euclid(16) - 1, POS[2].div_euclid(16)];
+    let retained = (x.rem_euclid(32) + 32 * z.rem_euclid(32)) as usize;
+    let path = base_root.join(&relative);
+    let mut base_file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&path)
+        .unwrap();
+    overlay::append_chunk(
+        &mut base_file,
+        retained,
+        &upgraded_neighbor([x, z], Some("lootr:personal_loot")),
+    )
+    .unwrap();
+    drop(base_file);
+    fs::remove_file(&replacement_path).unwrap();
+    let (mut file, _, original) =
+        overlay::snapshot_region(&base_root, &relative, &replacement_path).unwrap();
+    overlay::append_chunk(&mut file, selected, &selected_chunk).unwrap();
+    drop(file);
+    let replacement =
+        overlay_manifest::fingerprint(fs::File::open(&replacement_path).unwrap()).unwrap();
+    manifest.regions.insert(relative, (original, replacement));
+    fs::remove_file(overlay_root.join("OVERLAY.txt")).unwrap();
+    manifest.publish(&base_root, &overlay_root).unwrap();
+    assert_eq!(overlay_manifest::verify(&base_root, &overlay_root), Ok(1));
+
+    let output = scratch.0.join("refused-fixture");
+    let error = fixture_copy::create(&base_root, &overlay_root, &output).unwrap_err();
+    assert!(error.contains("unverified Lootr"), "{error}");
+    assert!(!output.exists());
 }
 
 #[test]
@@ -3307,6 +3457,45 @@ fn upstream_java_gametest_then_lootr_overlay() {
         fixed == after,
         "live fixture did not match the checked overlay"
     );
+    // A stale copy of a real upgraded holder in another region must not
+    // hitch a ride alongside the correctly migrated holder.
+    let (shift, extra) = (1..=32)
+        .map(|step| {
+            let shift = 512 * step;
+            let (path, _) =
+                region::upgraded_address(dimension, [pos[0] + shift, pos[1], pos[2]]).unwrap();
+            (shift, upgraded.0.join(path))
+        })
+        .find(|(_, path)| !path.exists())
+        .expect("disposable fixture has a free neighboring region");
+    let mut copied_chunk = original.clone();
+    let [cx, cz] = [(pos[0] + shift).div_euclid(16), pos[2].div_euclid(16)];
+    *copied_chunk.get_mut("xPos").unwrap() = Tag::Int(cx);
+    let Some(Tag::List(rows)) = copied_chunk.get_mut("block_entities") else {
+        panic!("expected original Java block entities");
+    };
+    for row in rows {
+        let x = int(row, "x").unwrap();
+        *row.get_mut("x").unwrap() = Tag::Int(x + shift);
+    }
+    write_region_at(&extra, copied_chunk, [cx, cz]);
+    let extra_before = fs::read(&extra).unwrap();
+    let refused = scratch.0.join("refused-retained-holder");
+    assert!(
+        build_region_overlay(&source, &upgraded.0, &refused, io::sink())
+            .unwrap_err()
+            .contains("unverified Lootr")
+    );
+    assert!(
+        fixture_copy::create(&upgraded.0, &output, &refused)
+            .unwrap_err()
+            .contains("unverified Lootr")
+    );
+    assert!(!refused.exists());
+    assert_eq!(fs::read(&extra).unwrap(), extra_before);
+    fs::remove_file(&extra).unwrap();
+    println!("A copied Java Lootr holder in an unlisted upgraded region blocked both paths.");
+
     if with_timers {
         let world_tag = read(&checked);
         let holder =

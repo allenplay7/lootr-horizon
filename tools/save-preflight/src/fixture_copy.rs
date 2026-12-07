@@ -1,5 +1,5 @@
 //! Materialize a new disposable fixture without patching either input tree.
-use super::{Result, io_err, open, output_inside_world, overlay_manifest};
+use super::{Result, io_err, open, output_inside_world, overlay, overlay_manifest};
 use std::fs::{self, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -19,12 +19,16 @@ pub(super) fn create(base: &Path, overlay: &Path, output: &Path) -> Result<usize
     let result = (|| {
         copy_base(&base, &output, &manifest)?;
         manifest.verify_maps(&output)?;
+        // Inspect the files we actually copied before publishing level.dat.
+        // Unlisted regions are not bound by the overlay's fingerprints.
+        overlay::verify_unreplaced_regions(&output, |_| false)?;
         for (relative, (_, expected)) in &manifest.regions {
             let path = output.join(relative);
             copy_file(&overlay, &overlay.join(relative), &path)?;
             if overlay_manifest::fingerprint(open(&output, &path)?)? != *expected {
                 return Err("copied replacement did not match the checked overlay".into());
             }
+            overlay::verify_retained_slots(&base, &output, relative)?;
         }
         // Do not expose an openable world until all region copying and
         // validation finished. An interrupted copy has no level.dat fallback.

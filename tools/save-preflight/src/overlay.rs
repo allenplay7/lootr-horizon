@@ -1,6 +1,6 @@
 //! Build copy-only region replacements for a stopped, already upgraded fixture.
 use super::{
-    Claim, LIMIT, Result, block_state, int, io_err, list, map_refs, output_inside_world,
+    Claim, LIMIT, Result, block_state, int, io_err, map_refs, output_inside_world,
     overlay_manifest::{Manifest, base_file, claim_tree, fingerprint},
     read_nbt, region, stage, string, uuid, verify_block_entity,
 };
@@ -60,6 +60,8 @@ pub(super) fn write(
         return Err("no verified regions to write".into());
     }
 
+    verify_unreplaced_regions(&destination, |relative| regions.contains_key(relative))?;
+
     let mut directory = fs::DirBuilder::new();
     #[cfg(unix)]
     {
@@ -74,6 +76,8 @@ pub(super) fn write(
                 .map_err(io_err)?;
             let (mut copy, mut snapshot, original) =
                 snapshot_region(&destination, relative, &dest)?;
+            verify_untouched_slots(&mut snapshot, |_, index| chunks.contains_key(&index))
+                .map_err(|reason| format!("destination {}: {reason}", relative.display()))?;
             for (&index, records) in chunks {
                 let mut chunk = snapshot.chunk_version(index, HORIZON_DATA_VERSION)?;
                 if string(&chunk, "Status")? != "minecraft:full" {
@@ -83,7 +87,7 @@ pub(super) fn write(
                 for record in records {
                     applied.insert(apply(&mut chunk, record, now)?);
                 }
-                verify_touched_chunk(&chunk, &applied)?;
+                verify_chunk_holders(&chunk, &applied)?;
                 append_chunk(&mut copy, index, &chunk)?;
             }
             copy.sync_all().map_err(io_err)?;
@@ -171,8 +175,53 @@ fn position(tag: &Tag) -> Result<[i32; 3]> {
     Ok([int(tag, "x")?, int(tag, "y")?, int(tag, "z")?])
 }
 
-fn verify_touched_chunk(chunk: &Tag, applied: &BTreeSet<[i32; 3]>) -> Result<()> {
-    for row in list(chunk, "block_entities")? {
+pub(super) fn verify_unreplaced_regions(
+    base: &Path,
+    replaced: impl Fn(&Path) -> bool,
+) -> Result<()> {
+    for path in region::upgraded_terrain(base)? {
+        let relative = path.strip_prefix(base).map_err(|err| err.to_string())?;
+        if !replaced(relative) {
+            let mut snapshot = region::Region::open(base, &path)?;
+            verify_untouched_slots(&mut snapshot, |_, _| false)
+                .map_err(|reason| format!("destination {}: {reason}", relative.display()))?;
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn verify_retained_slots(base: &Path, copy: &Path, relative: &Path) -> Result<()> {
+    let original = region::Region::open(base, &base.join(relative))?;
+    let mut replacement = region::Region::open(copy, &copy.join(relative))?;
+    // Replacement chunks are appended to each region. Offsets of all
+    // other chunks are unchanged, even for older v2 and v3 overlays.
+    verify_untouched_slots(&mut replacement, |region, index| {
+        !region.unchanged_slot(&original, index)
+    })
+    .map_err(|reason| format!("destination {}: {reason}", relative.display()))
+}
+
+fn verify_untouched_slots(
+    snapshot: &mut region::Region,
+    skip: impl Fn(&region::Region, usize) -> bool,
+) -> Result<()> {
+    let empty = BTreeSet::new();
+    for index in 0..region::CELLS {
+        if snapshot.populated(index) && !skip(snapshot, index) {
+            let chunk = snapshot.chunk_version(index, HORIZON_DATA_VERSION)?;
+            verify_chunk_holders(&chunk, &empty)?;
+        }
+    }
+    Ok(())
+}
+
+fn verify_chunk_holders(chunk: &Tag, applied: &BTreeSet<[i32; 3]>) -> Result<()> {
+    let entities = match chunk.get("block_entities") {
+        None => &[][..],
+        Some(Tag::List(entities)) => entities.as_slice(),
+        _ => return Err("invalid destination block entity list".into()),
+    };
+    for row in entities {
         let kind = string(row, "id")?;
         if kind.starts_with("lootr:")
             || row.get("LootrId").is_some()
@@ -258,7 +307,7 @@ fn apply(chunk: &mut Tag, record: &Tag, now: i64) -> Result<[i32; 3]> {
     Ok(pos)
 }
 
-fn append_chunk(file: &mut File, index: usize, chunk: &Tag) -> Result<()> {
+pub(super) fn append_chunk(file: &mut File, index: usize, chunk: &Tag) -> Result<()> {
     let limits = Limits {
         max_bytes: LIMIT,
         ..Limits::default()

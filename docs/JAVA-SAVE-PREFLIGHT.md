@@ -189,8 +189,11 @@ unsupported region, or an existing output is a refusal. Each touched
 destination chunk must also have no additional Lootr block entities or
 occupied Lootr palette cells outside the verified targets. That includes a
 previously converted neighbor and a Lootr block state missing its entity.
-This is a guard on touched chunks, not proof that arbitrary destinations
-match the source. Use the offline upgrade of the same stopped fixture.
+The check also reads retained terrain in the upgraded base. Extra Lootr
+block entities, already-ported claims, and orphaned Lootr blocks in
+unselected chunks or regions block the export, including terrain from
+other dimensions. This is not proof that arbitrary destinations match
+the source. Use the offline upgrade of the same stopped fixture.
 
 The overlay is not an installable save. It contains private claims. To check
 an unchanged stopped base without copying anything:
@@ -203,7 +206,8 @@ The read-only check compares SHA-256 fingerprints of the clone's `level.dat`,
 Java Lootr sidecar tree, each affected original region, and each replacement
 region against `OVERLAY.txt`. It refuses incomplete manifests, extra or
 missing overlay files, and regions that already contain the replacement.
-This is not a signature or a live save lock. Rebuild older overlays with a
+This fingerprint-only command does not rescan the retained terrain.
+It is not a signature or a live save lock. Rebuild older overlays with a
 v1 or missing manifest. New v3 manifests also bind the referenced Horizon
 map files and allocation counter, when present. Older v2 overlays remain
 readable for fixtures without supported filled maps. Materialization checks
@@ -222,8 +226,11 @@ uses only the verified region replacements, and omits the old Java
 `data/lootr` files, the `level.dat_old` fallback, and `session.lock` from the
 disposable result. The root level and lock names are reserved
 case-insensitively so an alias copied from Linux cannot become an active
-backup or lock on Windows. It checks the copied level and replacements again, then
-publishes `level.dat` last so an interrupted copy has no level to open.
+backup or lock on Windows. It checks the actual copied retained terrain
+again, including unselected slots in listed regions, so an unexpected holder
+in a region that was added after overlay publication cannot become a second
+container. Unreadable retained terrain also refuses publication. It checks
+the copied level and replacements again, then publishes `level.dat` last so an interrupted copy has no level to open.
 Neither input is written or deleted. An existing output, a mismatched base,
 or an already-patched base is refused. Keep all inputs stopped throughout.
 Stage, overlay and materialized-world outputs must also be outside any

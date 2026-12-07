@@ -15,7 +15,7 @@ const DIMENSIONS: [(&str, &str); 3] = [
     ("minecraft:the_end", "DIM1/region"),
 ];
 const SECTOR: u64 = 4096;
-const CELLS: usize = 32 * 32;
+pub(super) const CELLS: usize = 32 * 32;
 
 pub(super) struct Region {
     file: File,
@@ -76,6 +76,14 @@ impl Region {
             origin: [x, z],
             entries,
         })
+    }
+
+    pub(super) fn populated(&self, index: usize) -> bool {
+        self.entries[index].is_some()
+    }
+
+    pub(super) fn unchanged_slot(&self, original: &Self, index: usize) -> bool {
+        self.entries[index] == original.entries[index]
     }
 
     fn chunk(&mut self, index: usize) -> Result<Tag> {
@@ -289,6 +297,23 @@ fn custom_roots(world: &Path, scan: &mut Audit, out: &mut impl Write) -> Result<
     roots.blocks.sort();
     roots.entities.sort();
     Ok(roots)
+}
+
+pub(super) fn upgraded_terrain(world: &Path) -> Result<Vec<PathBuf>> {
+    let mut scan = Audit::default();
+    let mut report = Vec::new();
+    let roots = custom_roots(world, &mut scan, &mut report)?;
+    if scan.refusals != 0 {
+        return Err(format!(
+            "cannot inspect upgraded destination dimensions: {}",
+            String::from_utf8_lossy(&report).trim_end()
+        ));
+    }
+    let mut terrain = Vec::new();
+    for dir in roots.blocks {
+        terrain.extend(files(world, &world.join(dir))?);
+    }
+    Ok(terrain)
 }
 
 fn audit_entities(

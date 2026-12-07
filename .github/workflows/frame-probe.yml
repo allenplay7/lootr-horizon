@@ -1,0 +1,24 @@
+name: Frame probe checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  frame-probe:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install 1.99.1 --profile minimal --component rustfmt --component clippy --target wasm32-unknown-unknown
+      - name: Check standalone probe
+        run: python tools/frame_probe.py
+      - name: Create the disposable structure fixture
+        run: python tools/frame_template.py "${{ runner.temp }}/lootr-frame-fixture"

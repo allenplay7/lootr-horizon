@@ -1795,6 +1795,7 @@ fn filled_map_needs_bound_world_pixels_and_an_unchanged_allocator() {
         fixture_copy::create(&destination.0, &overlay, &checked),
         Ok(1)
     );
+    let checked = checked.canonicalize().unwrap();
     assert_eq!(
         fs::read(checked.join(map_path)).unwrap(),
         fs::read(&target_map).unwrap()

@@ -125,20 +125,20 @@ fn has_owner_alias(data: &Compound, key: &str) -> bool {
     })
 }
 
-/// Only a recognizable claim can be removed by a bulk reset. Inspect its
-/// marker without decoding or exposing the inventory.
-pub fn resettable_claim(data: &Compound, player: u128) -> Result<bool, ()> {
-    if !has_inventory(data, player) {
-        return Ok(false);
+/// A bulk reset may remove only a claim the running host can open. Use
+/// the menu's decoder without exposing stacks or changing the save.
+pub fn resettable_claim(host: &dyn Host, data: &Compound, player: u128) -> Result<bool, ()> {
+    match inspect_inventory(host, data, player) {
+        Ok(()) => Ok(true),
+        Err(SavedClaimError::Missing) => Ok(false),
+        Err(_) => Err(()),
     }
-    // Unlike an explicit one-claim reset, a batch must not erase a private
-    // format the current build does not understand. No item decode is needed.
-    validate_inventory_layout(data, player).map(|()| true)
 }
 
 #[cfg(test)]
 #[test]
 fn bulk_reset_matches_depleted_claims_but_not_malformed_or_absent_ones() {
+    let host = crate::api::testing::FakeHost::new();
     let mut data = Compound::new();
     data.insert(
         player_key(1).as_str().into(),
@@ -152,13 +152,13 @@ fn bulk_reset_matches_depleted_claims_but_not_malformed_or_absent_ones() {
             Tag::Compound(Compound::new()),
         )])),
     );
-    assert_eq!(resettable_claim(&data, 1), Ok(true));
-    assert_eq!(resettable_claim(&data, 2), Err(()));
-    assert_eq!(resettable_claim(&data, 3), Ok(false));
-    assert_eq!(resettable_claim(&data, 4), Err(()));
+    assert_eq!(resettable_claim(&host, &data, 1), Ok(true));
+    assert_eq!(resettable_claim(&host, &data, 2), Err(()));
+    assert_eq!(resettable_claim(&host, &data, 3), Ok(false));
+    assert_eq!(resettable_claim(&host, &data, 4), Err(()));
     assert_eq!(remove_inventory(&mut data, 1), ResetClaim::Removed);
-    assert_eq!(resettable_claim(&data, 1), Ok(false));
-    assert_eq!(resettable_claim(&data, 2), Err(()));
+    assert_eq!(resettable_claim(&host, &data, 1), Ok(false));
+    assert_eq!(resettable_claim(&host, &data, 2), Err(()));
 }
 
 /// A cosmetic cue must not guess that an ambiguous or pending claim is new.

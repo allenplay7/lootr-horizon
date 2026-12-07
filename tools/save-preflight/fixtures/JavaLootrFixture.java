@@ -99,6 +99,9 @@ public final class JavaLootrFixture implements FabricGameTest {
                 "iron_sword", "leather_chestplate", "potion", "prismarine_crystals", "tnt"};
             case "nether_bridge" -> new String[]{"flint_and_steel", "golden_chestplate", "golden_sword",
                 "nether_wart", "rib_armor_trim_smithing_template"};
+            case "stronghold_library" -> new String[]{"book", "paper", "map", "compass",
+                "eye_armor_trim_smithing_template"};
+            case "stronghold_corridor" -> new String[]{"ender_pearl", "eye_armor_trim_smithing_template"};
             case "pillager_outpost" -> new String[]{"arrow", "crossbow", "dark_oak_log", "experience_bottle",
                 "goat_horn", "sentry_armor_trim_smithing_template", "tripwire_hook"};
             case "shipwreck_supply" -> new String[]{"bamboo", "carrot", "coast_armor_trim_smithing_template",
@@ -186,6 +189,7 @@ public final class JavaLootrFixture implements FabricGameTest {
                          "stone_axe", "golden_helmet", "fishing_rod", "iron_boots",
                          "iron_chestplate", "iron_helmet", "iron_leggings", "crossbow", "goat_horn",
                          "flint_and_steel", "golden_chestplate", "golden_sword" -> 1;
+                    case "ender_pearl" -> 16;
                     default -> 64;
                 };
                 var sample = extras[i].equals("potion")

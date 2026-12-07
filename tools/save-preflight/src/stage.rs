@@ -17,7 +17,7 @@ const MAX_OPEN_HISTORY: usize = 4096;
 
 // Plain simple_dungeon, abandoned_mineshaft, desert_pyramid,
 // buried_treasure, shipwreck_supply, ocean ruin, village weaponsmith,
-// pillager outpost and Nether fortress drops plus fixture items.
+// pillager outpost, Nether fortress, and stronghold drops plus fixture items.
 // The pinned DataFixer fixture checks that their saved IDs and counts do not change.
 pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:activator_rail", 64),
@@ -26,11 +26,13 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:bamboo", 64),
     ("minecraft:beetroot_seeds", 64),
     ("minecraft:bone", 64),
+    ("minecraft:book", 64),
     ("minecraft:bread", 64),
     ("minecraft:bucket", 16),
     ("minecraft:carrot", 64),
     ("minecraft:coal", 64),
     ("minecraft:coast_armor_trim_smithing_template", 64),
+    ("minecraft:compass", 64),
     ("minecraft:cooked_cod", 64),
     ("minecraft:cooked_salmon", 64),
     ("minecraft:crossbow", 1),
@@ -44,7 +46,9 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:flint_and_steel", 1),
     ("minecraft:emerald", 64),
     ("minecraft:enchanted_golden_apple", 64),
+    ("minecraft:ender_pearl", 16),
     ("minecraft:experience_bottle", 64),
+    ("minecraft:eye_armor_trim_smithing_template", 64),
     ("minecraft:glow_berries", 64),
     (GOAT_HORN, 1),
     ("minecraft:gold_ingot", 64),
@@ -69,6 +73,7 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:leather_chestplate", 1),
     ("minecraft:leather_helmet", 1),
     ("minecraft:leather_leggings", 1),
+    ("minecraft:map", 64),
     ("minecraft:melon_seeds", 64),
     ("minecraft:moss_block", 64),
     ("minecraft:music_disc_13", 1),

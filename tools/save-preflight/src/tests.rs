@@ -2224,6 +2224,57 @@ const FORTRESS_SAMPLE: &[(&str, i32)] = &[
     ("minecraft:rib_armor_trim_smithing_template", 64),
 ];
 
+const STRONGHOLD_LIBRARY_SAMPLE: &[(&str, i32)] = &[
+    ("minecraft:book", 64),
+    ("minecraft:paper", 64),
+    ("minecraft:map", 64),
+    ("minecraft:compass", 64),
+    ("minecraft:eye_armor_trim_smithing_template", 64),
+];
+const STRONGHOLD_CORRIDOR_SAMPLE: &[(&str, i32)] = &[
+    ("minecraft:ender_pearl", 16),
+    ("minecraft:eye_armor_trim_smithing_template", 64),
+];
+
+#[test]
+fn stronghold_supplies_preserve_plain_stacks_without_guessing_map_or_compass_data() {
+    for &(id, max) in STRONGHOLD_LIBRARY_SAMPLE
+        .iter()
+        .chain(STRONGHOLD_CORRIDOR_SAMPLE)
+    {
+        let plain = plain_stack(id, max);
+        assert_eq!(stage::portable_stack(&plain), Ok(plain));
+        assert!(stage::portable_stack(&plain_stack(id, 0)).is_err());
+        assert!(stage::portable_stack(&plain_stack(id, max + 1)).is_err());
+    }
+    for (id, key, value) in [
+        ("minecraft:map", "minecraft:map_id", Tag::Int(17)),
+        (
+            "minecraft:compass",
+            "minecraft:lodestone_tracker",
+            Tag::compound([("tracked", Tag::Byte(0))]),
+        ),
+        (
+            "minecraft:book",
+            "minecraft:stored_enchantments",
+            Tag::compound([(
+                "levels",
+                Tag::compound([("minecraft:mending", Tag::Int(1))]),
+            )]),
+        ),
+    ] {
+        let patched = Tag::compound([
+            ("id", text(id)),
+            ("count", Tag::Int(1)),
+            ("components", Tag::compound([(key, value)])),
+        ]);
+        assert!(
+            stage::portable_stack(&patched).is_err(),
+            "{id} unexpectedly migrated"
+        );
+    }
+}
+
 #[test]
 fn fortress_loot_keeps_vanilla_counts_and_refuses_unverified_gear_components() {
     for &(id, max) in FORTRESS_SAMPLE {
@@ -3492,6 +3543,14 @@ fn upstream_java_gametest_then_lootr_overlay() {
         Ok("shipwreck_supply") => ("minecraft:chests/shipwreck_supply", SHIPWRECK_SUPPLY_SAMPLE),
         Ok("pillager_outpost") => ("minecraft:chests/pillager_outpost", OUTPOST_SAMPLE),
         Ok("nether_bridge") => ("minecraft:chests/nether_bridge", FORTRESS_SAMPLE),
+        Ok("stronghold_library") => (
+            "minecraft:chests/stronghold_library",
+            STRONGHOLD_LIBRARY_SAMPLE,
+        ),
+        Ok("stronghold_corridor") => (
+            "minecraft:chests/stronghold_corridor",
+            STRONGHOLD_CORRIDOR_SAMPLE,
+        ),
         Ok("underwater_ruin_big") => ("minecraft:chests/underwater_ruin_big", RUIN_BIG_SAMPLE),
         Ok("underwater_ruin_small") => {
             ("minecraft:chests/underwater_ruin_small", RUIN_SMALL_SAMPLE)
@@ -3640,6 +3699,13 @@ fn upstream_java_gametest_then_lootr_overlay() {
     let completed = build_region_overlay(&source, &upgraded.0, &output, &mut report);
     assert_eq!(completed, Ok(true), "{}", String::from_utf8_lossy(&report));
     assert_eq!(overlay_manifest::verify(&upgraded.0, &output), Ok(1));
+    if table == "minecraft:chests/stronghold_library" && !with_map {
+        let (_, _, manifest) = overlay_manifest::checked(&upgraded.0, &output).unwrap();
+        assert!(
+            manifest.maps.is_none(),
+            "empty maps do not reference world map data"
+        );
+    }
 
     // Change only the spelling of the authentic sidecar root, in a separate
     // stopped clone. Use an intermediate name for case-insensitive filesystems.

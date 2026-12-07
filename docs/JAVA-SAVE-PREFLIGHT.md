@@ -89,8 +89,8 @@ team identities into individual accounts.
 Staging accepts supported plain items from the 1.21.1 `simple_dungeon`,
 `abandoned_mineshaft`, `desert_pyramid`, `buried_treasure`,
 `shipwreck_supply`, `underwater_ruin_big`, `underwater_ruin_small`,
-`village/village_weaponsmith`, `pillager_outpost`, and `nether_bridge` loot
-tables, the standard Water Breathing potion from
+`village/village_weaponsmith`, `pillager_outpost`, `nether_bridge`,
+`stronghold_library`, and `stronghold_corridor` loot tables, the standard Water Breathing potion from
 buried treasure, single-effect shipwreck stew, standard enchanted books, plain emeralds
 and diamonds, and iron and diamond pickaxes with optional damage and vanilla
 enchantments. Item-specific stack limits must agree with the Java 1.21.1 and
@@ -457,6 +457,17 @@ adjacent ordinary chest in the Nether. It does not generate a fortress
 or test loot rolls. Damaged, enchanted or trimmed gear still refuses
 the entire export.
 
+Use `--fixture-table stronghold_library` to check books, paper, empty maps,
+ordinary compasses, and Eye armor trim smithing templates in slots 10–14
+respectively, with 64 in each slot. Empty maps do not bind or allocate world
+map data. Use `--fixture-table stronghold_corridor --fixture-container trapped-chest`
+to check 16 ender pearls in slot 10 and 64 Eye templates in slot 11.
+The Java fixture checks the registry's stack limits. The offline overlay
+checks both owners, the exact slot counts, the signed seed, and the ordinary
+chest. This saves a sample through Java Lootr rather than generating a
+stronghold or rolling its tables. Lodestone-tracking compasses, a map ID
+on an empty map, and stored enchantments on a plain book remain unsupported.
+
 Use `--fixture-table buried_treasure` to write the newly supported plain
 treasure stacks and the standard potion through the Lootr API. The fixture
 checks the same signed seed, isolated stocked and depleted claims, unchanged
@@ -620,6 +631,13 @@ second restart, require exactly one of each piece of gear and exactly
 64 of each stackable item in that player's inventory. Both claims
 must stay empty on reopen, with no loose items or change to the
 neighboring ordinary chest beyond the intentional shared withdrawal.
+
+For a stronghold export, repeat the same withdrawal and restart checks for
+each extra slot. The empty map must remain a `minecraft:map`, not a filled
+map, and the compass must remain unbound. Do not use either item or throw a
+pearl during the inventory-count check. The other owner must never see the
+extra slots. Record counts before and after the second restart, and verify
+that neither private claim refills and no loose item appears.
 
 For a pillager outpost export, check that the stocked owner alone sees
 slots 10–16 and 24. Confirm slot 14 has no instrument override and slot

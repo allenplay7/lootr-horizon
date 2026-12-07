@@ -249,6 +249,43 @@ ordinary barrel with a diamond. Keep both players nearby. Do not use a real worl
 
 Headless logs confirm recipient scope and local submission, not rendered visibility.
 
+### Check the client-only particle preference
+
+Upstream's [client particle settings](https://github.com/LootrMinecraft/Lootr/blob/fef3d548482ce08ba43fa9acaeaac71bc842e9ed/fabric/src/main/java/noobanidus/mods/lootr/fabric/config/ConfigManager.java#L388-L395)
+control its ambient effects. The Horizon option controls only this port's
+first-claim spark. Horizon's [client config watcher](https://github.com/Cha0sCollective/Horizon/blob/0b14f8acfd97fa2c750e42795249dcc981178ca4/crates/horizon-client/src/game/modding/native_configs.rs#L186-L205)
+loads the window's own config and checks for changes while it runs.
+
+1. In separate disposable client directories, leave the host at the default
+   and put `first_claim_particles = false` in the guest's
+   `config/lootr-client.conf` before launch. Start with zero emeralds in
+   either player's inventory, three fresh pending chests from the one-emerald
+   fixture, and an ordinary barrel with one diamond. Enable `--game-tests`
+   for both clients and snapshot the receipt counts.
+2. Have the host open the first chest and leave its emerald. The host's own
+   receipt increases by one at that position. The guest then opens it and
+   takes exactly one private emerald. Neither client's count changes on
+   the guest's open, but the guest still gets their first-open credit. The
+   host's emerald remains private and the ordinary diamond remains shared.
+3. Edit only the guest file to `first_claim_particles = true`. Wait for a
+   client config reload (at least two seconds with the client running).
+   Reopen the spent claim and require no cue, then open the second chest
+   as the guest. Only the guest's count increases, by one at the new
+   position. Take its one emerald. Toggle the setting off again, wait for
+   reload, then add a duplicate key. The malformed edit must keep the
+   previous valid off state. Restore a single valid false value before restart.
+4. Fully stop both clients and the host. Restart the disposable world and
+   rejoin with the same identities. The guest still has two emeralds, sees
+   both spent claims remain empty, and gets no spark from opening the third
+   chest for the first time with the setting still off. The ordinary barrel
+   still contains the one shared diamond and no loose items appeared.
+   Repeat with both package formats. A copy of a published v0.4.3 save
+   should not get retrospective sparks or claim credit for existing claims.
+
+A malformed startup file uses the default. A malformed live edit keeps the
+last valid setting. This option is never sent to the server and does not
+change the recipient or contents of the optional first-claim packet.
+
 ## Check personal timer notice preferences
 
 Use the pinned Horizon host and two clients in a **disposable** world with
@@ -318,3 +355,118 @@ in that chest. Save and fully restart the host, then reconnect both players.
 The guest still has one emerald, their claim stays empty, the host's claim
 remains stocked and the ordinary chest still shows one diamond. There must be
 no loose items.
+
+
+## Verify owner-only unopened hints
+
+Install both candidate formats in turn in a new disposable Horizon 26.3
+instance on the pinned host. Use two distinct Survival players, timers
+disabled and the one-emerald table from the [fixture pack](../tests/fixtures/custom-loot-pack).
+Keep an ordinary barrel with one shared diamond next to one prepared
+Lootr chest. For diagnostics start both clients in game-test mode and
+record only the new `Lootr unopened cue` lines or the separate WASM
+`qa-unopened-cues.txt` receipts. First-claim receipts are independent.
+
+1. With the default server config, keep both players within eight blocks
+   for at least 100 running world ticks. Neither gets a cue. Set
+   `ambient_unopened_particles = true` server-side and wait for the
+   reload and the next sampled pulse. Both now get an unopened cue for
+   the same chest and none for the ordinary barrel. Confirm zero saved
+   claims and unchanged inventories.
+2. Have only the host open and take their emerald. After the next pulse
+   window, the host receives no more unopened receipts for that chest
+   while the guest still does. Then drain the guest's one emerald.
+   Neither receives another unopened pulse for that chest. Neither
+   menu refills and the ordinary barrel still has the shared diamond.
+3. Repeat on a second prepared chest. Before either opens it, turn off
+   only the guest's `unopened_particles` and verify that the host still
+   sees the hint. Re-enable it and move the guest beyond eight blocks
+   or to another dimension. No new guest cue should appear until they
+   return. A malformed live edit must leave both local particle
+   preferences at their last valid values. Resetting one spent claim
+   on the first chest enables its hint again only for that owner and
+   must not issue an item by itself.
+4. Stop the host after restoring both clients nearby. Restart with
+   the same save and identities. Recheck the unopened second chest and
+   both spent/reset controls, without opening any claimed chest.
+   Check that neither inventory gained items, the seed and saved
+   private slots did not change, and there are no loose items.
+5. Repeat the spent-vs-unclaimed split on a stopped disposable v0.4.3
+   copy. An older depleted claim is sufficient to suppress a cue with
+   no history migration. An older client that declines the optional
+   channel must still receive its loot and ordinary shared storage.
+
+The port samples loaded holders roughly once per four seconds. Only holders
+within eight blocks of a nonspectator in the same level enter that level's
+64-candidate queue. The server checks range and holder identity again
+before selecting at most one target per viewer per sampled tick.
+It does not send another player's claim
+status, synchronize inventory NBT, or persist a visual flag. This does
+not reproduce upstream frustum culling or viewer-specific skins.
+
+### Load distant holders without suppressing a nearby cue
+
+Use a separate disposable LAN world with unopened hints on, timers off,
+and two profiles. Seed a crowded, force-loaded area with enough converted
+holders that more than 64 fall in the same sample phase. Keep these
+holders beyond eight blocks of either player. Use a nearby target in the
+same phase, with the host's saved claim depleted and no guest claim.
+Using offsets in multiples of 16 from the target keeps the sample phase
+the same and makes it easy to distribute the controls across loaded chunks.
+Use the local cue receipts to check the guest gets the nearby unopened
+hint during several full sampling cycles. The host should not get it.
+Keep one diamond in a nearby ordinary barrel throughout the check.
+
+Save and fully restart with the same loaded area and profiles. Repeat
+the checks before opening the nearby target. The guest must be able to
+take exactly one emerald, the host's claim must remain depleted, the
+ordinary diamond must be unaltered, and no loose items should appear.
+The cue should stop for the guest after taking the loot. If active users
+occupy two dimensions, repeat with a separate converted holder and the
+same geometry in the other dimension. A loaded holder in one dimension
+does not consume the other dimension's candidate budget.
+
+
+## Verify refresh and decay hints without exposing claims
+
+Run on the pinned Windows host in two disposable copies of the one-emerald
+LAN fixture. Use two Survival players and one ordinary barrel with exactly
+one shared diamond. For diagnostic receipts run both clients in game-test
+mode. The new receipts are `Lootr refresh-hint cue` and `Lootr decay-hint
+cue`, with separate `qa-refresh-hint-cues.txt` and
+`qa-decay-hint-cues.txt` files on WebAssembly. Count fresh receipts, not
+old lines from a prior process.
+
+1. Leave the guest unclaimed and have the host take their one emerald
+   while both timers are disabled. Close the menu. Set
+   `refresh_ticks = 2400`, keep decay and unopened hints off, and schedule
+   refresh once as operator. With the timer-hint option still off, neither
+   viewer should see a refresh cue. Enable `ambient_timer_particles` and
+   wait at least one 80-tick sampling cycle. The host sees the refresh
+   cue, and the guest sees none. Neither viewer gets an item from the cue.
+2. Stop and restart the whole host before the deadline. Both viewers return
+   with the same identities. Confirm the signed seed, original deadline
+   and spent/unclaimed split, then repeat the visibility check with
+   `refresh_particles = false` on only the host's client. No refresh
+   pulses are rendered on that client until it is re-enabled. Advance
+   past the actual expiry and verify there are no stale refresh pulses.
+   When each player next opens, each gets one fresh private emerald.
+   Neither can withdraw twice from the new claim.
+3. Use the other disposable copy before any refresh expires. Enable decay,
+   schedule it later than the refresh deadline, and keep both players
+   in range. The host gets the earlier refresh cue and the unclaimed guest
+   gets the shared decay cue. Schedule a fresh decay earlier than refresh
+   (or at the same tick). Each viewer now receives the decay cue. Mute
+   only the guest's `decay_particles` and check that the host still sees
+   it. In a separate saved copy, set decay duration to zero with its old
+   deadline still saved. That inactive deadline must not emit a cue or
+   hide the host's future refresh cue.
+4. With decay enabled again, let the selected holder expire. Once
+   removed, it must no longer render a timer pulse, even if a packet was
+   in flight. Check the ordinary barrel's one shared diamond, exact
+   withdrawn emerald counts, and no extra drops before and after a
+   process restart.
+
+Each viewer receives at most one position-only hint per eligible sample. The separate visual channels are optional,
+never broadcast another player's claim, and do not modify timers,
+advancement credit, private inventory or ordinary behavior.

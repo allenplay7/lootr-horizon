@@ -2,6 +2,7 @@ import unittest
 from unittest.mock import patch
 
 import check_operator_isolation as qa
+from check_trapped_multiplayer import FILETIME_UNIX_EPOCH
 
 
 class LanModel:
@@ -30,6 +31,8 @@ class LanModel:
         self.level = 0
         self.level_changes = []
         self.guest_command_levels = []
+        self.drops = []
+        self.drop_on_click = False
 
     def client(self, player):
         return lambda *args: self.request(player, *args)
@@ -61,6 +64,9 @@ class LanModel:
             self.joined = True
         elif op == "inventory":
             return {"counts": dict(self.inventory[player])}
+        elif op == "entities":
+            assert player == 0 and args == (7, "minecraft:item")
+            return {"type": "minecraft:item", "entities": self.drops}
         elif op == "block":
             block = {qa.CLAIM: "lootr:lootr_chest", qa.VANILLA: "minecraft:chest"}[args]
             return {"loaded": True, "block": block}
@@ -109,6 +115,8 @@ class LanModel:
             return {"screen": "container", "slots": slots}
         elif op == "click-slot":
             assert args[1:] == ("shift",)
+            if self.drop_on_click:
+                self.drops = [{"item": {"item": qa.EMERALD, "count": 1}}]
             if self.menu[player] == qa.CLAIM and args[0] == 312 and self.claim[player]:
                 self.claim[player] = False
                 self.inventory[player][qa.EMERALD] = self.inventory[player].get(qa.EMERALD, 0) + 1
@@ -135,6 +143,31 @@ class OperatorDriverTests(unittest.TestCase):
 
     def run_case(self, previous=None):
         return qa.run_case(self.model.client(0), self.model.client(1), self.model.world, previous)
+
+    def test_refuses_a_duplication_that_only_leaves_an_extra_ground_item(self):
+        self.model.drop_on_click = True
+        with self.assertRaisesRegex(qa.FixtureError, "Loose items remain"):
+            self.run_case()
+        self.assertEqual(self.model.inventory[0], {qa.EMERALD: 1, qa.DIAMOND: 1})
+        self.assertEqual(self.model.inventory[1], {qa.EMERALD: 1})
+
+    def test_windows_second_phase_requires_a_new_process_before_any_guest_connects(self):
+        base = FILETIME_UNIX_EPOCH
+        first = {"pid": 15, "created": base + 10}
+        second = {"pid": 16, "created": base + 30}
+        host, guest = self.model.client(0), self.model.client(1)
+        args = (host, guest, self.model.world)
+        with patch.object(qa.time, "time_ns", return_value=2000):
+            initial = qa.record_run(*args, None, lambda: first, case=qa.run_case)
+        self.model.joined = False
+        with self.assertRaisesRegex(qa.FixtureError, "after the initial report"):
+            qa.record_run(*args, initial, lambda: first, case=qa.run_case)
+        self.assertFalse(self.model.joined)
+        with patch.object(qa.time, "time_ns", return_value=4000):
+            reopened = qa.record_run(*args, initial, lambda: second, case=qa.run_case)
+        self.assertTrue(reopened["windows_host_restart_verified"])
+        self.assertNotIn("host process restart confirmation", reopened["not_covered"])
+        self.assertIn("package installation", reopened["not_covered"])
 
     def test_records_denials_then_shared_storage_and_both_depleted_claims_after_reopen(self):
         initial = self.run_case()

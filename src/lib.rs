@@ -9,8 +9,10 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 mod advancements;
+mod ambient;
 mod claim_feedback;
 mod container_sounds;
+mod conversion_placement;
 #[cfg(test)]
 mod drop_table_tests;
 mod lifecycle;
@@ -19,12 +21,14 @@ mod storage;
 mod timer_feedback;
 
 use container_sounds::Edge;
+use conversion_placement::Placement;
 use lifecycle::{Settings, Timer, TimerNotice, Visit};
 
 const CHEST: &str = "lootr:lootr_chest";
 const TRAPPED_CHEST: &str = "lootr:lootr_trapped_chest";
 const BARREL: &str = "lootr:lootr_barrel";
 const SHULKER: &str = "lootr:lootr_shulker";
+const LOOTR_BLOCK_ENTITY: &str = "lootr:personal_loot";
 const RECOVERY_ITEMS: [&str; 4] = [
     "minecraft:chest",
     "minecraft:trapped_chest",
@@ -402,6 +406,7 @@ fn close_menus_at(
 }
 
 struct TimerPart {
+    ambient: Arc<ambient::Queue>,
     settings: Arc<Mutex<Settings>>,
     menus: MenuSessions,
     sounds: container_sounds::Queue,
@@ -432,6 +437,20 @@ impl api::BlockEntityPart for TimerPart {
         let settings = self.settings.lock().unwrap().clone();
         let power_changed = settings.sync_comparator_power(&mut event.entity.nbt);
         let visit = settings.visit(&mut event.entity.nbt, now, false);
+        if settings.ambient_policy().enabled()
+            && !matches!(visit, Visit::Decayed)
+            && let Some(entity) = host.block_entity_identity(level, event.pos)
+        {
+            self.ambient.offer(
+                host,
+                Container {
+                    entity,
+                    level,
+                    pos: event.pos,
+                },
+                now,
+            );
+        }
         // Wake comparators through Horizon's output-signal update. Merely
         // changing an analog hook's answer does not queue an evaluation.
         if power_changed
@@ -459,7 +478,9 @@ impl api::BlockEntityPart for TimerPart {
 
 #[derive(Default)]
 struct Lootr {
+    ambient: Arc<ambient::Queue>,
     menus: MenuSessions,
+    client_cues: Arc<claim_feedback::ClientCueSettings>,
     sounds: container_sounds::Queue,
     pending: Mutex<HashMap<u128, (Container, i64)>>,
     settings: Arc<Mutex<Settings>>,
@@ -603,15 +624,16 @@ impl Hooks for Lootr {
         *self.recovery_items.lock().unwrap() =
             Some(RECOVERY_ITEMS.map(|id| registrar.item_key(id)));
         advancements::register(registrar);
-        claim_feedback::register(registrar, context);
+        claim_feedback::register(registrar, context, Arc::clone(&self.client_cues));
         let kind = registrar
-            .block_entity_type("lootr:personal_loot")
+            .block_entity_type(LOOTR_BLOCK_ENTITY)
             .blocks(&[CHEST, TRAPPED_CHEST, BARREL, SHULKER])
             .build();
         registrar
             .block_entity_part(
                 &kind,
                 TimerPart {
+                    ambient: Arc::clone(&self.ambient),
                     settings: Arc::clone(&self.settings),
                     menus: Arc::clone(&self.menus),
                     sounds: Arc::clone(&self.sounds),
@@ -640,6 +662,7 @@ impl Hooks for Lootr {
     }
 
     fn register_configs(&self, _: HostSide<'_>, event: &mut api::RegisterConfigsEvent<'_>) {
+        event.configs.push(claim_feedback::config());
         event.configs.push(
             api::Config::new("lootr", api::ConfigKind::Server, lifecycle::DEFAULT_CONFIG)
                 .file(lifecycle::CONFIG_FILE),
@@ -658,6 +681,8 @@ impl Hooks for Lootr {
             api::Command::op("lootr inspect-claim <pos:block_pos> <uuid:word>", 2),
             api::Command::op("lootr openers <pos:block_pos>", 2),
             api::Command::op("lootr openers <pos:block_pos> <after:word>", 2),
+            api::Command::op("lootr opener-history <pos:block_pos>", 2),
+            api::Command::op("lootr opener-history <pos:block_pos> <after:word>", 2),
             api::Command::op("lootr prepare <pos:block_pos>", 2),
             api::Command::op("lootr inspect-area <from:block_pos> <to:block_pos>", 2),
             api::Command::op("lootr prepare-area <from:block_pos> <to:block_pos>", 2),
@@ -815,7 +840,7 @@ impl Hooks for Lootr {
                     ),
                 );
             }
-            "openers" => {
+            "openers" | "opener-history" => {
                 let after = match event.command.argument("after") {
                     None => None,
                     Some(api::CommandArgumentValue::String(input)) => {
@@ -827,28 +852,10 @@ impl Hooks for Lootr {
                     }
                     _ => return Flow::Cancel,
                 };
-                let page = storage::claim_page(&data, after);
-                respond(
-                    host,
-                    format!(
-                        "Lootr {location}: {} saved claims, {} shown.",
-                        page.total,
-                        page.owners.len()
-                    ),
-                );
-                for owner in &page.owners {
-                    respond(host, format!("Claim owner UUID: {owner:032x}"));
-                }
-                if page.has_more
-                    && let Some(owner) = page.owners.last()
+                for line in
+                    opener_listing(&data, &location, *pos, after, action == "opener-history")
                 {
-                    respond(
-                        host,
-                        format!(
-                            "Next page: /lootr openers {} {} {} {owner:032x}",
-                            pos[0], pos[1], pos[2]
-                        ),
-                    );
+                    respond(host, line);
                 }
             }
             "reset-all" => {
@@ -949,14 +956,16 @@ impl Hooks for Lootr {
     }
 
     fn config_loading(&self, host: HostSide<'_>, event: &mut api::ConfigLoadingEvent<'_>) {
-        if matches!(host, HostSide::Server(_)) {
-            self.apply_config(event.config, true);
+        match host {
+            HostSide::Server(_) => self.apply_config(event.config, true),
+            HostSide::Client(_) => self.client_cues.apply(event.config, true),
         }
     }
 
     fn config_reloading(&self, host: HostSide<'_>, event: &mut api::ConfigReloadingEvent<'_>) {
-        if matches!(host, HostSide::Server(_)) {
-            self.apply_config(event.config, false);
+        match host {
+            HostSide::Server(_) => self.apply_config(event.config, false),
+            HostSide::Client(_) => self.client_cues.apply(event.config, false),
         }
     }
 
@@ -1048,6 +1057,8 @@ impl Hooks for Lootr {
                 self.open_for(host, player, container);
             }
         }
+        let ambient_policy = self.settings.lock().unwrap().ambient_policy();
+        self.ambient.flush(host, level, tick, ambient_policy);
         container_sounds::flush(host, &self.sounds, level);
     }
 
@@ -1165,6 +1176,7 @@ impl Hooks for Lootr {
     }
 
     fn level_unload(&self, _: &mut dyn ServerHost, event: &mut api::LevelUnloadEvent<'_>) {
+        self.ambient.unload(event.dimension);
         self.sounds
             .lock()
             .unwrap()
@@ -1192,6 +1204,48 @@ fn claim_status(data: &api::Compound, uuid: u128) -> &'static str {
     } else {
         "That UUID does not have a saved Lootr claim."
     }
+}
+
+fn opener_listing(
+    data: &api::Compound,
+    location: &str,
+    [x, y, z]: [i32; 3],
+    after: Option<u128>,
+    history: bool,
+) -> Vec<String> {
+    let (page, count_label, uuid_label, command) = if history {
+        (
+            storage::history_page(data, after),
+            "recorded openers",
+            "Recorded opener UUID",
+            "opener-history",
+        )
+    } else {
+        (
+            storage::claim_page(data, after),
+            "saved claims",
+            "Claim owner UUID",
+            "openers",
+        )
+    };
+    let mut lines = vec![format!(
+        "Lootr {location}: {} {count_label}, {} shown.",
+        page.total,
+        page.owners.len()
+    )];
+    lines.extend(
+        page.owners
+            .iter()
+            .map(|owner| format!("{uuid_label}: {owner:032x}")),
+    );
+    if page.has_more
+        && let Some(owner) = page.owners.last()
+    {
+        lines.push(format!(
+            "Next page: /lootr {command} {x} {y} {z} {owner:032x}"
+        ));
+    }
+    lines
 }
 
 fn parse_player_uuid(input: &str) -> Option<u128> {
@@ -1260,7 +1314,10 @@ fn portable_conversion_data(data: &api::Compound, allow_literal_title: bool) -> 
             // Lootr's saved title is a literal string. The host name accessor
             // flattens styled, translated and composite names, so accepting their
             // projection would silently lose the original title.
-            "CustomName" => allow_literal_title && matches!(value, Tag::String(_)),
+            "CustomName" => {
+                allow_literal_title
+                    && matches!(value, Tag::String(title) if title.to_string().is_ok())
+            }
             _ => false,
         })
 }
@@ -1515,11 +1572,12 @@ fn convert(
         return None;
     }
     let previous_state = level.block_state(host, pos)?;
+    let original_kind = original.kind(host).map(|key| key.id(host));
     // Lootr turns each eligible half into a single chest. Neighbor shape updates
     // separate the other half without replacing its pending table or inventory.
     let next_state = replacement_state(host, level, pos, target)?;
     let title = match data.get(&"CustomName".into()) {
-        Some(Tag::String(title)) => Some(title.to_string_lossy()),
+        Some(Tag::String(title)) => Some(title.to_string().ok()?),
         _ => None,
     };
     let flags = BlockUpdateFlags::CLIENTS
@@ -1537,16 +1595,27 @@ fn convert(
             .ok_or(())
     })
     .ok()?;
-    let installed = host.block_entity(level, pos).filter(|entity| {
-        storage::initialize(host, *entity, &table, title.as_deref(), &data).is_ok()
-    });
-    if installed.is_none()
+    let placed = conversion_placement::inspect(host, level, pos, next_state, LOOTR_BLOCK_ENTITY);
+    match placed {
+        Placement::Fresh(entity)
+            if storage::initialize(host, entity, &table, title.as_deref(), &data).is_ok() =>
+        {
+            return Some(entity);
+        }
+        Placement::Superseded => return None,
+        _ => {}
+    }
+    // Block updates run before set_block returns and are not journaled by
+    // the NBT transaction. Never blindly restore over a different occupant.
+    if let Some(kind) = original_kind
+        && placed == conversion_placement::inspect(host, level, pos, next_state, LOOTR_BLOCK_ENTITY)
         && level.set_block(host, pos, previous_state, flags).ok() == Some(true)
-        && let Some(restored) = host.block_entity(level, pos)
+        && let Placement::Fresh(restored) =
+            conversion_placement::inspect(host, level, pos, previous_state, &kind)
     {
         let _ = restored.replace_data(host, data);
     }
-    installed
+    None
 }
 
 enum ActiveData {
@@ -1943,7 +2012,7 @@ mod command_tests {
                 commands: &mut commands,
             },
         );
-        assert_eq!(commands.len(), 15);
+        assert_eq!(commands.len(), 17);
         for command in &commands {
             let public = matches!(
                 command.usage.as_str(),
@@ -1974,6 +2043,8 @@ mod command_tests {
         for usage in [
             "lootr openers <pos:block_pos>",
             "lootr openers <pos:block_pos> <after:word>",
+            "lootr opener-history <pos:block_pos>",
+            "lootr opener-history <pos:block_pos> <after:word>",
         ] {
             assert!(commands.iter().any(|command| command.usage == usage));
         }
@@ -2072,6 +2143,8 @@ mod command_tests {
                 ("inspect-claim", vec![pos.clone(), uuid.clone()]),
                 ("openers", vec![pos.clone()]),
                 ("openers", vec![pos.clone(), after.clone()]),
+                ("opener-history", vec![pos.clone()]),
+                ("opener-history", vec![pos.clone(), after.clone()]),
                 ("reset-uuid", vec![pos.clone(), uuid.clone()]),
                 ("reset-player", vec![pos.clone(), target.clone()]),
                 ("reset-all", vec![pos.clone()]),
@@ -2105,6 +2178,45 @@ mod command_tests {
             }
         }
         assert!(host.messages.broadcast_lines().is_empty());
+    }
+
+    #[test]
+    fn opener_listing_keeps_the_existing_claim_command_and_pages_history_separately() {
+        let host = FakeHost::new();
+        let mut data = api::Compound::new();
+        for owner in (1..=9).rev() {
+            assert!(storage::prepare_open_history(&mut data, owner, true));
+        }
+        assert!(storage::prepare_open_history(&mut data, 10, false));
+        storage::set_inventory(&host, &mut data, 11, &[]).unwrap();
+        let saved = data.clone();
+        let pos = [3, 64, -2];
+        let location = "minecraft:overworld 3 64 -2";
+        assert_eq!(
+            opener_listing(&data, location, pos, None, false),
+            [
+                format!("Lootr {location}: 1 saved claims, 1 shown."),
+                format!("Claim owner UUID: {:032x}", 11),
+            ]
+        );
+        let history = opener_listing(&data, location, pos, None, true);
+        assert_eq!(
+            history[0],
+            format!("Lootr {location}: 9 recorded openers, 8 shown.")
+        );
+        assert_eq!(history[1], format!("Recorded opener UUID: {:032x}", 1));
+        assert_eq!(
+            history.last().unwrap(),
+            &format!("Next page: /lootr opener-history 3 64 -2 {:032x}", 8)
+        );
+        assert_eq!(
+            opener_listing(&data, location, pos, Some(8), true),
+            [
+                format!("Lootr {location}: 9 recorded openers, 1 shown."),
+                format!("Recorded opener UUID: {:032x}", 9),
+            ]
+        );
+        assert_eq!(data, saved);
     }
 
     #[test]
@@ -2350,6 +2462,14 @@ mod command_tests {
         data.insert("CustomName".into(), Tag::String("Plain".into()));
         assert!(portable_conversion_data(&data, true));
         assert!(!portable_conversion_data(&data, false));
+        let Tag::String(mut invalid) = Tag::String("Control ".into()) else {
+            unreachable!()
+        };
+        invalid.0.push(0xd800);
+        data.insert("CustomName".into(), Tag::String(invalid));
+        assert!(!portable_conversion_data(&data, true));
+        data.insert("CustomName".into(), Tag::String("Control 🧭".into()));
+        assert!(portable_conversion_data(&data, true));
     }
 
     #[test]

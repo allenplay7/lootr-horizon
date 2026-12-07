@@ -389,6 +389,16 @@ and checks the source stack limits. It does not generate a pyramid or
 test live loot rolls. Unsupported component patches and over-limit
 counts still refuse the entire export.
 
+Use `--fixture-table village/village_weaponsmith` for the supported plain
+weaponsmith stacks. The GameTest uses Java Lootr's private inventory API
+to save apples in slot 10, the four undamaged iron armor pieces in slots
+11–14 (boots, chestplate, helmet, leggings), oak saplings in slot 15,
+and obsidian in slot 16. Each armor stack contains one item. The other
+stacks contain 64 each. Apply the two-player withdrawal and restart
+checks below to all seven slots. The fixture does not generate a village
+or test loot rolls. Damaged, enchanted or otherwise unsupported iron
+armor components still refuse the export.
+
 Use `--fixture-table buried_treasure` to write the newly supported plain
 treasure stacks and the standard potion through the Lootr API. The fixture
 checks the same signed seed, isolated stocked and depleted claims, unchanged

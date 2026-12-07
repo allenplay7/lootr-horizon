@@ -1685,6 +1685,37 @@ const RUIN_SMALL_SAMPLE: &[(&str, i32)] = &[
     ("minecraft:fishing_rod", 1),
 ];
 
+const WEAPONSMITH_SAMPLE: &[(&str, i32)] = &[
+    ("minecraft:apple", 64),
+    ("minecraft:iron_boots", 1),
+    ("minecraft:iron_chestplate", 1),
+    ("minecraft:iron_helmet", 1),
+    ("minecraft:iron_leggings", 1),
+    ("minecraft:oak_sapling", 64),
+    ("minecraft:obsidian", 64),
+];
+
+#[test]
+fn weaponsmith_plain_items_round_trip_without_accepting_overflow_or_armor_patches() {
+    for &(id, limit) in WEAPONSMITH_SAMPLE {
+        let plain = plain_stack(id, limit);
+        assert_eq!(stage::portable_stack(&plain), Ok(plain), "{id}");
+        assert!(
+            stage::portable_stack(&plain_stack(id, limit + 1)).is_err(),
+            "{id}"
+        );
+    }
+    let mut armor = plain_stack("minecraft:iron_chestplate", 1);
+    let Tag::Compound(item) = &mut armor else {
+        unreachable!()
+    };
+    item.insert(
+        "components".into(),
+        Tag::compound([("minecraft:damage", Tag::Int(1))]),
+    );
+    assert!(stage::portable_stack(&armor).is_err());
+}
+
 #[test]
 fn ocean_ruin_stacks_preserve_only_compatible_single_rod_enchantments() {
     let rod = "minecraft:fishing_rod";
@@ -2683,6 +2714,10 @@ fn upstream_java_gametest_then_lootr_overlay() {
         Ok("underwater_ruin_small") => {
             ("minecraft:chests/underwater_ruin_small", RUIN_SMALL_SAMPLE)
         }
+        Ok("village/village_weaponsmith") => (
+            "minecraft:chests/village/village_weaponsmith",
+            WEAPONSMITH_SAMPLE,
+        ),
         _ => panic!("fixture generator must set a supported loot table"),
     };
     let with_treasure_map = std::env::var("LOOTR_FIXTURE_TREASURE_MAP").as_deref() == Ok("yes");

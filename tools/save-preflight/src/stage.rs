@@ -16,10 +16,12 @@ const MAX_STACKS: usize = 16384;
 const MAX_OPEN_HISTORY: usize = 4096;
 
 // Plain simple_dungeon, abandoned_mineshaft, desert_pyramid,
-// buried_treasure, shipwreck_supply and ocean ruin drops plus fixture items.
+// buried_treasure, shipwreck_supply, ocean ruin and village weaponsmith
+// drops plus fixture items.
 // The pinned DataFixer fixture checks that their saved IDs and counts do not change.
 pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:activator_rail", 64),
+    ("minecraft:apple", 64),
     ("minecraft:bamboo", 64),
     ("minecraft:beetroot_seeds", 64),
     ("minecraft:bone", 64),
@@ -46,8 +48,12 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:golden_horse_armor", 1),
     ("minecraft:gunpowder", 64),
     ("minecraft:heart_of_the_sea", 64),
+    ("minecraft:iron_boots", 1),
+    ("minecraft:iron_chestplate", 1),
+    ("minecraft:iron_helmet", 1),
     ("minecraft:iron_horse_armor", 1),
     ("minecraft:iron_ingot", 64),
+    ("minecraft:iron_leggings", 1),
     ("minecraft:iron_pickaxe", 1),
     ("minecraft:iron_sword", 1),
     ("minecraft:lapis_lazuli", 64),
@@ -61,6 +67,8 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:music_disc_cat", 1),
     ("minecraft:music_disc_otherside", 1),
     ("minecraft:name_tag", 64),
+    ("minecraft:oak_sapling", 64),
+    ("minecraft:obsidian", 64),
     ("minecraft:paper", 64),
     ("minecraft:poisonous_potato", 64),
     ("minecraft:potato", 64),

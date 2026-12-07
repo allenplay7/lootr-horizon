@@ -73,6 +73,8 @@ public final class JavaLootrFixture implements FabricGameTest {
                 "leather_helmet", "leather_chestplate", "leather_leggings", "leather_boots"};
             case "underwater_ruin_big" -> new String[]{"gold_nugget", "golden_helmet", "fishing_rod"};
             case "underwater_ruin_small" -> new String[]{"stone_axe", "golden_helmet", "fishing_rod"};
+            case "village/village_weaponsmith" -> new String[]{"apple", "iron_boots", "iron_chestplate",
+                "iron_helmet", "iron_leggings", "oak_sapling", "obsidian"};
             default -> throw new IllegalArgumentException("unknown fixture loot table");
         };
         ((class_8934)blockEntity).method_54867(class_5321.method_29179(class_7924.field_50079,
@@ -143,7 +145,8 @@ public final class JavaLootrFixture implements FabricGameTest {
                 var count = switch (extras[i]) {
                     case "iron_pickaxe", "iron_sword", "leather_helmet", "leather_chestplate",
                          "leather_leggings", "leather_boots", "potion", "suspicious_stew",
-                         "stone_axe", "golden_helmet", "fishing_rod" -> 1;
+                         "stone_axe", "golden_helmet", "fishing_rod", "iron_boots",
+                         "iron_chestplate", "iron_helmet", "iron_leggings" -> 1;
                     default -> 64;
                 };
                 var sample = extras[i].equals("potion")

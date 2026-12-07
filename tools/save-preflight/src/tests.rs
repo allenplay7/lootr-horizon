@@ -2739,6 +2739,17 @@ fn upstream_java_gametest_then_lootr_overlay() {
     let mixed = Scratch::new();
     fs::copy(upgraded.0.join("level.dat"), mixed.0.join("level.dat")).unwrap();
     copy_java_sidecars(&source, &mixed.0);
+    // This control tests only the mixed holder. Keep map dependencies
+    // unchanged so a missing side file cannot cause an earlier refusal.
+    if with_map {
+        for (relative, bytes) in &fixed {
+            if relative.starts_with("data/minecraft/maps") {
+                let path = mixed.0.join(relative);
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(path, bytes).unwrap();
+            }
+        }
+    }
     let [x, y, z] = [pos[0], pos[1] + 16, pos[2]];
     assert!(block_entity(&original, [x, y, z]).is_err());
     let mut mixed_chunk = original.clone();

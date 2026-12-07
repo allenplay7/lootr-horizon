@@ -431,7 +431,11 @@ pub(super) fn portable_stack(item: &Tag) -> Result<Tag> {
     let name = patch.remove(&CUSTOM_NAME.into());
     let mut converted = match id.as_str() {
         ENCHANTED_BOOK => migrate_book_components(&patch)?,
-        super::map_refs::ITEM => super::map_refs::portable_patch(patch)?,
+        super::map_refs::ITEM => {
+            let (item, patch) = super::map_refs::portable_patch(patch)?;
+            stack.insert("id".into(), Tag::String(item.into()));
+            patch
+        }
         POTION => migrate_buried_treasure_potion(patch)?,
         SUSPICIOUS_STEW => migrate_shipwreck_stew(patch)?,
         DIAMOND_PICKAXE => migrate_pickaxe_components(&patch, 1561)?,

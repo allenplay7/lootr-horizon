@@ -418,7 +418,7 @@ fn stage_claims(world: &Path, output: &Path, mut out: impl Write) -> Result<bool
     if !audit_with(world, &mut out, Some(&mut staged))? {
         return Ok(false);
     }
-    if !map_refs::referenced_ids(staged.as_records())?.is_empty() {
+    if !map_refs::references(staged.as_records())?.is_empty() {
         writeln!(out, "BLOCKED filled maps require a verified world overlay").map_err(io_err)?;
         return Ok(false);
     }

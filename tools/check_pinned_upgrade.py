@@ -60,7 +60,7 @@ def timer_evidence(output, timed):
 
 def check(horizon, java_inputs, fixture_export=None, fixture_owners=None, fixture_timers=False,
           fixture_container="chest", fixture_table="simple_dungeon", fixture_entity_refusal=False,
-          fixture_filled_map=False):
+          fixture_filled_map=False, fixture_treasure_map=False):
     actual = run(["git", "rev-parse", "HEAD"], horizon, capture_output=True, text=True)
     if actual.stdout.strip() != REV:
         raise SystemExit("Horizon source must be at the repository's pinned revision")
@@ -118,7 +118,8 @@ def check(horizon, java_inputs, fixture_export=None, fixture_owners=None, fixtur
             world, pos = generate(java_inputs, root / "java-game-test", owners, fixture_timers,
                                   fixture_container, fixture_table,
                                   with_unclaimed_entity=fixture_entity_refusal,
-                                  with_filled_map=fixture_filled_map)
+                                  with_filled_map=fixture_filled_map,
+                                  with_treasure_map=fixture_treasure_map)
             checked = root / "checked-world"
             env.update(LOOTR_JAVA_FIXTURE=str(world), LOOTR_JAVA_FIXTURE_POS=pos,
                        LOOTR_FIXTURE_EMPTY=owners[0].hex, LOOTR_FIXTURE_STOCKED=owners[1].hex,
@@ -127,6 +128,7 @@ def check(horizon, java_inputs, fixture_export=None, fixture_owners=None, fixtur
                        LOOTR_FIXTURE_TIMERS="yes" if fixture_timers else "no",
                        LOOTR_FIXTURE_ENTITY_REFUSAL="yes" if fixture_entity_refusal else "no",
                        LOOTR_FIXTURE_FILLED_MAP="yes" if fixture_filled_map else "no",
+                       LOOTR_FIXTURE_TREASURE_MAP="yes" if fixture_treasure_map else "no",
                        LOOTR_FIXTURE_CONTAINER=fixture_container,
                        LOOTR_FIXTURE_TABLE=fixture_table)
             verified = subprocess.run(
@@ -154,7 +156,8 @@ def check(horizon, java_inputs, fixture_export=None, fixture_owners=None, fixtur
                     "offline_names": list(OFFLINE_NAMES) if fixture_owners is None else None,
                     "opener_controls": {OPENER_NAMES[0]: str(historic), OPENER_NAMES[1]: str(visual)},
                     "timers": timers,
-                    "filled_map_slot": 26 if fixture_filled_map else None,
+                    "filled_map_slot": 26 if fixture_filled_map or fixture_treasure_map else None,
+                    "buried_treasure_map": fixture_treasure_map,
                 }
                 if fixture_container == "chest":
                     manifest["lootr_chest"] = [x, y, z]
@@ -174,8 +177,11 @@ if __name__ == "__main__":
                         help="a new directory in which to retain the verified disposable Horizon world")
     parser.add_argument("--fixture-owners", type=UUID, nargs=2, metavar=("DEPLETED", "PICKAXE"),
                         help="two distinct disposable-test owner UUIDs, in that order")
-    parser.add_argument("--fixture-filled-map", action="store_true",
-                        help="write one plain filled map and its real Java map data")
+    maps = parser.add_mutually_exclusive_group()
+    maps.add_argument("--fixture-filled-map", action="store_true",
+                      help="write one plain filled map and its real Java map data")
+    maps.add_argument("--fixture-treasure-map", action="store_true",
+                      help="write one Red X buried-treasure map and its real Java map data")
     parser.add_argument("--fixture-timers", action="store_true",
                         help="add an upstream future refresh and a due decay to the fixture")
     parser.add_argument("--fixture-entity-refusal", action="store_true",
@@ -189,7 +195,7 @@ if __name__ == "__main__":
                         default="simple_dungeon", help="pending loot table and saved stack fixture")
     args = parser.parse_args()
     if (args.export_fixture or args.fixture_owners or args.fixture_timers or args.fixture_entity_refusal
-        or args.fixture_filled_map or args.fixture_container != "chest"
+        or args.fixture_filled_map or args.fixture_treasure_map or args.fixture_container != "chest"
         or args.fixture_table != "simple_dungeon") and not args.java_fixture_inputs:
         parser.error("fixture options require --java-fixture-inputs")
     if args.fixture_entity_refusal and args.export_fixture:
@@ -200,4 +206,4 @@ if __name__ == "__main__":
         parser.error("the fixture export directory already exists")
     check(args.horizon_source.resolve(strict=True), args.java_fixture_inputs,
           args.export_fixture, args.fixture_owners, args.fixture_timers, args.fixture_container,
-          args.fixture_table, args.fixture_entity_refusal, args.fixture_filled_map)
+          args.fixture_table, args.fixture_entity_refusal, args.fixture_filled_map, args.fixture_treasure_map)

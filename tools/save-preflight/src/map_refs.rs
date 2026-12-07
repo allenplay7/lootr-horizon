@@ -3,7 +3,7 @@ use super::{Result, VERSION, int, io_err, overlay_manifest::base_file, read_nbt}
 use flate2::read::MultiGzDecoder;
 use horizon_core::nbt::{Compound, Tag};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -22,6 +22,53 @@ fn valid_id(id: i32) -> bool {
 }
 
 pub(super) const ITEM: &str = "minecraft:filled_map";
+pub(super) const TREASURE: &str = "minecraft:buried_treasure_map";
+const TREASURE_NAME: &str = "filled_map.buried_treasure";
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Translation {
+    translate: String,
+}
+
+fn standard_treasure_name(patch: &Compound) -> bool {
+    let Some(Tag::String(raw)) = patch.get(&"minecraft:item_name".into()) else {
+        return false;
+    };
+    raw.to_string().is_ok_and(|json| {
+        json.len() <= 256
+            && serde_json::from_str::<Translation>(&json)
+                .is_ok_and(|name| name.translate == TREASURE_NAME)
+    })
+}
+
+fn red_x(decorations: Option<&Tag>) -> Result<[i32; 2]> {
+    let unsupported = "unsupported buried-treasure map decoration";
+    let Some(Tag::Compound(decorations)) = decorations else {
+        return Err(unsupported.into());
+    };
+    let Some(marker @ Tag::Compound(fields)) = decorations.get(&"+".into()) else {
+        return Err(unsupported.into());
+    };
+    if decorations.len() != 1
+        || fields.len() != 4
+        || !matches!(marker.get("type"), Some(Tag::String(id)) if id == &"minecraft:red_x".into())
+        || marker.get("rotation") != Some(&Tag::Float(180.0_f32.to_bits()))
+    {
+        return Err(unsupported.into());
+    }
+    let coord = |axis| match marker.get(axis) {
+        Some(Tag::Double(bits)) => {
+            let number = f64::from_bits(*bits);
+            if (-30_000_000.0..=30_000_000.0).contains(&number) && number.fract() == 0.0 {
+                return Ok(number as i32);
+            }
+            Err(unsupported)
+        }
+        _ => Err(unsupported),
+    };
+    Ok([coord("x")?, coord("z")?])
+}
 
 fn map_id(stack: &Tag) -> Result<i32> {
     let map_id = stack
@@ -33,17 +80,37 @@ fn map_id(stack: &Tag) -> Result<i32> {
     }
 }
 
-pub(super) fn portable_patch(patch: Compound) -> Result<Compound> {
-    if patch.len() != 1
-        || !matches!(patch.get(&"minecraft:map_id".into()), Some(Tag::Int(id)) if valid_id(*id))
-    {
+pub(super) fn portable_patch(mut patch: Compound) -> Result<(&'static str, Compound)> {
+    if !matches!(patch.get(&"minecraft:map_id".into()), Some(Tag::Int(id)) if valid_id(*id)) {
         return Err("unsupported filled-map components or map reference".into());
     }
-    Ok(patch)
+    if patch.len() == 1 {
+        return Ok((ITEM, patch));
+    }
+    if patch.len() != 3 || !standard_treasure_name(&patch) {
+        return Err("unsupported filled-map components or translated name".into());
+    }
+    red_x(patch.get(&"minecraft:map_decorations".into()))?;
+    // Match the pinned DataFixer: the dedicated item supplies its own name.
+    // Keep the marker and world ID without normalization.
+    patch.remove(&"minecraft:item_name".into());
+    Ok((TREASURE, patch))
 }
 
-pub(super) fn referenced_ids(records: &[Tag]) -> Result<BTreeSet<i32>> {
-    let mut ids = BTreeSet::new();
+#[derive(Default)]
+pub(super) struct References {
+    ids: BTreeSet<i32>,
+    targets: BTreeMap<i32, [i32; 2]>,
+}
+
+impl References {
+    pub(super) fn is_empty(&self) -> bool {
+        self.ids.is_empty()
+    }
+}
+
+pub(super) fn references(records: &[Tag]) -> Result<References> {
+    let mut refs = References::default();
     for record in records {
         let Some(Tag::Compound(data)) = record.get("block_entity") else {
             return Err("missing staged block entity".into());
@@ -56,16 +123,35 @@ pub(super) fn referenced_ids(records: &[Tag]) -> Result<BTreeSet<i32>> {
                 return Err("invalid staged private slots".into());
             };
             for item in slots.values() {
-                if matches!(item.get("id"), Some(Tag::String(id)) if id == &ITEM.into()) {
-                    ids.insert(map_id(item)?);
-                    if ids.len() > MAX_MAPS {
-                        return Err("too many map dependencies to verify".into());
+                let Some(Tag::String(id)) = item.get("id") else {
+                    continue;
+                };
+                let treasure = id == &TREASURE.into();
+                if !treasure && id != &ITEM.into() {
+                    continue;
+                }
+                let id = map_id(item)?;
+                refs.ids.insert(id);
+                if refs.ids.len() > MAX_MAPS {
+                    return Err("too many map dependencies to verify".into());
+                }
+                if treasure {
+                    let target = red_x(
+                        item.get("components")
+                            .and_then(|patch| patch.get("minecraft:map_decorations")),
+                    )?;
+                    if refs
+                        .targets
+                        .insert(id, target)
+                        .is_some_and(|before| before != target)
+                    {
+                        return Err("the same treasure map ID has conflicting targets".into());
                     }
                 }
             }
         }
     }
-    Ok(ids)
+    Ok(refs)
 }
 
 pub(super) fn parse_ids(raw: &str) -> Result<BTreeSet<i32>> {
@@ -203,18 +289,32 @@ fn snapshot(base: &Path, ids: &BTreeSet<i32>, java: bool) -> Result<Snapshot> {
 pub(super) fn verify_upgrade(
     source: &Path,
     base: &Path,
-    ids: BTreeSet<i32>,
+    refs: &References,
 ) -> Result<Option<Binding>> {
-    if ids.is_empty() {
+    if refs.is_empty() {
         return Ok(None);
     }
-    let java = snapshot(source, &ids, true)?;
-    let horizon = snapshot(base, &ids, false)?;
+    let java = snapshot(source, &refs.ids, true)?;
+    let horizon = snapshot(base, &refs.ids, false)?;
     if java.counter != horizon.counter || java.data != horizon.data {
         return Err("offline upgrade changed a referenced map or its allocation counter".into());
     }
+    for (id, data) in refs.ids.iter().zip(java.data.iter()) {
+        if let Some([x, z]) = refs.targets.get(id) {
+            // Buried treasure loot uses zoom level 1 and an Overworld
+            // position on the recorded map. Do not bind an unrelated pixel
+            // file just because its counter happens to cover the same ID.
+            if data.get("scale") != Some(&Tag::Byte(1))
+                || !matches!(data.get("dimension"), Some(Tag::String(dim)) if dim == &"minecraft:overworld".into())
+                || x.abs_diff(int(data, "xCenter")?) > 128
+                || z.abs_diff(int(data, "zCenter")?) > 128
+            {
+                return Err("buried-treasure marker is outside the supported map coverage".into());
+            }
+        }
+    }
     Ok(Some(Binding {
-        ids,
+        ids: refs.ids.clone(),
         hash: horizon.hash,
     }))
 }

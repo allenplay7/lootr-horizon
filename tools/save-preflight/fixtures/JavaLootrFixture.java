@@ -9,6 +9,8 @@ import net.minecraft.class_1294;
 import net.minecraft.class_1799;
 import net.minecraft.class_1802;
 import net.minecraft.class_1806;
+import net.minecraft.class_21;
+import net.minecraft.class_22;
 import net.minecraft.class_1844;
 import net.minecraft.class_1847;
 import net.minecraft.class_1890;
@@ -121,12 +123,18 @@ public final class JavaLootrFixture implements FabricGameTest {
             enchantments.method_57547(efficiency, 3);
             class_1890.method_57530(book, enchantments.method_57549().method_58449(false));
             inventory.method_5447(9, book);
-            if (Boolean.getBoolean("lootr.fixture.filled_map")) {
+            var treasureMap = Boolean.getBoolean("lootr.fixture.treasure_map");
+            if (treasureMap || Boolean.getBoolean("lootr.fixture.filled_map")) {
                 var world = test.method_35943();
-                var map = class_1806.method_8005(world, 192, -64, (byte) 1, true, false);
+                var map = class_1806.method_8005(world, 96, -160, (byte) 1, true, treasureMap);
                 var mapData = class_1806.method_8001(map, world);
                 if (mapData == null) throw new IllegalStateException("vanilla failed to create map data");
                 mapData.method_32370(72, 5, (byte) 31);
+                if (treasureMap) {
+                    // Same decoration and name as vanilla's buried-treasure loot function.
+                    class_22.method_110(map, new class_2338(96, 64, -160), "+", class_21.field_110);
+                    map.method_57379(class_9334.field_50239, class_2561.method_43471("filled_map.buried_treasure"));
+                }
                 inventory.method_5447(26, map);
             }
             for (int i = 0; i < extras.length; i++) {

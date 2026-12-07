@@ -1292,7 +1292,7 @@ fn pinned_offline_datafix_then_lootr_overlay() {
     let source = staging_world(
         vec![
             inventory(11, None),
-            inventory(22, Some(vec![item(7), plain_map(17)])),
+            inventory(22, Some(vec![item(7), treasure_map(17, 192.0, -64.0)])),
         ],
         holder.clone(),
     );
@@ -1382,6 +1382,10 @@ fn pinned_offline_datafix_then_lootr_overlay() {
             "minecraft:map_id"
         ),
         Ok(17)
+    );
+    assert_eq!(
+        string(two.get("12").unwrap(), "id"),
+        Ok("minecraft:buried_treasure_map".into())
     );
     assert_eq!(overlay_manifest::verify(&upgraded.0, &output), Ok(1));
     assert_eq!(
@@ -1718,6 +1722,111 @@ fn plain_map(id: i32) -> Tag {
             Tag::compound([("minecraft:map_id", Tag::Int(id))]),
         ),
     ])
+}
+
+fn treasure_decoration(x: f64, z: f64) -> Tag {
+    Tag::compound([(
+        "+",
+        Tag::compound([
+            ("type", text("minecraft:red_x")),
+            ("x", Tag::Double(x.to_bits())),
+            ("z", Tag::Double(z.to_bits())),
+            ("rotation", Tag::Float(180.0_f32.to_bits())),
+        ]),
+    )])
+}
+
+fn treasure_map(id: i32, x: f64, z: f64) -> Tag {
+    let mut item = plain_map(id);
+    let Some(Tag::Compound(patch)) = item.get_mut("components") else {
+        unreachable!()
+    };
+    patch.insert(
+        "minecraft:map_decorations".into(),
+        treasure_decoration(x, z),
+    );
+    patch.insert(
+        "minecraft:item_name".into(),
+        text(r#"{"translate":"filled_map.buried_treasure"}"#),
+    );
+    item
+}
+
+#[test]
+fn treasure_map_only_translates_the_verified_vanilla_red_x_and_name() {
+    let item = treasure_map(17, 192.0, -64.0);
+    let converted = stage::portable_stack(&item).unwrap();
+    assert_eq!(
+        string(&converted, "id"),
+        Ok("minecraft:buried_treasure_map".into())
+    );
+    let comps = converted.get("components").unwrap();
+    assert_eq!(
+        comps.get("minecraft:map_decorations"),
+        Some(&treasure_decoration(192.0, -64.0))
+    );
+    assert_eq!(int(comps, "minecraft:map_id"), Ok(17));
+    assert!(comps.get("minecraft:item_name").is_none());
+    for name in [
+        r#"{"translate":"filled_map.buried_treasure","color":"red"}"#,
+        r#"{"translate":"filled_map.mansion"}"#,
+        r#"{"translate":"filled_map.buried_treasure","translate":"filled_map.buried_treasure"}"#,
+    ] {
+        let mut bad = item.clone();
+        let Some(Tag::Compound(patch)) = bad.get_mut("components") else {
+            unreachable!()
+        };
+        patch.insert("minecraft:item_name".into(), text(name));
+        assert!(stage::portable_stack(&bad).is_err());
+    }
+    for x in [f64::NAN, f64::INFINITY, 192.5, 30_000_001.0] {
+        assert!(stage::portable_stack(&treasure_map(17, x, -64.0)).is_err());
+    }
+    let mut bad = item;
+    let marker = bad
+        .get_mut("components")
+        .unwrap()
+        .get_mut("minecraft:map_decorations")
+        .unwrap()
+        .get_mut("+")
+        .unwrap();
+    *marker.get_mut("type").unwrap() = text("minecraft:mansion");
+    assert!(stage::portable_stack(&bad).is_err());
+}
+
+#[test]
+fn treasure_map_refuses_mismatched_coverage_before_writing_an_overlay() {
+    let holder = block("lootr:lootr_chest", ID, SEED);
+    let source = staging_world(
+        vec![
+            inventory(11, None),
+            inventory(22, Some(vec![treasure_map(17, 512.0, -64.0)])),
+        ],
+        holder.clone(),
+    );
+    let destination = upgraded_world(vec![holder], 1230);
+    copy_java_sidecars(&source.0, &destination.0);
+    let ver = horizon_core::version::DATA_VERSION;
+    gzip(&source.0.join("data/map_17.dat"), map_data(VERSION, 31));
+    gzip(
+        &source.0.join("data/idcounts.dat"),
+        map_counter(VERSION, 19),
+    );
+    gzip(
+        &destination.0.join("data/minecraft/maps/17.dat"),
+        map_data(ver, 31),
+    );
+    gzip(
+        &destination.0.join("data/minecraft/maps/last_id.dat"),
+        map_counter(ver, 19),
+    );
+    let output = Scratch::new();
+    let overlay = output.0.join("refused");
+    let bundle = output.0.join("refused.lootr-stage");
+    assert!(!stage_claims(&source.0, &bundle, io::sink()).unwrap());
+    let err = build_region_overlay(&source.0, &destination.0, &overlay, io::sink()).unwrap_err();
+    assert!(err.contains("outside the supported map coverage"), "{err}");
+    assert!(!bundle.exists() && !overlay.exists());
 }
 
 fn map_data(version: i32, color: u8) -> Tag {
@@ -2246,6 +2355,11 @@ fn pinned_offline_datafix_checks_portable_item_shapes() {
         "plain_filled_map".into(),
         stage::portable_stack(&plain_map(17)).unwrap(),
     );
+    let Tag::Compound(mut old_treasure) = treasure_map(17, 192.0, -64.0) else {
+        unreachable!()
+    };
+    old_treasure.remove(&"Slot".into());
+    samples.insert("red_x_buried_treasure".into(), Tag::Compound(old_treasure));
     samples.insert("buried_treasure_potion".into(), water_breathing_potion(1));
     samples.insert(
         "shipwreck_stew_poison".into(),
@@ -2511,11 +2625,9 @@ fn upstream_java_gametest_then_lootr_overlay() {
         }
         _ => panic!("fixture generator must set a supported loot table"),
     };
-    let with_map = match std::env::var("LOOTR_FIXTURE_FILLED_MAP").as_deref() {
-        Ok("yes") => true,
-        Ok("no") | Err(_) => false,
-        _ => panic!("fixture generator must set a valid map mode"),
-    };
+    let with_treasure_map = std::env::var("LOOTR_FIXTURE_TREASURE_MAP").as_deref() == Ok("yes");
+    let with_map =
+        with_treasure_map || std::env::var("LOOTR_FIXTURE_FILLED_MAP").as_deref() == Ok("yes");
     let with_timers = match std::env::var("LOOTR_FIXTURE_TIMERS").as_deref() {
         Ok("yes") => true,
         Ok("no") => false,
@@ -2892,7 +3004,20 @@ fn upstream_java_gametest_then_lootr_overlay() {
     if with_map {
         let map = items.get(&"26".into()).expect("stocked map slot");
         let id = int(map.get("components").unwrap(), "minecraft:map_id").unwrap();
-        assert_eq!(string(map, "id"), Ok("minecraft:filled_map".into()));
+        let expected_item = if with_treasure_map {
+            "minecraft:buried_treasure_map"
+        } else {
+            "minecraft:filled_map"
+        };
+        assert_eq!(string(map, "id"), Ok(expected_item.into()));
+        if with_treasure_map {
+            let patch = map.get("components").unwrap();
+            assert_eq!(
+                patch.get("minecraft:map_decorations"),
+                Some(&treasure_decoration(96.0, -160.0))
+            );
+            assert!(patch.get("minecraft:item_name").is_none());
+        }
         assert_eq!(int(map, "count"), Ok(1));
         let source_path = PathBuf::from(format!("data/map_{id}.dat"));
         let base_path = PathBuf::from(format!("data/minecraft/maps/{id}.dat"));

@@ -110,11 +110,17 @@ them. Undamaged fishing rods can likewise preserve one compatible vanilla
 multiple enchantments and other custom rod components are refused.
 
 Inert staging still refuses filled maps because it does not bind world data.
-The region overlay described below supports one plain filled map per stack,
-with only a real map ID and an optional literal name. Decorated exploration
-maps, banner or frame markers, custom dimensions and unsupported map fields
-still refuse the entire export. They are never reduced to blank maps or
-dropped from a claim.
+The region overlay described below supports one map per stack. A plain
+filled map may have only a real map ID and an optional literal name.
+The standard 1.21.1 buried-treasure map may additionally have its exact
+translated item name and one vanilla Red X. The overlay preserves the map
+ID and marker and binds them to the original zoom-1 Overworld pixels and
+allocator. It converts the item to `minecraft:buried_treasure_map`, whose
+built-in name replaces the legacy translation. Other exploration maps,
+custom decorations or styled names, banner or frame markers, and unsupported
+map fields still refuse the entire export. They are not reduced to blank
+maps or dropped from a claim.
+
 Supported stacks can also keep a plain anvil name in the Java
 `minecraft:custom_name` component. The same literal-only validation as the
 container title applies. Styled or translated names and unknown components
@@ -163,7 +169,7 @@ Likewise, the destination clock and its fingerprint come from the same
 the touched input regions, `level.dat`, and both Java Lootr sidecar trees
 and refuses if they changed.
 
-For plain filled maps it also verifies the referenced 128×128 pixel data,
+For supported filled maps it also verifies the referenced 128×128 pixel data,
 map centers, scale and supported flags against both stopped inputs. It
 requires the same allocation counter in both, covering every referenced
 ID. It does not allocate IDs or remap a map onto another world's pixels.
@@ -435,8 +441,12 @@ server's real map allocation and persistence API. Lootr stores it in slot
 26 of the stocked owner's private claim. The fixture writes one known
 test pixel and requires the pinned upgrade and overlay to keep its ID,
 pixel data and last-allocated ID. The optional `filled_map_slot` manifest
-field identifies the seeded slot. This is not the Java `custom-map`
-operator job or a test of exploration map generation.
+field identifies the seeded slot. Use `--fixture-treasure-map` instead to include the Red X and translated
+buried-treasure name that Java adds to a shipwreck or ocean-ruin map. The
+Java fixture saves the decoration through the vanilla map API. The pinned
+offline tests require both the new item ID and the original target and
+pixels. This is not the Java `custom-map` operator job or a test of
+structure location and generation.
 
 ### Hand the checked fixture to two Horizon players
 
@@ -515,7 +525,9 @@ rod. The other player must still see the same one remaining shared ingot
 in the ordinary chest.
 
 For a filled-map export, also check slot 26 on the stocked owner's menu
-before and after the first restart. The depleted owner must never see it.
+before and after the first restart. The depleted owner must never see it. For the
+treasure variant also check the built-in buried-treasure name and that the
+whole Red X renders at the expected position before and after each restart.
 Have the stocked owner take and hold the map, compare its ID and saved
 pixels, and repeat after the second restart. Both private menus must stay
 empty after withdrawal and no loose map should appear. In a separate

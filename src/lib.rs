@@ -1397,6 +1397,20 @@ impl Hooks for Lootr {
         Flow::Cancel
     }
 
+    fn container_opened(
+        &self,
+        _: &mut dyn ServerHost,
+        event: &mut api::ContainerOpenedEvent<'_>,
+    ) -> Flow {
+        // Menus for a vehicle or villager have no block target, so no
+        // right_click_block will retire the previous queued interaction.
+        // Do not replace this newer menu, or turn the old click into a claim.
+        if !event.cancelled {
+            self.pending.lock().unwrap().remove(&event.player);
+        }
+        Flow::Continue
+    }
+
     fn level_tick_post(&self, host: HostSide<'_>, event: &mut api::LevelTickPostEvent) {
         let HostSide::Server(host) = host else {
             return;
@@ -3736,6 +3750,43 @@ mod trapped_redstone_tests {
         // Equal coordinates in a different dimension are not the same target.
         lootr.supersede_pending_open(2, nether_chest.level, POS);
         assert!(lootr.pending.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_positionless_vanilla_menu_discards_only_that_players_deferred_open() {
+        let mut host = FakeHost::new();
+        let chest = container(&mut host, POS);
+        let lootr = Lootr::default();
+        lootr
+            .pending
+            .lock()
+            .unwrap()
+            .extend([(1, (chest, 42)), (2, (chest, 43))]);
+
+        let mut event = api::ContainerOpenedEvent {
+            player: 1,
+            name: "CartViewer",
+            kind: "minecraft:generic_9x3",
+            pos: None,
+            cancelled: true,
+        };
+        assert!(matches!(
+            lootr.container_opened(&mut host, &mut event),
+            Flow::Continue
+        ));
+        assert!(event.cancelled);
+        assert_eq!(lootr.pending.lock().unwrap().get(&1), Some(&(chest, 42)));
+
+        event.cancelled = false;
+        assert!(matches!(
+            lootr.container_opened(&mut host, &mut event),
+            Flow::Continue
+        ));
+        assert!(!event.cancelled);
+        assert_eq!(
+            *lootr.pending.lock().unwrap(),
+            HashMap::from([(2, (chest, 43))])
+        );
     }
 
     #[test]

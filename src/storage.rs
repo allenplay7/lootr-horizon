@@ -233,29 +233,48 @@ fn portable_saved_stack(stack: &Compound) -> bool {
     (1..=i64::from(u32::MAX)).contains(&count)
 }
 
-// A menu withdrawal replaces the stored inventory with its known slots.
+/// Redacted categories for operator inspection. Never include a slot,
+/// item ID, component, owner key or count in command feedback.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SavedClaimError {
+    Missing,
+    OwnerKey,
+    Inventory,
+    Slots,
+    StackFormat,
+    ItemRegistry,
+    ItemDecode,
+}
+
 // Refuse an ambiguous layout instead of treating unrecognized keys as empty.
-fn saved_slots(data: &Compound, player: u128) -> Result<[Option<&Compound>; SLOTS], ()> {
+fn saved_slots(
+    data: &Compound,
+    player: u128,
+) -> Result<[Option<&Compound>; SLOTS], SavedClaimError> {
     let key = player_key(player);
     if has_owner_alias(data, &key) {
-        return Err(());
+        return Err(SavedClaimError::OwnerKey);
     }
-    let Some(Tag::Compound(inventory)) = data.get(&key.as_str().into()) else {
-        return Err(());
+    let inventory = match data.get(&key.as_str().into()) {
+        Some(Tag::Compound(inventory)) => inventory,
+        Some(_) => return Err(SavedClaimError::Inventory),
+        None => return Err(SavedClaimError::Missing),
     };
     if inventory.len() > SLOTS {
-        return Err(());
+        return Err(SavedClaimError::Slots);
     }
     let mut slots = [None; SLOTS];
     for (key, value) in inventory {
-        let Some(index) = slot_index(&key.to_string().map_err(|_| ())?) else {
-            return Err(());
-        };
+        let index = key
+            .to_string()
+            .ok()
+            .and_then(|key| slot_index(&key))
+            .ok_or(SavedClaimError::Slots)?;
         let Tag::Compound(stack) = value else {
-            return Err(());
+            return Err(SavedClaimError::StackFormat);
         };
         if !portable_saved_stack(stack) {
-            return Err(());
+            return Err(SavedClaimError::StackFormat);
         }
         slots[index] = Some(stack);
     }
@@ -263,7 +282,33 @@ fn saved_slots(data: &Compound, player: u128) -> Result<[Option<&Compound>; SLOT
 }
 
 pub fn validate_inventory_layout(data: &Compound, player: u128) -> Result<(), ()> {
-    saved_slots(data, player).map(|_| ())
+    saved_slots(data, player).map(|_| ()).map_err(|_| ())
+}
+
+/// Apply the same format and item decode checks as the private menu, using
+/// only a snapshot. A usable depleted claim is indistinguishable from a
+/// usable stocked claim in the report.
+pub(crate) fn inspect_inventory(
+    host: &dyn Host,
+    data: &Compound,
+    player: u128,
+) -> Result<(), SavedClaimError> {
+    for stack in saved_slots(data, player)?.into_iter().flatten() {
+        if ItemStack::from_nbt(host, stack).is_some() {
+            continue;
+        }
+        let Some(Tag::String(id)) = stack.get(&"id".into()) else {
+            return Err(SavedClaimError::StackFormat);
+        };
+        let id = id.to_string().map_err(|_| SavedClaimError::StackFormat)?;
+        let id = Identifier::parse(&id).map_err(|_| SavedClaimError::StackFormat)?;
+        return Err(if host.item_key(&id).is_none() {
+            SavedClaimError::ItemRegistry
+        } else {
+            SavedClaimError::ItemDecode
+        });
+    }
+    Ok(())
 }
 
 pub fn clear_inventories(data: &mut Compound) {
@@ -282,7 +327,8 @@ pub fn read_inventory(
     data: &Compound,
     player: u128,
 ) -> Result<Vec<Option<ItemStack>>, ()> {
-    saved_slots(data, player)?
+    saved_slots(data, player)
+        .map_err(|_| ())?
         .into_iter()
         .map(|stack| match stack {
             Some(stack) => ItemStack::from_nbt(host, stack).map(Some).ok_or(()),
@@ -306,7 +352,8 @@ pub fn withdraw_slot(
     if taken == 0 {
         return Err(());
     }
-    let saved = saved_slots(data, player)?
+    let saved = saved_slots(data, player)
+        .map_err(|_| ())?
         .get(slot)
         .copied()
         .flatten()

@@ -257,3 +257,39 @@ Use a fresh disposable LAN world and two distinct player identities. Use the cus
 4. Reset one synthetic UUID with `reset-uuid` and confirm it disappears from the listing, with no change to either real fixture player. A pending vanilla chest must not convert or roll when targeted by `openers`.
 
 This is a list of currently saved claims, including unopened rolls saved when a menu could not be opened. It does not expose the Java implementation's historical opener set or use a profile cache. Results reflect the save when each page is requested. Concurrent resets or refreshes can change later pages.
+
+
+## Diagnose one unreadable private claim without opening it
+
+Run this on a disposable copy of the two-player fixture, with timers
+disabled. Leave one player's private stack stocked, withdraw the other
+player's one stack, and keep a nearby ordinary barrel stocked with one
+shared diamond. Use the same UUIDs after a full host restart.
+
+1. Both usable claims should give the same positive `inspect-claim` result,
+   even though only one contains items. A third, unused UUID should give
+   the same no-claim result as before. Guests at permission levels 0 and
+   1 must not be able to get any of these results.
+2. In separate copies, use the
+   [saved-data guards fixture](QA-PRIVATE-OVERFLOW.md#refuse-an-unrecognized-slot-without-changing-the-save)
+   to test a non-inventory owner record, an unsupported slot key, a missing
+   stack count, and a mixed-case owner alias. The operator should receive
+   only the matching category. Do not include any item IDs or counts,
+   offending keys, or component data in the result. The other owner's
+   result and usable inventory must stay unchanged.
+3. Store a syntactically valid item ID from an absent test namespace in
+   an otherwise valid private stack. The operator should see a
+   missing-registry category, not the item's ID or a no-claim result.
+   In another copy, use a registered item with invalid negative damage
+   in its component patch to get a separate decoder refusal. Compare
+   the exact saved claims, seed and current menus before and after
+   each inspection. No claim should open, mutate, or roll.
+4. Restart each test copy and repeat the inspections before repairing
+   only the synthetic damage. The repaired stocked claim should give
+   its original stack one time. The already-depleted claim must stay
+   empty and the ordinary barrel must still have its shared diamond.
+   Check exact player totals and no loose items.
+
+This is a diagnosis, not a repair command or a way to access another
+player's inventory. It applies the same saved layout and item decoder
+checks as a private menu without creating one.

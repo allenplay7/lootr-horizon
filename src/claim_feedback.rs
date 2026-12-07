@@ -9,10 +9,12 @@ use std::sync::{
     atomic::{AtomicU8, Ordering},
 };
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Cue {
     FirstClaim,
     Unopened,
+    Refresh,
+    Decay,
 }
 
 impl Cue {
@@ -20,6 +22,8 @@ impl Cue {
         match self {
             Self::FirstClaim => "lootr:first_claim",
             Self::Unopened => "lootr:unopened",
+            Self::Refresh => "lootr:refresh_hint",
+            Self::Decay => "lootr:decay_hint",
         }
     }
 
@@ -27,6 +31,8 @@ impl Cue {
         match self {
             Self::FirstClaim => "first-claim",
             Self::Unopened => "unopened",
+            Self::Refresh => "refresh-hint",
+            Self::Decay => "decay-hint",
         }
     }
 
@@ -34,13 +40,15 @@ impl Cue {
         match self {
             Self::FirstClaim => 1,
             Self::Unopened => 2,
+            Self::Refresh => 4,
+            Self::Decay => 8,
         }
     }
 }
 const MAX_DIMENSION_BYTES: usize = 128;
 const OFFSETS: [[f64; 2]; 4] = [[0.25, 0.25], [0.25, 0.75], [0.75, 0.25], [0.75, 0.75]];
 const CONFIG_FILE: &str = "lootr-client.conf";
-const DEFAULT_CONFIG: &str = "first_claim_particles = true\nunopened_particles = true\n";
+const DEFAULT_CONFIG: &str = "first_claim_particles = true\nunopened_particles = true\nrefresh_particles = true\ndecay_particles = true\n";
 
 pub(crate) fn config() -> Config {
     Config::new("lootr", ConfigKind::Client, DEFAULT_CONFIG).file(CONFIG_FILE)
@@ -89,6 +97,8 @@ fn parse_particles(text: &str) -> Option<u8> {
         let bit = match key.trim() {
             "first_claim_particles" => Cue::FirstClaim.bit(),
             "unopened_particles" => Cue::Unopened.bit(),
+            "refresh_particles" => Cue::Refresh.bit(),
+            "decay_particles" => Cue::Decay.bit(),
             _ => return None,
         };
         if seen & bit != 0 {
@@ -149,9 +159,11 @@ pub(crate) fn register(
     for (cue, particle) in [
         (Cue::FirstClaim, "minecraft:happy_villager"),
         (Cue::Unopened, "minecraft:enchant"),
+        (Cue::Refresh, "minecraft:happy_villager"),
+        (Cue::Decay, "minecraft:smoke"),
     ] {
         let spark = registrar.particle_key(particle);
-        // Older clients may decline either channel. Neither side replies on it.
+        // Older clients may decline any channel. Neither side replies on it.
         registrar
             .payload_handlers()
             .registrar("1")
@@ -219,12 +231,12 @@ impl IPayloadHandler for Receiver {
         }
         // An ambient pulse is only cosmetic. If the locally loaded block
         // was removed or replaced during packet transit, discard the pulse.
-        if self.cue == Cue::Unopened && !crate::ambient::is_holder(host, dimension, pos) {
+        if self.cue != Cue::FirstClaim && !crate::ambient::is_holder(host, dimension, pos) {
             return Ok(());
         }
         let [x, y, z] = pos.map(f64::from);
         let options = ParticleOptions::simple(self.spark);
-        let offsets: &[[f64; 2]] = if self.cue == Cue::Unopened {
+        let offsets: &[[f64; 2]] = if self.cue != Cue::FirstClaim {
             &[[0.5, 0.5]]
         } else {
             &OFFSETS
@@ -253,6 +265,8 @@ impl IPayloadHandler for Receiver {
                 let path = crate::api::ConfigPath::new(match self.cue {
                     Cue::FirstClaim => "qa-first-claim-cues.txt",
                     Cue::Unopened => "qa-unopened-cues.txt",
+                    Cue::Refresh => "qa-refresh-hint-cues.txt",
+                    Cue::Decay => "qa-decay-hint-cues.txt",
                 })
                 .unwrap();
                 let files = host.data_files();
@@ -321,6 +335,26 @@ mod tests {
         assert!(settings.visible_cue(Cue::Unopened, &cue.0).is_some());
         assert_eq!(Cue::FirstClaim.channel(), "lootr:first_claim");
         assert_eq!(Cue::Unopened.channel(), "lootr:unopened");
+    }
+
+    #[test]
+    fn timer_particle_preferences_do_not_change_existing_channels_or_each_other() {
+        let settings = ClientCueSettings::default();
+        let packet = encode("minecraft:overworld", [7, 68, -2]).unwrap();
+        settings.apply_text("refresh_particles = false\ndecay_particles = true", true);
+        assert!(settings.visible_cue(Cue::Refresh, &packet.0).is_none());
+        assert!(settings.visible_cue(Cue::Decay, &packet.0).is_some());
+        assert!(settings.visible_cue(Cue::FirstClaim, &packet.0).is_some());
+        assert!(settings.visible_cue(Cue::Unopened, &packet.0).is_some());
+        settings.apply_text("refresh_particles = true\ndecay_particles = false", false);
+        assert!(settings.visible_cue(Cue::Refresh, &packet.0).is_some());
+        assert!(settings.visible_cue(Cue::Decay, &packet.0).is_none());
+        settings.apply_text("refresh_particles = true\ndecay_particles = unknown", false);
+        assert!(settings.visible_cue(Cue::Refresh, &packet.0).is_some());
+        assert!(settings.visible_cue(Cue::Decay, &packet.0).is_none());
+        assert_eq!(Cue::FirstClaim.channel(), "lootr:first_claim");
+        assert_eq!(Cue::Unopened.channel(), "lootr:unopened");
+        assert_ne!(Cue::Refresh.channel(), Cue::Decay.channel());
     }
 
     #[test]

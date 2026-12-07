@@ -288,7 +288,7 @@ impl api::BlockEntityPart for TimerPart {
         let settings = self.settings.lock().unwrap().clone();
         let power_changed = settings.sync_comparator_power(&mut event.entity.nbt);
         let visit = settings.visit(&mut event.entity.nbt, now, false);
-        if settings.ambient_unopened_particles
+        if settings.ambient_policy().enabled()
             && !matches!(visit, Visit::Decayed)
             && let Some(entity) = host.block_entity_identity(level, event.pos)
         {
@@ -895,8 +895,8 @@ impl Hooks for Lootr {
                 self.open_for(host, player, container);
             }
         }
-        let ambient_enabled = self.settings.lock().unwrap().ambient_unopened_particles;
-        self.ambient.flush(host, level, tick, ambient_enabled);
+        let ambient_policy = self.settings.lock().unwrap().ambient_policy();
+        self.ambient.flush(host, level, tick, ambient_policy);
         container_sounds::flush(host, &self.sounds, level);
     }
 

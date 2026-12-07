@@ -75,6 +75,8 @@ On a compatible client, a first new personal claim can show a small burst of par
 
 A server can opt in to sparse, owner-only hints with `ambient_unopened_particles = true` in the server config. The cue marks a nearby Lootr container with no saved claim for **that viewer**. It is off by default on the server. Each client can independently mute it with `unopened_particles = false` in `config/lootr-client.conf`. The optional pulse has no items or other players' state and does not affect first-claim sparks, ordinary storage or loot. This is a short-range hint, not Java's frustum-based particle field or player-specific textures.
 
+Set `ambient_timer_particles = true` on the server to show nearby hints for active timers. Refresh is visible only to a viewer with their own saved, nonpending claim. Decay marks the container's shared deadline for nearby viewers and conveys no claim information. When both hints apply at the same container, the earlier timer wins and decay wins ties. A disabled or expired timer does not emit a hint. Each client can mute `refresh_particles` and `decay_particles` independently. These are visual cues only, not changes to timers or to existing action-bar notices.
+
 Set `power_comparators = false` to make converted-container comparators output 0. When Horizon reloads the setting, converted containers notify nearby comparators on their next block-entity tick. Containers outside ticking range catch up when they resume ticking.
 
 ## Conversion filters

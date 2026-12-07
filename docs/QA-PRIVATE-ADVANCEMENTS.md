@@ -400,5 +400,49 @@ The port samples loaded holders roughly once per four seconds, considers
 at most 64 candidates at a time, and selects at most one nearby target
 per viewer per sampled tick. It does not send another player's claim
 status, synchronize inventory NBT, or persist a visual flag. This does
-not reproduce upstream frustum culling, refreshing/decay particles or
-viewer-specific skins.
+not reproduce upstream frustum culling or viewer-specific skins.
+
+
+## Verify refresh and decay hints without exposing claims
+
+Run on the pinned Windows host in two disposable copies of the one-emerald
+LAN fixture. Use two Survival players and one ordinary barrel with exactly
+one shared diamond. For diagnostic receipts run both clients in game-test
+mode. The new receipts are `Lootr refresh-hint cue` and `Lootr decay-hint
+cue`, with separate `qa-refresh-hint-cues.txt` and
+`qa-decay-hint-cues.txt` files on WebAssembly. Count fresh receipts, not
+old lines from a prior process.
+
+1. Leave the guest unclaimed and have the host take their one emerald
+   while both timers are disabled. Close the menu. Set
+   `refresh_ticks = 2400`, keep decay and unopened hints off, and schedule
+   refresh once as operator. With the timer-hint option still off, neither
+   viewer should see a refresh cue. Enable `ambient_timer_particles` and
+   wait at least one 80-tick sampling cycle. The host sees the refresh
+   cue, and the guest sees none. Neither viewer gets an item from the cue.
+2. Stop and restart the whole host before the deadline. Both viewers return
+   with the same identities. Confirm the signed seed, original deadline
+   and spent/unclaimed split, then repeat the visibility check with
+   `refresh_particles = false` on only the host's client. No refresh
+   pulses are rendered on that client until it is re-enabled. Advance
+   past the actual expiry and verify there are no stale refresh pulses.
+   When each player next opens, each gets one fresh private emerald.
+   Neither can withdraw twice from the new claim.
+3. Use the other disposable copy before any refresh expires. Enable decay,
+   schedule it later than the refresh deadline, and keep both players
+   in range. The host gets the earlier refresh cue and the unclaimed guest
+   gets the shared decay cue. Schedule a fresh decay earlier than refresh
+   (or at the same tick). Each viewer now receives the decay cue. Mute
+   only the guest's `decay_particles` and check that the host still sees
+   it. In a separate saved copy, set decay duration to zero with its old
+   deadline still saved. That inactive deadline must not emit a cue or
+   hide the host's future refresh cue.
+4. With decay enabled again, let the selected holder expire. Once
+   removed, it must no longer render a timer pulse, even if a packet was
+   in flight. Check the ordinary barrel's one shared diamond, exact
+   withdrawn emerald counts, and no extra drops before and after a
+   process restart.
+
+Each viewer receives at most one position-only hint per eligible sample. The separate visual channels are optional,
+never broadcast another player's claim, and do not modify timers,
+advancement credit, private inventory or ordinary behavior.

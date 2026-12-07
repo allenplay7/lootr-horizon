@@ -93,6 +93,21 @@ pub(crate) fn unclaimed_for_cue(data: &Compound, player: u128) -> bool {
             .any(|key| claim_owner(&key.to_string_lossy()) == Some(player))
 }
 
+/// A refresh cue is only for a viewer with a current claim. Pending
+/// rolls, malformed records and owner aliases do not prove a real opening.
+pub(crate) fn claimed_for_cue(data: &Compound, player: u128) -> bool {
+    let key = player_key(player);
+    matches!(data.get(&key.as_str().into()), Some(Tag::Compound(_)))
+        && matches!(
+            data.get(&opened_key(player).as_str().into()),
+            None | Some(&OPEN_ACCOUNTED)
+        )
+        && !data.keys().any(|entry| {
+            let name = entry.to_string_lossy();
+            name != key && claim_owner(&name) == Some(player)
+        })
+}
+
 fn opened_key(player: u128) -> String {
     format!("{OPENED_PREFIX}{player:032x}")
 }

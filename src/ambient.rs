@@ -1,11 +1,49 @@
 //! Sparse opt-in hints sourced from loaded holders, with no public claim data.
 use crate::api::{Compound, Host, LevelRef, ServerHost};
+use crate::claim_feedback::Cue;
 use crate::{BARREL, CHEST, Container, SHULKER, TRAPPED_CHEST, claim_feedback, lifecycle, storage};
 use std::sync::Mutex;
 
 const INTERVAL: i64 = 20;
 const GROUPS: i64 = 4;
 const MAX_CANDIDATES: usize = 64;
+
+#[derive(Clone, Copy)]
+pub(crate) struct Policy {
+    pub unopened: bool,
+    pub timers: bool,
+    pub refresh_enabled: bool,
+    pub decay_enabled: bool,
+}
+
+impl Policy {
+    pub(crate) fn enabled(self) -> bool {
+        self.unopened || (self.timers && (self.refresh_enabled || self.decay_enabled))
+    }
+
+    fn for_viewer(self, data: &Compound, player: u128, now: i64) -> Option<Cue> {
+        let (refresh, decay) = lifecycle::deadlines(data);
+        // A retained holder with an enabled but overdue decay is no longer
+        // shown as a fresh lot or a running timer. Disabled saved deadlines
+        // are inert and should not mask an otherwise valid visual cue.
+        if self.decay_enabled && decay.is_some_and(|at| at <= now) {
+            return None;
+        }
+        if self.timers {
+            let decay = decay.filter(|&at| self.decay_enabled && at > now);
+            let refresh = refresh.filter(|&at| {
+                self.refresh_enabled && at > now && storage::claimed_for_cue(data, player)
+            });
+            match (decay, refresh) {
+                (Some(d), Some(r)) if r < d => return Some(Cue::Refresh),
+                (Some(_), _) => return Some(Cue::Decay),
+                (None, Some(_)) => return Some(Cue::Refresh),
+                (None, None) => {}
+            }
+        }
+        (self.unopened && storage::unclaimed_for_cue(data, player)).then_some(Cue::Unopened)
+    }
+}
 
 #[derive(Default)]
 pub(crate) struct Queue(Mutex<Vec<(Container, i64)>>);
@@ -48,10 +86,10 @@ impl Queue {
         host: &mut dyn ServerHost,
         level: LevelRef,
         now: i64,
-        enabled: bool,
+        policy: Policy,
     ) {
         let holders = self.drain(level, now);
-        if !enabled || holders.is_empty() {
+        if !policy.enabled() || holders.is_empty() {
             return;
         }
         let Some(players) = level.online_players(host) else {
@@ -74,22 +112,13 @@ impl Queue {
             .filter_map(|holder| {
                 let data = holder.entity.data(host)?;
                 storage::table(&data, storage::TABLE)?;
-                if lifecycle::deadlines(&data).1.is_some_and(|at| at <= now) {
-                    return None;
-                }
                 Some((holder.pos, data))
             })
             .collect();
 
         for (player, at) in players {
-            if let Some(pos) = select(&candidates, player.uuid(), at) {
-                claim_feedback::send_cue(
-                    host,
-                    player,
-                    level.dimension_id(),
-                    pos,
-                    claim_feedback::Cue::Unopened,
-                );
+            if let Some((pos, cue)) = select(&candidates, player.uuid(), at, now, policy) {
+                claim_feedback::send_cue(host, player, level.dimension_id(), pos, cue);
             }
         }
     }
@@ -106,22 +135,27 @@ pub(crate) fn is_holder(host: &dyn Host, dimension: &str, pos: [i32; 3]) -> bool
         })
 }
 
-fn select(candidates: &[([i32; 3], Compound)], player: u128, at: [f64; 3]) -> Option<[i32; 3]> {
+fn select(
+    candidates: &[([i32; 3], Compound)],
+    player: u128,
+    at: [f64; 3],
+    now: i64,
+    policy: Policy,
+) -> Option<([i32; 3], Cue)> {
     candidates
         .iter()
-        .filter(|(pos, data)| {
-            claim_feedback::in_range(at, *pos) && storage::unclaimed_for_cue(data, player)
-        })
-        .map(|(pos, _)| {
+        .filter(|(pos, _)| claim_feedback::in_range(at, *pos))
+        .filter_map(|(pos, data)| {
+            let cue = policy.for_viewer(data, player, now)?;
             let distance = at
                 .into_iter()
                 .zip(crate::center(*pos))
                 .map(|(a, b)| (a - b).powi(2))
                 .sum::<f64>();
-            (*pos, distance)
+            Some((*pos, distance, cue))
         })
         .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)))
-        .map(|(pos, _)| pos)
+        .map(|(pos, _, cue)| (pos, cue))
 }
 
 #[cfg(test)]
@@ -146,14 +180,80 @@ mod tests {
         )]);
         let candidates = [(far, Compound::new()), (next, alias), (nearest, depleted)];
         let before = candidates.clone();
-        assert_eq!(select(&candidates, 11, at), None);
-        assert_eq!(select(&candidates, 12, at), Some(nearest));
-        assert_eq!(select(&candidates, 12, [0.0, f64::NAN, 0.0]), None);
+        let policy = lifecycle::Settings::parse("ambient_unopened_particles=true")
+            .unwrap()
+            .ambient_policy();
+        assert_eq!(select(&candidates, 11, at, 0, policy), None);
+        assert_eq!(
+            select(&candidates, 12, at, 0, policy),
+            Some((nearest, Cue::Unopened))
+        );
+        assert_eq!(
+            select(&candidates, 12, [0.0, f64::NAN, 0.0], 0, policy),
+            None
+        );
         assert_eq!(candidates, before);
 
         let mut refreshed = candidates;
         assert!(storage::remove_inventory(&mut refreshed[2].1, 11));
-        assert_eq!(select(&refreshed, 11, at), Some(nearest));
+        assert_eq!(
+            select(&refreshed, 11, at, 0, policy),
+            Some((nearest, Cue::Unopened))
+        );
+    }
+
+    #[test]
+    fn timer_hints_respect_viewer_claims_earliest_deadlines_and_disabled_timers() {
+        let host = FakeHost::new();
+        let mut data = Compound::new();
+        storage::set_inventory(&host, &mut data, 11, &[]).unwrap();
+        storage::set_inventory(&host, &mut data, 12, &[]).unwrap();
+        storage::prepare_open_history(&mut data, 12, false);
+        data.insert(
+            "lootr_player_0000000000000000000000000000000B".into(),
+            Tag::Int(1),
+        );
+        let settings = lifecycle::Settings::parse(
+            "refresh_ticks=300\ndecay_ticks=400\nambient_timer_particles=true\nambient_unopened_particles=true",
+        ).unwrap();
+        let policy = settings.ambient_policy();
+        settings.schedule(&mut data, lifecycle::Timer::Refresh, 100);
+        assert_eq!(
+            policy.for_viewer(&data, 11, 150),
+            None,
+            "ambiguous claimant"
+        );
+        data.remove(&"lootr_player_0000000000000000000000000000000B".into());
+        assert_eq!(policy.for_viewer(&data, 11, 150), Some(Cue::Refresh));
+        assert_eq!(policy.for_viewer(&data, 12, 150), None, "pending roll");
+        assert_eq!(policy.for_viewer(&data, 13, 150), Some(Cue::Unopened));
+
+        settings.schedule(&mut data, lifecycle::Timer::Decay, 100);
+        let before = data.clone();
+        assert_eq!(policy.for_viewer(&data, 11, 150), Some(Cue::Refresh));
+        assert_eq!(policy.for_viewer(&data, 12, 150), Some(Cue::Decay));
+        assert_eq!(policy.for_viewer(&data, 13, 150), Some(Cue::Decay));
+        assert_eq!(
+            policy.for_viewer(&data, 11, 400),
+            Some(Cue::Decay),
+            "refresh due"
+        );
+        assert_eq!(policy.for_viewer(&data, 11, 500), None, "decay overdue");
+        assert_eq!(data, before);
+
+        data.insert("lootr_refresh_at".into(), Tag::Long(500));
+        assert_eq!(policy.for_viewer(&data, 11, 150), Some(Cue::Decay), "tie");
+        let paused = lifecycle::Settings::parse(
+            "ambient_timer_particles=true\nambient_unopened_particles=true",
+        )
+        .unwrap()
+        .ambient_policy();
+        assert_eq!(paused.for_viewer(&data, 13, 600), Some(Cue::Unopened));
+        assert_eq!(paused.for_viewer(&data, 11, 150), None);
+        let visual_off = lifecycle::Settings::parse("refresh_ticks=300\ndecay_ticks=400")
+            .unwrap()
+            .ambient_policy();
+        assert_eq!(visual_off.for_viewer(&data, 11, 150), None);
     }
 
     #[test]
@@ -193,23 +293,30 @@ mod tests {
     }
 
     #[test]
-    fn server_preference_is_opt_in_and_strict() {
+    fn server_preferences_are_opt_in_and_strict() {
+        let parse = lifecycle::Settings::parse;
+        assert!(!parse("").unwrap().ambient_policy().enabled());
         assert!(
-            !lifecycle::Settings::parse("")
+            parse("ambient_unopened_particles=true")
                 .unwrap()
-                .ambient_unopened_particles
+                .ambient_policy()
+                .enabled()
         );
         assert!(
-            lifecycle::Settings::parse("ambient_unopened_particles = true")
+            !parse("ambient_timer_particles=true")
                 .unwrap()
-                .ambient_unopened_particles
+                .ambient_policy()
+                .enabled()
         );
-        assert!(lifecycle::Settings::parse("ambient_unopened_particles = on").is_none());
         assert!(
-            lifecycle::Settings::parse(
-                "ambient_unopened_particles = true\nambient_unopened_particles = false"
-            )
-            .is_none()
+            parse("ambient_timer_particles=true\ndecay_ticks=1")
+                .unwrap()
+                .ambient_policy()
+                .enabled()
         );
+        for key in ["ambient_unopened_particles", "ambient_timer_particles"] {
+            assert!(parse(&format!("{key}=on")).is_none());
+            assert!(parse(&format!("{key}=true\n{key}=false")).is_none());
+        }
     }
 }

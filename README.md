@@ -51,6 +51,8 @@ These commands require operator level 2 and use the command's execution dimensio
 
 `schedule-refresh` and `schedule-decay` save or replace just the selected deadline using the current `refresh_ticks` or `decay_ticks` duration. The command is refused when that duration is zero. Scheduling does not change any loot or close any menus before the deadline. The existing `decay` command remains immediate.
 
+If a saved timer is unreadable, `status` marks it as unreadable rather than disabled. Neither opening the holder nor ticking it replaces that record. An operator can deliberately replace just that timer with its schedule command.
+
 ## Refresh and decay
 
 Edit `config/lootr-server.conf` for the instance or put a world-specific copy in that world's `serverconfig` folder. Both options are disabled by default. Values are whole server ticks. At 20 ticks per second, the example refreshes after 20 minutes and decays after one hour.

@@ -150,6 +150,15 @@ pub enum Timer {
     Decay,
 }
 
+impl Timer {
+    const fn deadline_key(self) -> &'static str {
+        match self {
+            Self::Refresh => REFRESH_AT,
+            Self::Decay => DECAY_AT,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TimerNotice {
     Started(Timer, i64),
@@ -275,11 +284,11 @@ impl Settings {
     }
 
     pub fn schedule(&self, data: &mut Compound, timer: Timer, now: i64) -> Option<i64> {
-        let (field, ticks) = match timer {
-            Timer::Refresh => (REFRESH_AT, self.refresh_ticks),
-            Timer::Decay => (DECAY_AT, self.decay_ticks),
+        let ticks = match timer {
+            Timer::Refresh => self.refresh_ticks,
+            Timer::Decay => self.decay_ticks,
         };
-        (ticks > 0).then(|| set_deadline(data, field, now, ticks))
+        (ticks > 0).then(|| set_deadline(data, timer.deadline_key(), now, ticks))
     }
 
     pub fn visit_tick(
@@ -354,15 +363,18 @@ impl Settings {
             advance_generation(data);
             data.remove(&REFRESH_AT.into());
         }
+        // An unreadable existing deadline is not an unarmed timer. Only an
+        // explicit schedule may replace it. A completed refresh has already
+        // removed its valid deadline, so it can start a new one on open.
         if self.decay_ticks > 0
-            && decay_at.is_none()
+            && !data.contains_key(&DECAY_AT.into())
             && opening.is_some_and(|dimension| self.decay_scope.allows(dimension, data))
         {
             set_deadline(data, DECAY_AT, now, self.decay_ticks);
             changed = true;
         }
         if self.refresh_ticks > 0
-            && (refresh_at.is_none() || refreshed)
+            && !data.contains_key(&REFRESH_AT.into())
             && opening.is_some_and(|dimension| self.refresh_scope.allows(dimension, data))
         {
             set_deadline(data, REFRESH_AT, now, self.refresh_ticks);
@@ -489,6 +501,14 @@ pub fn deadlines(data: &Compound) -> (Option<i64>, Option<i64>) {
     (read_tick(data, REFRESH_AT), read_tick(data, DECAY_AT))
 }
 
+pub fn deadline_status(data: &Compound, timer: Timer) -> String {
+    match data.get(&timer.deadline_key().into()) {
+        None => "disabled".into(),
+        Some(Tag::Long(tick)) => tick.to_string(),
+        Some(_) => "unreadable".into(),
+    }
+}
+
 fn read_tick(data: &Compound, field: &str) -> Option<i64> {
     match data.get(&field.into()) {
         Some(Tag::Long(tick)) => Some(*tick),
@@ -506,6 +526,7 @@ fn set_deadline(data: &mut Compound, field: &str, now: i64, ticks: i64) -> i64 {
 mod tests {
     use super::*;
     use crate::api::testing::FakeHost;
+    use mod_api::prelude::ItemsHost;
 
     #[test]
     fn leaving_a_vanilla_block_after_timed_decay_requires_an_explicit_opt_in() {
@@ -533,6 +554,75 @@ mod tests {
 
     fn timer_holder(table: &str) -> Compound {
         Compound::from([(crate::storage::TABLE.into(), Tag::String(table.into()))])
+    }
+
+    #[test]
+    fn implicit_opens_and_ticks_preserve_unreadable_timer_records() {
+        let mut host = FakeHost::new();
+        let settings = Settings::parse(
+            "refresh_ticks=20\ndecay_ticks=40\nstart_refresh_while_ticking=true\nstart_decay_while_ticking=true",
+        )
+        .unwrap();
+        let world = "minecraft:overworld";
+        let mut saved = timer_holder("lootr_qa:chests/sample");
+        let id = Identifier::parse("minecraft:emerald").unwrap();
+        host.registries.resolve_items([id.clone()]).unwrap();
+        let emerald = crate::api::ItemStack::of(host.item_key(&id).unwrap());
+        crate::storage::set_inventory(&host, &mut saved, 1, &[Some(emerald)]).unwrap();
+        crate::storage::set_inventory(&host, &mut saved, 2, &[]).unwrap();
+        saved.insert("lootr_table_seed".into(), Tag::Long(-555));
+        saved.insert(REFRESH_AT.into(), Tag::Int(75));
+        saved.insert(DECAY_AT.into(), Tag::String("future-format".into()));
+        assert_eq!(deadline_status(&saved, Timer::Refresh), "unreadable");
+        assert_eq!(deadline_status(&saved, Timer::Decay), "unreadable");
+
+        // A 32-bit integer that looks like an overdue deadline is not a
+        // saved long. Neither implicit path may replace either field.
+        let mut reopened = saved.clone();
+        for now in [100, 160] {
+            let (visit, notice) = settings.visit_opening(&host, &mut reopened, now, world);
+            assert!(matches!(visit, Visit::Ready));
+            assert_eq!(notice, None);
+            assert_eq!(reopened, saved);
+            assert!(matches!(
+                settings.visit_tick(&host, &mut reopened, now, world),
+                Visit::Ready
+            ));
+            assert_eq!(reopened, saved);
+        }
+
+        // The other timer may still start if its key is truly absent.
+        let mut one_absent = saved.clone();
+        one_absent.remove(&REFRESH_AT.into());
+        assert_eq!(deadline_status(&one_absent, Timer::Refresh), "disabled");
+        let (visit, notice) = settings.visit_opening(&host, &mut one_absent, 100, world);
+        assert!(matches!(visit, Visit::Changed));
+        assert_eq!(notice, Some(TimerNotice::Started(Timer::Refresh, 1)));
+        assert_eq!(deadlines(&one_absent), (Some(120), None));
+        assert_eq!(deadline_status(&one_absent, Timer::Refresh), "120");
+        assert_eq!(
+            one_absent.get(&DECAY_AT.into()),
+            saved.get(&DECAY_AT.into())
+        );
+
+        // Explicit operator scheduling can replace only its target, then
+        // expire normally. It does not restore the other timer implicitly.
+        assert_eq!(
+            settings.schedule(&mut saved, Timer::Refresh, 100),
+            Some(120)
+        );
+        assert_eq!(deadlines(&saved), (Some(120), None));
+        assert!(matches!(
+            settings.visit_tick(&host, &mut saved, 120, world),
+            Visit::Changed
+        ));
+        assert_eq!(deadlines(&saved), (None, None));
+        assert_eq!(
+            saved.get(&DECAY_AT.into()),
+            Some(&Tag::String("future-format".into()))
+        );
+        assert!(!crate::storage::has_inventory(&saved, 1));
+        assert!(!crate::storage::has_inventory(&saved, 2));
     }
 
     #[test]

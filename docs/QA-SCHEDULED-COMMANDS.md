@@ -346,3 +346,38 @@ slot, and let the guest spend theirs. Record the signed seed and item counts.
    owners can take one item from the new generation, with no further
    refill on repeated opens, and that the ordinary barrel and signed
    seed are unchanged.
+
+### Preserve an unreadable deadline across private opens
+
+Use a disposable copy of the stock/depleted two-player fixture made with
+the downloaded v0.4.3 release. Seed a nearby ordinary barrel with one
+shared diamond. Open the copy on the candidate with both durations
+positive, both tick-start options enabled, and notifications enabled.
+
+1. With both players' menus closed, freeze the world, record the two
+   claims, player item counts and signed loot seed, then use the operator
+   console to write synthetic values `lootr_refresh_at: 1` (NBT Int,
+   no `L` suffix) and `lootr_decay_at: "fixture-unknown"` (NBT String)
+   to the converted holder. Read both values back before proceeding.
+   `/lootr status <pos>` must show both as unreadable, not disabled, and
+   must not print the raw values. A guest without operator permission
+   must not be able to replace either timer.
+2. Open the holder with both players and advance past both configured
+   durations. The stocked player still sees their original stack and the
+   depleted player sees none. Neither player should get a timer notice.
+   Confirm the two exact timer tags, both claims, seed, inventory counts
+   and loose-item count have not changed. Save, fully restart and repeat
+   the open and tick checks.
+3. Run `/lootr schedule-refresh <pos>` as operator while frozen. Only
+   the refresh record should change, to a Long at current game time plus
+   the configured duration. Both claims and the unreadable decay record
+   must remain intact. Advance to that deadline and verify one refresh.
+   After confirming it fired, restart with refresh disabled before
+   opening again. Each owner can now withdraw one fresh emerald and
+   repeated opens cannot refill it. Verify exact pickup counts, no loose
+   loot, the unchanged unreadable decay tag and seed, and the ordinary
+   barrel's one shared diamond.
+
+In a separate copy remove only the refresh key instead of replacing it
+with the synthetic value. Opening must start a normal refresh without
+replacing the unreadable decay record.

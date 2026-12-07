@@ -1134,14 +1134,13 @@ impl Hooks for Lootr {
         let location = format!("{dimension} {} {} {}", pos[0], pos[1], pos[2]);
         match action.as_str() {
             "status" => {
-                let (refresh, decay) = lifecycle::deadlines(&data);
                 respond(
                     host,
                     format!(
                         "Lootr {location}: {} claims, refresh at {}, decay at {}.",
                         storage::claimed_players(&data),
-                        refresh.map_or("disabled".into(), |tick| tick.to_string()),
-                        decay.map_or("disabled".into(), |tick| tick.to_string())
+                        lifecycle::deadline_status(&data, Timer::Refresh),
+                        lifecycle::deadline_status(&data, Timer::Decay)
                     ),
                 );
             }

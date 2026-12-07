@@ -199,8 +199,12 @@ previously converted neighbor and a Lootr block state missing its entity.
 The check also reads retained terrain in the upgraded base. Extra Lootr
 block entities, already-ported claims, and orphaned Lootr blocks in
 unselected chunks or regions block the export, including terrain from
-other dimensions. This is not proof that arbitrary destinations match
-the source. Use the offline upgrade of the same stopped fixture.
+other dimensions. It also checks the upgraded entity regions and any
+legacy inline entity lists that Horizon can load from terrain. An
+unsupported Lootr entity, including a passenger of an ordinary entity,
+refuses the overlay. Ordinary entities stay in place. This is not proof
+that arbitrary destinations match the source. Use the offline upgrade
+of the same stopped fixture.
 
 The overlay is not an installable save. It contains private claims. To check
 an unchanged stopped base without copying anything:
@@ -213,7 +217,7 @@ The read-only check compares SHA-256 fingerprints of the clone's `level.dat`,
 Java Lootr sidecar tree, each affected original region, and each replacement
 region against `OVERLAY.txt`. It refuses incomplete manifests, extra or
 missing overlay files, and regions that already contain the replacement.
-This fingerprint-only command does not rescan the retained terrain.
+This fingerprint-only command does not rescan retained terrain or entities.
 It is not a signature or a live save lock. Rebuild older overlays with a
 v1 or missing manifest. New v3 manifests also bind the referenced Horizon
 map files and allocation counter, when present. Older v2 overlays remain
@@ -236,8 +240,11 @@ case-insensitively so an alias copied from Linux cannot become an active
 backup or lock on Windows. It checks the actual copied retained terrain
 again, including unselected slots in listed regions, so an unexpected holder
 in a region that was added after overlay publication cannot become a second
-container. Unreadable retained terrain also refuses publication. It checks
-the copied level and replacements again, then publishes `level.dat` last so an interrupted copy has no level to open.
+container. It also checks the copied entity regions and legacy inline
+lists, including lists retained by older overlays. An unreadable retained
+region also refuses publication. It checks the copied level and
+replacements again, then publishes `level.dat` last so an interrupted
+copy has no level to open.
 Neither input is written or deleted. An existing output, a mismatched base,
 or an already-patched base is refused. Keep all inputs stopped throughout.
 Stage, overlay and materialized-world outputs must also be outside any
@@ -607,8 +614,13 @@ and that the Java fixture is byte-for-byte unchanged. It then moves the saved
 entity region and copies the saved block region into nested custom-dimension
 locations in a scratch copy. Neither holder may bypass either export there.
 The test uses actual Java-written Anvil bytes, without asserting that Horizon
-can open or migrate that custom dimension. This mode proves a
-refusal. It does not migrate minecarts or item frames, which remain tracked
+can open or migrate that custom dimension. It also upgrades two temporary
+copies of the Java data, one with just the ordinary chest minecart and one
+with both minecarts. The ordinary cart and its two iron ingots are copied
+unchanged. After replacing only the upgraded entity region with the mixed
+copy, the original overlay checksums still match, but both the overlay
+writer and fixture materializer refuse the retained Lootr cart. This
+mode does not migrate minecarts or item frames, which remain tracked
 in [#2](https://github.com/allenplay7/lootr-horizon/issues/2) and
 [#13](https://github.com/allenplay7/lootr-horizon/issues/13).
 

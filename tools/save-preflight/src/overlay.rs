@@ -179,7 +179,7 @@ pub(super) fn verify_unreplaced_regions(
     base: &Path,
     replaced: impl Fn(&Path) -> bool,
 ) -> Result<()> {
-    for path in region::upgraded_terrain(base)? {
+    for path in region::upgraded_terrain_with_checked_entities(base)? {
         let relative = path.strip_prefix(base).map_err(|err| err.to_string())?;
         if !replaced(relative) {
             let mut snapshot = region::Region::open(base, &path)?;
@@ -195,10 +195,22 @@ pub(super) fn verify_retained_slots(base: &Path, copy: &Path, relative: &Path) -
     let mut replacement = region::Region::open(copy, &copy.join(relative))?;
     // Replacement chunks are appended to each region. Offsets of all
     // other chunks are unchanged, even for older v2 and v3 overlays.
-    verify_untouched_slots(&mut replacement, |region, index| {
-        !region.unchanged_slot(&original, index)
-    })
-    .map_err(|reason| format!("destination {}: {reason}", relative.display()))
+    let empty = BTreeSet::new();
+    let checked = (|| {
+        for index in 0..region::CELLS {
+            if replacement.populated(index) {
+                let chunk = replacement.chunk_version(index, HORIZON_DATA_VERSION)?;
+                if replacement.unchanged_slot(&original, index) {
+                    verify_chunk_holders(&chunk, &empty)?;
+                } else {
+                    // Older overlays could keep this list in a changed slot.
+                    region::verify_inline_entities(&chunk)?;
+                }
+            }
+        }
+        Ok::<(), String>(())
+    })();
+    checked.map_err(|reason| format!("destination {}: {reason}", relative.display()))
 }
 
 fn verify_untouched_slots(
@@ -216,6 +228,7 @@ fn verify_untouched_slots(
 }
 
 fn verify_chunk_holders(chunk: &Tag, applied: &BTreeSet<[i32; 3]>) -> Result<()> {
+    region::verify_inline_entities(chunk)?;
     let entities = match chunk.get("block_entities") {
         None => &[][..],
         Some(Tag::List(entities)) => entities.as_slice(),

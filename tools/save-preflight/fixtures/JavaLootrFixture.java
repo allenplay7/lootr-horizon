@@ -223,6 +223,7 @@ public final class JavaLootrFixture implements FabricGameTest {
                 saved.method_10263() + 0.5, saved.method_10264() + 18.0, saved.method_10260() + 0.5);
             cart.method_5875(true);
             ordinary.method_5875(true);
+            ordinary.method_5447(0, new class_1799(class_1802.field_8620, 2));
             cart.method_7562(class_5321.method_29179(class_7924.field_50079,
                 class_2960.method_60654("minecraft:chests/" + table)), -4000000000L);
             if (!world.method_8649(cart) || !world.method_8649(ordinary)) {

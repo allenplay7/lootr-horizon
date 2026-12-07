@@ -1359,6 +1359,94 @@ fn materializer_refuses_unverified_terrain_added_after_overlay_publication() {
 }
 
 #[test]
+fn upgraded_entity_regions_refuse_lootr_passengers_but_copy_vanilla_storage() {
+    let holder = block("lootr:lootr_chest", ID, SEED);
+    let source = staging_world(vec![inventory(11, None)], holder.clone());
+    let base = upgraded_world(vec![holder], 1230);
+    copy_java_sidecars(&source.0, &base.0);
+    let scratch = Scratch::new();
+    let good_overlay = scratch.0.join("overlay");
+    let (terrain, _) = region::upgraded_address("minecraft:overworld", POS).unwrap();
+    let relative =
+        Path::new("dimensions/lootr_qa/nested/test/entities").join(terrain.file_name().unwrap());
+    let path = base.0.join(&relative);
+    let chunk_pos = [POS[0].div_euclid(16), POS[2].div_euclid(16)];
+    let ordinary = Tag::compound([
+        ("id", text("minecraft:chest_minecart")),
+        ("Items", Tag::List(vec![item(2)])),
+    ]);
+    let write = |actor| {
+        let mut chunk = entity_chunk(chunk_pos, vec![actor]);
+        *chunk.get_mut("DataVersion").unwrap() = Tag::Int(horizon_core::version::DATA_VERSION);
+        write_region_at(&path, chunk, chunk_pos);
+    };
+    write(ordinary.clone());
+    let ordinary_bytes = fs::read(&path).unwrap();
+    assert!(build_region_overlay(&source.0, &base.0, &good_overlay, io::sink()).unwrap());
+    let clean = scratch.0.join("clean-fixture");
+    assert_eq!(fixture_copy::create(&base.0, &good_overlay, &clean), Ok(1));
+    assert_eq!(fs::read(clean.join(relative)).unwrap(), ordinary_bytes);
+
+    write(Tag::compound([
+        ("id", text("minecraft:pig")),
+        (
+            "Passengers",
+            Tag::List(vec![Tag::compound([
+                ("id", text("minecraft:item_frame")),
+                ("LootrId", tag_uuid(ID + 1)),
+            ])]),
+        ),
+    ]));
+    let stale_bytes = fs::read(&path).unwrap();
+    let refused_overlay = scratch.0.join("refused-overlay");
+    let refused_copy = scratch.0.join("refused-fixture");
+    for result in [
+        build_region_overlay(&source.0, &base.0, &refused_overlay, io::sink()).map(|_| ()),
+        fixture_copy::create(&base.0, &good_overlay, &refused_copy).map(|_| ()),
+    ] {
+        let error =
+            result.expect_err("an unexpected entity cannot pass as retained vanilla content");
+        assert!(
+            error.contains("Lootr entity needs separate migration"),
+            "{error}"
+        );
+    }
+    assert!(!refused_overlay.exists() && !refused_copy.exists());
+    assert_eq!(fs::read(&path).unwrap(), stale_bytes);
+}
+
+#[test]
+fn upgraded_terrain_refuses_a_lootr_entity_in_the_legacy_inline_list() {
+    let holder = block("lootr:lootr_chest", ID, SEED);
+    let source = staging_world(vec![inventory(11, None)], holder.clone());
+    let base = upgraded_world(vec![holder], 1230);
+    copy_java_sidecars(&source.0, &base.0);
+    let scratch = Scratch::new();
+    let (path, index) = region::upgraded_address("minecraft:overworld", POS).unwrap();
+    let path = base.0.join(path);
+    let root = base.0.canonicalize().unwrap();
+    let mut chunk = region::Region::open(&root, &path)
+        .unwrap()
+        .chunk_version(index, horizon_core::version::DATA_VERSION)
+        .unwrap();
+    let Tag::Compound(fields) = &mut chunk else {
+        unreachable!()
+    };
+    fields.insert(
+        "entities".into(),
+        Tag::List(vec![Tag::compound([("id", text("lootr:lootr_minecart"))])]),
+    );
+    write_region(&path, chunk);
+    let output = scratch.0.join("overlay");
+    let error = build_region_overlay(&source.0, &base.0, &output, io::sink()).unwrap_err();
+    assert!(
+        error.contains("Lootr entity needs separate migration"),
+        "{error}"
+    );
+    assert!(!output.exists());
+}
+
+#[test]
 fn materializer_checks_unchanged_slots_in_an_older_overlay_with_matching_hashes() {
     let holder = block("lootr:lootr_chest", ID, SEED);
     let source = staging_world(vec![inventory(11, None)], holder.clone());
@@ -2934,6 +3022,133 @@ fn checked_fixture_timer_checkpoint_requires_long_fields_and_exact_due_decay() {
     }
 }
 
+fn verify_retained_java_entity_regions(
+    java: &BTreeMap<PathBuf, Vec<u8>>,
+    source_region: &Path,
+    pos: [i32; 3],
+    index: usize,
+) {
+    let clone = || {
+        let world = Scratch::new();
+        for (name, bytes) in java {
+            let dest = world.0.join(name);
+            fs::create_dir_all(dest.parent().unwrap()).unwrap();
+            fs::write(dest, bytes).unwrap();
+        }
+        world
+    };
+    let upgrade = |world: &Path| {
+        let result =
+            std::process::Command::new(std::env::var_os("LOOTR_FIXTURE_DATAFIXER").unwrap())
+                .arg(world)
+                .output()
+                .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    };
+    let mixed = clone();
+    let clean_source = clone();
+    let java_path = clean_source.0.join(source_region);
+    let canonical = clean_source.0.canonicalize().unwrap();
+    let mut chunk = region::Region::open(&canonical, &java_path)
+        .unwrap()
+        .entity_chunk(index, VERSION)
+        .unwrap();
+    let Some(Tag::List(actors)) = chunk.get_mut("Entities") else {
+        panic!("missing Java actors");
+    };
+    assert_eq!(actors.len(), 2);
+    assert_eq!(
+        actors
+            .iter()
+            .filter(|row| string(row, "id").unwrap().starts_with("lootr:"))
+            .count(),
+        1
+    );
+    actors.retain(|row| string(row, "id").as_deref() == Ok("minecraft:chest_minecart"));
+    assert_eq!(actors.len(), 1);
+    write_region_at(
+        &java_path,
+        chunk,
+        [pos[0].div_euclid(16), pos[2].div_euclid(16)],
+    );
+
+    let clean_upgrade = Scratch::new();
+    let mut files = BTreeMap::new();
+    fixture_files(&clean_source.0, &clean_source.0, &mut files);
+    for (name, bytes) in &files {
+        let path = clean_upgrade.0.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, bytes).unwrap();
+    }
+    upgrade(&mixed.0);
+    upgrade(&clean_upgrade.0);
+    let upgraded = Path::new("dimensions/minecraft/overworld").join(source_region);
+    let ordinary_path = clean_upgrade.0.join(&upgraded);
+    let clean_bytes = fs::read(&ordinary_path).unwrap();
+    let scratch = Scratch::new();
+    let overlay = scratch.0.join("verified-overlay");
+    let fixture = scratch.0.join("verified-fixture");
+    assert!(build_region_overlay(&clean_source.0, &clean_upgrade.0, &overlay, io::sink()).unwrap());
+    assert_eq!(
+        fixture_copy::create(&clean_upgrade.0, &overlay, &fixture),
+        Ok(1)
+    );
+    assert_eq!(fs::read(fixture.join(&upgraded)).unwrap(), clean_bytes);
+    let root = fixture.canonicalize().unwrap();
+    let cart_chunk = region::Region::open(&root, &root.join(&upgraded))
+        .unwrap()
+        .entity_chunk(index, horizon_core::version::DATA_VERSION)
+        .unwrap();
+    let carts = list(&cart_chunk, "Entities").unwrap();
+    assert_eq!(carts.len(), 1);
+    assert_eq!(
+        string(&carts[0], "id").as_deref(),
+        Ok("minecraft:chest_minecart")
+    );
+    let stacks = list(&carts[0], "Items").unwrap();
+    assert_eq!(stacks.len(), 1);
+    assert_eq!(
+        string(&stacks[0], "id").as_deref(),
+        Ok("minecraft:iron_ingot")
+    );
+    assert_eq!(int(&stacks[0], "count"), Ok(2));
+
+    let mixed_bytes = fs::read(mixed.0.join(&upgraded)).unwrap();
+    let refused = scratch.0.join("refused-fixture");
+    let failed_overlay = scratch.0.join("refused-overlay");
+    // Simulate an entity region replaced after publication. The checked
+    // base level, claim sidecars and selected terrain files remain the same.
+    fs::write(&ordinary_path, &mixed_bytes).unwrap();
+    assert_eq!(overlay_manifest::verify(&clean_upgrade.0, &overlay), Ok(1));
+    for result in [
+        build_region_overlay(
+            &clean_source.0,
+            &clean_upgrade.0,
+            &failed_overlay,
+            io::sink(),
+        )
+        .map(|_| ()),
+        fixture_copy::create(&clean_upgrade.0, &overlay, &refused).map(|_| ()),
+    ] {
+        let err =
+            result.expect_err("the real unverified Minecart cannot survive the destination audit");
+        assert!(
+            err.contains("Lootr entity needs separate migration"),
+            "{err}"
+        );
+    }
+    assert!(!refused.exists() && !failed_overlay.exists());
+    assert_eq!(fs::read(ordinary_path).unwrap(), mixed_bytes);
+    assert_eq!(fs::read(java_path).unwrap(), files[source_region]);
+    println!(
+        "The real upgraded Lootr cart blocked both destination paths; the ordinary chest minecart and its two ingots were copied unchanged."
+    );
+}
+
 #[test]
 #[ignore = "requires the opt-in upstream Java GameTest harness and pinned DataFixer"]
 fn upstream_java_gametest_then_lootr_overlay() {
@@ -3016,7 +3231,7 @@ fn upstream_java_gametest_then_lootr_overlay() {
         // only present below a nested custom dimension in this scratch copy,
         // and the real block chunk still exists at its original address too.
         let relocated = Scratch::new();
-        let (real_block_region, _) = region::address(dimension, pos).unwrap();
+        let (real_block_region, slot) = region::address(dimension, pos).unwrap();
         let region_name = real_block_region.file_name().unwrap();
         let real_entity_region = Path::new("entities").join(region_name);
         assert!(before.contains_key(&real_entity_region));
@@ -3058,6 +3273,7 @@ fn upstream_java_gametest_then_lootr_overlay() {
         assert_eq!(relocated_before, relocated_after);
         println!("The real unclaimed Java Lootr minecart blocked both kinds of export.");
         println!("The same real bytes at nested custom-dimension addresses blocked both exports.");
+        verify_retained_java_entity_regions(&before, &real_entity_region, pos, slot);
         return;
     }
     let upgraded = Scratch::new();

@@ -104,8 +104,8 @@ impl Region {
         [x + (index % 32) as i32, z + (index / 32) as i32]
     }
 
-    fn entity_chunk(&mut self, index: usize) -> Result<Tag> {
-        let chunk = self.decode(index, VERSION)?;
+    pub(super) fn entity_chunk(&mut self, index: usize, version: i32) -> Result<Tag> {
+        let chunk = self.decode(index, version)?;
         if !matches!(chunk.get("Position"), Some(Tag::IntArray(pos))
             if pos.as_slice() == self.chunk_position(index))
         {
@@ -299,13 +299,26 @@ fn custom_roots(world: &Path, scan: &mut Audit, out: &mut impl Write) -> Result<
     Ok(roots)
 }
 
-pub(super) fn upgraded_terrain(world: &Path) -> Result<Vec<PathBuf>> {
+pub(super) fn upgraded_terrain_with_checked_entities(world: &Path) -> Result<Vec<PathBuf>> {
     let mut scan = Audit::default();
     let mut report = Vec::new();
     let roots = custom_roots(world, &mut scan, &mut report)?;
     if scan.refusals != 0 {
         return Err(format!(
             "cannot inspect upgraded destination dimensions: {}",
+            String::from_utf8_lossy(&report).trim_end()
+        ));
+    }
+    audit_entities(
+        world,
+        roots.entities,
+        horizon_core::version::DATA_VERSION,
+        &mut scan,
+        &mut report,
+    )?;
+    if scan.refusals != 0 {
+        return Err(format!(
+            "cannot retain upgraded entity regions: {}",
             String::from_utf8_lossy(&report).trim_end()
         ));
     }
@@ -318,12 +331,12 @@ pub(super) fn upgraded_terrain(world: &Path) -> Result<Vec<PathBuf>> {
 
 fn audit_entities(
     world: &Path,
-    custom: Vec<PathBuf>,
+    dirs: impl IntoIterator<Item = PathBuf>,
+    version: i32,
     scan: &mut Audit,
     out: &mut impl Write,
 ) -> Result<()> {
-    let vanilla = ["entities", "DIM-1/entities", "DIM1/entities"].map(PathBuf::from);
-    for dir in vanilla.into_iter().chain(custom) {
+    for dir in dirs {
         let paths = match files(world, &world.join(&dir)) {
             Ok(paths) => paths,
             Err(reason) => {
@@ -346,7 +359,7 @@ fn audit_entities(
                     continue;
                 }
                 let context = format_args!("{relative} slot {index}");
-                let chunk = match region.entity_chunk(index) {
+                let chunk = match region.entity_chunk(index, version) {
                     Ok(chunk) => chunk,
                     Err(reason) => {
                         rejected(scan, out, context, &reason)?;
@@ -354,26 +367,65 @@ fn audit_entities(
                     }
                 };
                 scan.entity_chunks += 1;
-                let mut pending: Vec<_> = super::list(&chunk, "Entities")?.iter().collect();
-                while let Some(row) = pending.pop() {
-                    match string(row, "id") {
-                        Ok(id) if id.starts_with("lootr:") || row.get("LootrId").is_some() => {
-                            scan.unsupported_entities += 1;
-                            rejected(scan, out, context, "Lootr entity needs separate migration")?;
-                        }
-                        Ok(_) => {}
-                        Err(reason) => rejected(scan, out, context, &reason)?,
+                walk_entity_findings(super::list(&chunk, "Entities")?, |finding| {
+                    if matches!(finding, EntityFinding::Lootr) {
+                        scan.unsupported_entities += 1;
                     }
-                    match row.get("Passengers") {
-                        Some(Tag::List(passengers)) => pending.extend(passengers),
-                        None => {}
-                        _ => rejected(scan, out, context, "invalid entity passenger list")?,
-                    }
-                }
+                    rejected(scan, out, context, finding.reason())
+                })?;
             }
         }
     }
     Ok(())
+}
+
+enum EntityFinding {
+    Lootr,
+    Malformed(String),
+}
+
+impl EntityFinding {
+    fn reason(&self) -> &str {
+        match self {
+            Self::Lootr => "Lootr entity needs separate migration",
+            Self::Malformed(reason) => reason,
+        }
+    }
+}
+
+fn walk_entity_findings(
+    rows: &[Tag],
+    mut report: impl FnMut(EntityFinding) -> Result<()>,
+) -> Result<()> {
+    let mut pending: Vec<_> = rows.iter().collect();
+    while let Some(row) = pending.pop() {
+        match string(row, "id") {
+            Ok(id) if id.starts_with("lootr:") || row.get("LootrId").is_some() => {
+                report(EntityFinding::Lootr)?;
+            }
+            Ok(_) => {}
+            Err(reason) => report(EntityFinding::Malformed(reason))?,
+        }
+        match row.get("Passengers") {
+            Some(Tag::List(passengers)) => pending.extend(passengers),
+            None => {}
+            _ => report(EntityFinding::Malformed(
+                "invalid entity passenger list".into(),
+            ))?,
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn verify_inline_entities(chunk: &Tag) -> Result<()> {
+    // The pinned host still loads this legacy root list from terrain in
+    // addition to separate entity-region files.
+    if chunk.get("entities").is_none() {
+        return Ok(());
+    }
+    walk_entity_findings(super::list(chunk, "entities")?, |issue| {
+        Err(issue.reason().to_owned())
+    })
 }
 
 pub(super) fn audit(world: &Path, matched: &MatchedBlocks, mut out: impl Write) -> Result<Audit> {
@@ -527,6 +579,13 @@ pub(super) fn audit(world: &Path, matched: &MatchedBlocks, mut out: impl Write) 
             }
         }
     }
-    audit_entities(world, custom.entities, &mut scan, &mut out)?;
+    let legacy = ["entities", "DIM-1/entities", "DIM1/entities"].map(PathBuf::from);
+    audit_entities(
+        world,
+        legacy.into_iter().chain(custom.entities),
+        VERSION,
+        &mut scan,
+        &mut out,
+    )?;
     Ok(scan)
 }

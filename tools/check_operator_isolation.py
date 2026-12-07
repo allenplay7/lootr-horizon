@@ -6,8 +6,11 @@ import math
 from pathlib import Path
 import re
 import subprocess
+import sys
 import time
 from uuid import UUID
+
+from check_trapped_multiplayer import FixtureError, dropped_nearby, record_run, windows_host_process
 
 
 GUEST = "LootrOpGuest"
@@ -25,10 +28,6 @@ DENIED = re.compile(
 SIGNED_LONG = re.compile(rf"(?<![\w+\-]){SEED}[Ll]\s*$")
 DENIAL_LEVELS = (0, 1)
 DENIALS_PER_LEVEL = 4
-
-
-class FixtureError(RuntimeError):
-    pass
 
 
 def client(ctl, socket):
@@ -158,6 +157,8 @@ def run_case(host, guest, world, previous=None):
     loaded_block(host, VANILLA, "minecraft:chest")
     if count(host, EMERALD) != 1:
         raise FixtureError("The fixture host must have exactly one emerald taken on v0.4.3")
+    if dropped_nearby(host):
+        raise FixtureError("Start without loose items in the operator fixture")
     owner = player_uuid(host, "@s")
     if previous is not None and (
         not isinstance(previous, dict) or previous.get("phase") != "initial"
@@ -262,6 +263,8 @@ def run_case(host, guest, world, previous=None):
         raise FixtureError("Both players must finish with exactly one emerald")
     if [count(viewer, DIAMOND) for viewer in (host, guest)] != [1, 0]:
         raise FixtureError("Exactly one shared diamond must remain with the host")
+    if dropped_nearby(host):
+        raise FixtureError("Loose items remain after checking the operator fixture")
     return {"phase": "reopened" if previous is not None else "initial", "world": world,
             "host": name, "guest": GUEST, "owner": owner, "visitor": visitor, "seed": SEED,
             "denials": denials, "denial_levels": list(DENIAL_LEVELS),
@@ -287,7 +290,9 @@ def main():
         previous = json.loads(a.after_restart.read_text(encoding="utf-8")) if a.after_restart else None
         if a.after_restart and not isinstance(previous, dict):
             raise FixtureError("Expected an initial report object")
-        report = run_case(client(ctl, host), client(ctl, guest), a.world, previous)
+        process = (lambda: windows_host_process(host)) if sys.platform == "win32" else None
+        report = record_run(client(ctl, host), client(ctl, guest), a.world, previous,
+                            process, case=run_case)
         with a.report.open("x", encoding="utf-8") as file:
             json.dump(report, file, indent=2)
             file.write("\n")

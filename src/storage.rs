@@ -125,6 +125,20 @@ fn has_owner_alias(data: &Compound, key: &str) -> bool {
     })
 }
 
+/// A cosmetic cue must not guess that an ambiguous or pending claim is new.
+pub(crate) fn unclaimed_for_cue(data: &Compound, player: u128) -> bool {
+    !has_inventory(data, player)
+}
+
+/// A refresh cue is only for a viewer with a current claim. Pending
+/// rolls, malformed records and owner aliases do not prove a real opening.
+pub(crate) fn claimed_for_cue(data: &Compound, player: u128) -> bool {
+    matches!(
+        data.get(&opened_key(player).as_str().into()),
+        None | Some(&OPEN_ACCOUNTED)
+    ) && validate_inventory_layout(data, player).is_ok()
+}
+
 fn opened_key(player: u128) -> String {
     format!("{OPENED_PREFIX}{player:032x}")
 }
@@ -168,17 +182,34 @@ pub struct ClaimPage {
     pub has_more: bool,
 }
 
-/// Enumerate saved claim keys without decoding a single inventory. Keep only
-/// the smallest page and one lookahead UUID, even for large or unordered saves.
+/// Enumerate current saved claims without decoding a single inventory.
 pub fn claim_page(data: &Compound, after: Option<u128>) -> ClaimPage {
+    owner_page(data, after, PLAYER_PREFIX, |value| {
+        matches!(value, Tag::Compound(_))
+    })
+}
+
+/// History is independent of claims and includes only canonical, accounted
+/// markers. Pending, absent and unknown markers do not imply an opening.
+pub fn history_page(data: &Compound, after: Option<u128>) -> ClaimPage {
+    owner_page(data, after, OPENED_PREFIX, |value| value == &OPEN_ACCOUNTED)
+}
+
+fn owner_page(
+    data: &Compound,
+    after: Option<u128>,
+    prefix: &str,
+    include: impl Fn(&Tag) -> bool,
+) -> ClaimPage {
     let mut total = 0;
+    // Keep only one page and one lookahead, regardless of saved owner count.
     let mut owners = BTreeSet::new();
     for (name, value) in data {
-        if !matches!(value, Tag::Compound(_)) {
+        if !include(value) {
             continue;
         }
         let name = name.to_string_lossy();
-        let Some(id) = name.strip_prefix(PLAYER_PREFIX) else {
+        let Some(id) = name.strip_prefix(prefix) else {
             continue;
         };
         if id.len() != 32
@@ -543,6 +574,50 @@ mod tests {
         assert!(!last.has_more);
         assert!(claim_page(&data, Some(u128::MAX)).owners.is_empty());
         assert_eq!(data, saved);
+    }
+
+    #[test]
+    fn opener_history_pages_skip_pending_and_malformed_markers_without_inspecting_claims() {
+        let mut data = Compound::new();
+        for owner in (1..=19).rev().chain([u128::MAX]) {
+            data.insert(opened_key(owner).as_str().into(), OPEN_ACCOUNTED);
+        }
+        data.insert(opened_key(101).as_str().into(), OPEN_PENDING);
+        data.insert(opened_key(102).as_str().into(), Tag::Int(1));
+        data.insert(opened_key(103).as_str().into(), Tag::Byte(2));
+        data.insert(
+            "lootr_opened_0000000000000000000000000000006A".into(),
+            OPEN_ACCOUNTED,
+        );
+        data.insert("lootr_opened_bad".into(), OPEN_ACCOUNTED);
+        data.insert(
+            player_key(104).as_str().into(),
+            Tag::Compound(Compound::new()),
+        );
+        let mut opaque = Compound::new();
+        opaque.insert("0".into(), Tag::String("not an item stack".into()));
+        data.insert(player_key(1).as_str().into(), Tag::Compound(opaque));
+        let saved = data.clone();
+
+        let first = history_page(&data, None);
+        assert_eq!(first.total, 20);
+        assert_eq!(first.owners, (1..=8).collect::<Vec<_>>());
+        assert!(first.has_more);
+        let next = history_page(&data, first.owners.last().copied());
+        assert_eq!(next.total, 20);
+        assert_eq!(next.owners, (9..=16).collect::<Vec<_>>());
+        assert!(next.has_more);
+        let last = history_page(&data, next.owners.last().copied());
+        assert_eq!(last.owners, [17, 18, 19, u128::MAX]);
+        assert!(!last.has_more);
+        assert!(history_page(&data, Some(u128::MAX)).owners.is_empty());
+        assert_eq!(data, saved);
+
+        assert_eq!(remove_inventory(&mut data, 1), ResetClaim::Removed);
+        assert!(history_page(&data, None).owners.contains(&1));
+        assert!(!claim_page(&data, None).owners.contains(&1));
+        assert!(complete_first_open(&mut data, 101));
+        assert_eq!(history_page(&data, Some(100)).owners, [101, u128::MAX]);
     }
 
     #[test]

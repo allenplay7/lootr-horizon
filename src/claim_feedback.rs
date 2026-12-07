@@ -1,4 +1,4 @@
-//! A cosmetic confirmation of a new personal claim, not a shared world event.
+//! Optional owner-scoped particle cues, not shared world events.
 use crate::api::{
     Config, ConfigFile, ConfigKind, IPayloadContext, IPayloadHandler, Identifier, ParticleKey,
     ParticleOptions, PayloadBytes, PayloadHandleError, PayloadId, PlayerRef, Registrar,
@@ -6,14 +6,41 @@ use crate::api::{
 };
 use std::sync::{
     Arc,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicU8, Ordering},
 };
 
-const CHANNEL: &str = "lootr:first_claim";
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Cue {
+    FirstClaim,
+    Unopened,
+}
+
+impl Cue {
+    fn channel(self) -> &'static str {
+        match self {
+            Self::FirstClaim => "lootr:first_claim",
+            Self::Unopened => "lootr:unopened",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::FirstClaim => "first-claim",
+            Self::Unopened => "unopened",
+        }
+    }
+
+    fn bit(self) -> u8 {
+        match self {
+            Self::FirstClaim => 1,
+            Self::Unopened => 2,
+        }
+    }
+}
 const MAX_DIMENSION_BYTES: usize = 128;
 const OFFSETS: [[f64; 2]; 4] = [[0.25, 0.25], [0.25, 0.75], [0.75, 0.25], [0.75, 0.75]];
 const CONFIG_FILE: &str = "lootr-client.conf";
-const DEFAULT_CONFIG: &str = "first_claim_particles = true\n";
+const DEFAULT_CONFIG: &str = "first_claim_particles = true\nunopened_particles = true\n";
 
 pub(crate) fn config() -> Config {
     Config::new("lootr", ConfigKind::Client, DEFAULT_CONFIG).file(CONFIG_FILE)
@@ -21,7 +48,7 @@ pub(crate) fn config() -> Config {
 
 #[derive(Default)]
 pub(crate) struct ClientCueSettings {
-    muted: AtomicBool,
+    muted: AtomicU8,
 }
 
 impl ClientCueSettings {
@@ -35,35 +62,44 @@ impl ClientCueSettings {
     }
 
     fn apply_text(&self, text: &str, initial: bool) {
-        if let Some(enabled) = parse_particles(text) {
-            self.muted.store(!enabled, Ordering::Relaxed);
+        if let Some(mask) = parse_particles(text) {
+            self.muted.store(mask, Ordering::Relaxed);
         } else if initial {
-            self.muted.store(false, Ordering::Relaxed);
+            self.muted.store(0, Ordering::Relaxed);
         }
     }
 
-    fn visible_cue<'a>(&self, bytes: &'a [u8]) -> Option<(&'a str, [i32; 3])> {
-        if self.muted.load(Ordering::Relaxed) {
+    fn visible_cue<'a>(&self, cue: Cue, bytes: &'a [u8]) -> Option<(&'a str, [i32; 3])> {
+        if self.muted.load(Ordering::Relaxed) & cue.bit() != 0 {
             return None;
         }
         decode(bytes)
     }
 }
 
-fn parse_particles(text: &str) -> Option<bool> {
-    let mut enabled = None;
+fn parse_particles(text: &str) -> Option<u8> {
+    let mut seen = 0;
+    let mut muted = 0;
     for line in text.lines() {
         let line = line.split('#').next()?.trim();
         if line.is_empty() {
             continue;
         }
         let (key, value) = line.split_once('=')?;
-        if key.trim() != "first_claim_particles" || enabled.is_some() {
+        let bit = match key.trim() {
+            "first_claim_particles" => Cue::FirstClaim.bit(),
+            "unopened_particles" => Cue::Unopened.bit(),
+            _ => return None,
+        };
+        if seen & bit != 0 {
             return None;
         }
-        enabled = Some(value.trim().parse::<bool>().ok()?);
+        seen |= bit;
+        if !value.trim().parse::<bool>().ok()? {
+            muted |= bit;
+        }
     }
-    Some(enabled.unwrap_or(true))
+    Some(muted)
 }
 
 fn encode(dimension: &str, pos: [i32; 3]) -> Option<PayloadBytes> {
@@ -96,7 +132,7 @@ fn decode(bytes: &[u8]) -> Option<(&str, [i32; 3])> {
     Some((dimension, pos))
 }
 
-fn in_range(player: [f64; 3], block: [i32; 3]) -> bool {
+pub(crate) fn in_range(player: [f64; 3], block: [i32; 3]) -> bool {
     player
         .into_iter()
         .zip(block)
@@ -110,31 +146,47 @@ pub(crate) fn register(
     context: &RegistrationContext,
     settings: Arc<ClientCueSettings>,
 ) {
-    let spark = registrar.particle_key("minecraft:happy_villager");
-    // Older clients may decline the channel. Neither side replies on it.
-    registrar
-        .payload_handlers()
-        .registrar("1")
-        .optional()
-        .play_to_client(
-            PayloadId(CHANNEL.into()),
-            Some(Arc::new(Receiver {
-                spark,
-                fixture: context.game_tests_enabled(),
-                settings,
-            })),
-        );
+    for (cue, particle) in [
+        (Cue::FirstClaim, "minecraft:happy_villager"),
+        (Cue::Unopened, "minecraft:enchant"),
+    ] {
+        let spark = registrar.particle_key(particle);
+        // Older clients may decline either channel. Neither side replies on it.
+        registrar
+            .payload_handlers()
+            .registrar("1")
+            .optional()
+            .play_to_client(
+                PayloadId(cue.channel().into()),
+                Some(Arc::new(Receiver {
+                    cue,
+                    spark,
+                    fixture: context.game_tests_enabled(),
+                    settings: Arc::clone(&settings),
+                })),
+            );
+    }
 }
 
 pub(crate) fn send(host: &mut dyn ServerHost, player: PlayerRef, dimension: &str, pos: [i32; 3]) {
+    send_cue(host, player, dimension, pos, Cue::FirstClaim);
+}
+
+pub(crate) fn send_cue(
+    host: &mut dyn ServerHost,
+    player: PlayerRef,
+    dimension: &str,
+    pos: [i32; 3],
+    cue: Cue,
+) {
     if let Some(bytes) = encode(dimension, pos) {
-        // Do not fall back to the broadcast level particle API if the peer
-        // does not support this optional packet.
-        let _ = player.send_payload(host, &PayloadId(CHANNEL.into()), bytes);
+        // Do not fall back to a world broadcast if the peer declines this channel.
+        let _ = player.send_payload(host, &PayloadId(cue.channel().into()), bytes);
     }
 }
 
 struct Receiver {
+    cue: Cue,
     spark: ParticleKey,
     fixture: bool,
     settings: Arc<ClientCueSettings>,
@@ -148,7 +200,7 @@ impl IPayloadHandler for Receiver {
     ) -> Result<(), PayloadHandleError> {
         // Local rendering preference only: the sender, wire format and
         // authoritative claim/advancement accounting do not change.
-        let Some((dimension, pos)) = self.settings.visible_cue(&bytes.0) else {
+        let Some((dimension, pos)) = self.settings.visible_cue(self.cue, &bytes.0) else {
             return Ok(());
         };
         let Ok(player) = context.player() else {
@@ -165,18 +217,32 @@ impl IPayloadHandler for Receiver {
         {
             return Ok(());
         }
+        // An ambient pulse is only cosmetic. If the locally loaded block
+        // was removed or replaced during packet transit, discard the pulse.
+        if self.cue == Cue::Unopened && !crate::ambient::is_holder(host, dimension, pos) {
+            return Ok(());
+        }
         let [x, y, z] = pos.map(f64::from);
         let options = ParticleOptions::simple(self.spark);
-        let submitted = OFFSETS
-            .into_iter()
+        let offsets: &[[f64; 2]] = if self.cue == Cue::Unopened {
+            &[[0.5, 0.5]]
+        } else {
+            &OFFSETS
+        };
+        let submitted = offsets
+            .iter()
+            .copied()
             .filter(|[dx, dz]| {
                 host.add_particle(&options, [x + dx, y + 1.05, z + dz], [0.0, 0.025, 0.0])
             })
             .count();
         if self.fixture {
             let line = format!(
-                "Lootr first-claim cue {dimension} {} {} {} submitted {submitted}",
-                pos[0], pos[1], pos[2]
+                "Lootr {} cue {dimension} {} {} {} submitted {submitted}",
+                self.cue.label(),
+                pos[0],
+                pos[1],
+                pos[2]
             );
             #[cfg(not(target_arch = "wasm32"))]
             eprintln!("{line}");
@@ -184,7 +250,11 @@ impl IPayloadHandler for Receiver {
             {
                 // wasm32-unknown-unknown has no diagnostic stdout. Keep an
                 // isolated, bounded receipt only when game-test mode is on.
-                let path = crate::api::ConfigPath::new("qa-first-claim-cues.txt").unwrap();
+                let path = crate::api::ConfigPath::new(match self.cue {
+                    Cue::FirstClaim => "qa-first-claim-cues.txt",
+                    Cue::Unopened => "qa-unopened-cues.txt",
+                })
+                .unwrap();
                 let files = host.data_files();
                 let mut log = files.read(&path).unwrap_or_default();
                 if log.len() + line.len() + 1 <= 4096 {
@@ -209,10 +279,10 @@ mod tests {
         let a = ClientCueSettings::default();
         let b = ClientCueSettings::default();
         let visible = Some(("minecraft:overworld", pos));
-        assert_eq!(a.visible_cue(&cue.0), visible);
+        assert_eq!(a.visible_cue(Cue::FirstClaim, &cue.0), visible);
         a.apply_text("first_claim_particles = false # quiet\r\n", true);
-        assert_eq!(a.visible_cue(&cue.0), None);
-        assert_eq!(b.visible_cue(&cue.0), visible);
+        assert_eq!(a.visible_cue(Cue::FirstClaim, &cue.0), None);
+        assert_eq!(b.visible_cue(Cue::FirstClaim, &cue.0), visible);
         for malformed in [
             "first_claim_particles = on",
             "first_claim_particles = true\nfirst_claim_particles = false",
@@ -220,15 +290,37 @@ mod tests {
             "first_claim_particles",
         ] {
             a.apply_text(malformed, false);
-            assert_eq!(a.visible_cue(&cue.0), None, "{malformed}");
+            assert_eq!(a.visible_cue(Cue::FirstClaim, &cue.0), None, "{malformed}");
         }
         a.apply_text(DEFAULT_CONFIG, false);
-        assert_eq!(a.visible_cue(&cue.0), visible);
-        assert_eq!(a.visible_cue(&[0; 9]), None);
+        assert_eq!(a.visible_cue(Cue::FirstClaim, &cue.0), visible);
+        assert_eq!(a.visible_cue(Cue::FirstClaim, &[0; 9]), None);
         a.apply_text("first_claim_particles = false", false);
         a.apply_text("invalid", true);
-        assert_eq!(a.visible_cue(&cue.0), visible);
-        assert_eq!(parse_particles("# Default only\n"), Some(true));
+        assert_eq!(a.visible_cue(Cue::FirstClaim, &cue.0), visible);
+        assert_eq!(parse_particles("# Default only\n"), Some(0));
+    }
+
+    #[test]
+    fn unopened_preference_is_independent_and_keeps_first_claim_wire_contract() {
+        let settings = ClientCueSettings::default();
+        let cue = encode("minecraft:overworld", [7, 70, -1]).unwrap();
+        settings.apply_text("unopened_particles = false", true);
+        assert!(settings.visible_cue(Cue::FirstClaim, &cue.0).is_some());
+        assert!(settings.visible_cue(Cue::Unopened, &cue.0).is_none());
+        settings.apply_text(
+            "unopened_particles = true\nunopened_particles = false",
+            false,
+        );
+        assert!(settings.visible_cue(Cue::Unopened, &cue.0).is_none());
+        settings.apply_text(
+            "first_claim_particles = false\nunopened_particles = true",
+            false,
+        );
+        assert!(settings.visible_cue(Cue::FirstClaim, &cue.0).is_none());
+        assert!(settings.visible_cue(Cue::Unopened, &cue.0).is_some());
+        assert_eq!(Cue::FirstClaim.channel(), "lootr:first_claim");
+        assert_eq!(Cue::Unopened.channel(), "lootr:unopened");
     }
 
     #[test]
@@ -275,12 +367,20 @@ mod tests {
             HostSide::Server(&mut client),
             &mut api::ConfigLoadingEvent { config: &disabled },
         );
-        assert!(receiver_settings.visible_cue(&cue.0).is_some());
+        assert!(
+            receiver_settings
+                .visible_cue(Cue::FirstClaim, &cue.0)
+                .is_some()
+        );
         lootr.config_loading(
             HostSide::Client(&mut client),
             &mut api::ConfigLoadingEvent { config: &disabled },
         );
-        assert!(receiver_settings.visible_cue(&cue.0).is_none());
+        assert!(
+            receiver_settings
+                .visible_cue(Cue::FirstClaim, &cue.0)
+                .is_none()
+        );
 
         for (id, kind, file) in [
             ("lootr", ConfigKind::Server, CONFIG_FILE),
@@ -292,14 +392,22 @@ mod tests {
                 HostSide::Client(&mut client),
                 &mut api::ConfigReloadingEvent { config: &other },
             );
-            assert!(receiver_settings.visible_cue(&cue.0).is_none());
+            assert!(
+                receiver_settings
+                    .visible_cue(Cue::FirstClaim, &cue.0)
+                    .is_none()
+            );
         }
         let enabled = config_file("lootr", ConfigKind::Client, CONFIG_FILE, DEFAULT_CONFIG);
         lootr.config_reloading(
             HostSide::Client(&mut client),
             &mut api::ConfigReloadingEvent { config: &enabled },
         );
-        assert!(receiver_settings.visible_cue(&cue.0).is_some());
+        assert!(
+            receiver_settings
+                .visible_cue(Cue::FirstClaim, &cue.0)
+                .is_some()
+        );
     }
 
     #[test]

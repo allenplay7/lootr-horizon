@@ -73,6 +73,8 @@ Players do not need operator permissions to use `/lootr notices` to check their 
 
 On a compatible client, a first new personal claim can show a small burst of particles near the container for the opener alone. To mute only this effect, set `first_claim_particles = false` in that client's `config/lootr-client.conf`. The setting defaults to true and reloads while the client is running. It does not change timer notices, advancement credit, inventories, or other clients. Older clients that do not support the optional cue still get their private inventory.
 
+A server can opt in to sparse, owner-only hints with `ambient_unopened_particles = true` in the server config. The cue marks a nearby Lootr container with no saved claim for **that viewer**. It is off by default on the server. Each client can independently mute it with `unopened_particles = false` in `config/lootr-client.conf`. The optional pulse has no items or other players' state and does not affect first-claim sparks, ordinary storage or loot. This is a short-range hint, not Java's frustum-based particle field or player-specific textures.
+
 Set `power_comparators = false` to make converted-container comparators output 0. When Horizon reloads the setting, converted containers notify nearby comparators on their next block-entity tick. Containers outside ticking range catch up when they resume ticking.
 
 ## Conversion filters

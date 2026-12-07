@@ -85,6 +85,14 @@ pub fn has_inventory(data: &Compound, player: u128) -> bool {
     data.contains_key(&player_key(player).as_str().into())
 }
 
+/// A cosmetic cue must not guess that an ambiguous or pending claim is new.
+pub(crate) fn unclaimed_for_cue(data: &Compound, player: u128) -> bool {
+    !has_inventory(data, player)
+        && !data
+            .keys()
+            .any(|key| claim_owner(&key.to_string_lossy()) == Some(player))
+}
+
 fn opened_key(player: u128) -> String {
     format!("{OPENED_PREFIX}{player:032x}")
 }

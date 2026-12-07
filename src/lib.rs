@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 mod advancements;
+mod ambient;
 mod claim_feedback;
 mod container_sounds;
 #[cfg(test)]
@@ -256,6 +257,7 @@ fn close_menus_at(
 }
 
 struct TimerPart {
+    ambient: Arc<ambient::Queue>,
     settings: Arc<Mutex<Settings>>,
     menus: MenuSessions,
     sounds: container_sounds::Queue,
@@ -286,6 +288,19 @@ impl api::BlockEntityPart for TimerPart {
         let settings = self.settings.lock().unwrap().clone();
         let power_changed = settings.sync_comparator_power(&mut event.entity.nbt);
         let visit = settings.visit(&mut event.entity.nbt, now, false);
+        if settings.ambient_unopened_particles
+            && !matches!(visit, Visit::Decayed)
+            && let Some(entity) = host.block_entity_identity(level, event.pos)
+        {
+            self.ambient.offer(
+                Container {
+                    entity,
+                    level,
+                    pos: event.pos,
+                },
+                now,
+            );
+        }
         // Wake comparators through Horizon's output-signal update. Merely
         // changing an analog hook's answer does not queue an evaluation.
         if power_changed
@@ -313,6 +328,7 @@ impl api::BlockEntityPart for TimerPart {
 
 #[derive(Default)]
 struct Lootr {
+    ambient: Arc<ambient::Queue>,
     menus: MenuSessions,
     client_cues: Arc<claim_feedback::ClientCueSettings>,
     sounds: container_sounds::Queue,
@@ -456,6 +472,7 @@ impl Hooks for Lootr {
             .block_entity_part(
                 &kind,
                 TimerPart {
+                    ambient: Arc::clone(&self.ambient),
                     settings: Arc::clone(&self.settings),
                     menus: Arc::clone(&self.menus),
                     sounds: Arc::clone(&self.sounds),
@@ -878,6 +895,8 @@ impl Hooks for Lootr {
                 self.open_for(host, player, container);
             }
         }
+        let ambient_enabled = self.settings.lock().unwrap().ambient_unopened_particles;
+        self.ambient.flush(host, level, tick, ambient_enabled);
         container_sounds::flush(host, &self.sounds, level);
     }
 
@@ -974,6 +993,7 @@ impl Hooks for Lootr {
     }
 
     fn level_unload(&self, _: &mut dyn ServerHost, event: &mut api::LevelUnloadEvent<'_>) {
+        self.ambient.unload(event.dimension);
         self.sounds
             .lock()
             .unwrap()

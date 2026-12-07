@@ -9,6 +9,8 @@ refresh_ticks = 0
 decay_ticks = 0
 # Notify the opener about a timer this many ticks away. Zero disables notices.
 timer_notify_ticks = 600
+# Opt in to sparse, private hints for nearby unopened Lootr containers.
+ambient_unopened_particles = false
 # Upstream Lootr powers a comparator on a private container by default.
 power_comparators = true
 # Comma-separated namespaced IDs or namespace names. Empty means no restriction.
@@ -32,6 +34,7 @@ pub struct Settings {
     refresh_ticks: i64,
     decay_ticks: i64,
     timer_notify_ticks: i64,
+    pub ambient_unopened_particles: bool,
     power_comparators: bool,
     conversion_enabled: bool,
     conversion: Arc<ConversionPolicy>,
@@ -54,6 +57,7 @@ impl Default for Settings {
             refresh_ticks: 0,
             decay_ticks: 0,
             timer_notify_ticks: 600,
+            ambient_unopened_particles: false,
             power_comparators: true,
             conversion_enabled: true,
             conversion: Arc::new(ConversionPolicy::default()),
@@ -107,6 +111,9 @@ impl Settings {
                 "decay_ticks" => settings.decay_ticks = i64::from(value.parse::<u32>().ok()?),
                 "timer_notify_ticks" => {
                     settings.timer_notify_ticks = i64::from(value.parse::<u32>().ok()?);
+                }
+                "ambient_unopened_particles" => {
+                    settings.ambient_unopened_particles = value.parse().ok()?
                 }
                 "power_comparators" => {
                     settings.power_comparators = match value {

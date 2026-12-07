@@ -355,3 +355,50 @@ in that chest. Save and fully restart the host, then reconnect both players.
 The guest still has one emerald, their claim stays empty, the host's claim
 remains stocked and the ordinary chest still shows one diamond. There must be
 no loose items.
+
+
+## Verify owner-only unopened hints
+
+Install both candidate formats in turn in a new disposable Horizon 26.3
+instance on the pinned host. Use two distinct Survival players, timers
+disabled and the one-emerald table from the [fixture pack](../tests/fixtures/custom-loot-pack).
+Keep an ordinary barrel with one shared diamond next to one prepared
+Lootr chest. For diagnostics start both clients in game-test mode and
+record only the new `Lootr unopened cue` lines or the separate WASM
+`qa-unopened-cues.txt` receipts. First-claim receipts are independent.
+
+1. With the default server config, keep both players within eight blocks
+   for at least 100 running world ticks. Neither gets a cue. Set
+   `ambient_unopened_particles = true` server-side and wait for the
+   reload and the next sampled pulse. Both now get an unopened cue for
+   the same chest and none for the ordinary barrel. Confirm zero saved
+   claims and unchanged inventories.
+2. Have only the host open and take their emerald. After the next pulse
+   window, the host receives no more unopened receipts for that chest
+   while the guest still does. Then drain the guest's one emerald.
+   Neither receives another unopened pulse for that chest. Neither
+   menu refills and the ordinary barrel still has the shared diamond.
+3. Repeat on a second prepared chest. Before either opens it, turn off
+   only the guest's `unopened_particles` and verify that the host still
+   sees the hint. Re-enable it and move the guest beyond eight blocks
+   or to another dimension. No new guest cue should appear until they
+   return. A malformed live edit must leave both local particle
+   preferences at their last valid values. Resetting one spent claim
+   on the first chest enables its hint again only for that owner and
+   must not issue an item by itself.
+4. Stop the host after restoring both clients nearby. Restart with
+   the same save and identities. Recheck the unopened second chest and
+   both spent/reset controls, without opening any claimed chest.
+   Check that neither inventory gained items, the seed and saved
+   private slots did not change, and there are no loose items.
+5. Repeat the spent-vs-unclaimed split on a stopped disposable v0.4.3
+   copy. An older depleted claim is sufficient to suppress a cue with
+   no history migration. An older client that declines the optional
+   channel must still receive its loot and ordinary shared storage.
+
+The port samples loaded holders roughly once per four seconds, considers
+at most 64 candidates at a time, and selects at most one nearby target
+per viewer per sampled tick. It does not send another player's claim
+status, synchronize inventory NBT, or persist a visual flag. This does
+not reproduce upstream frustum culling, refreshing/decay particles or
+viewer-specific skins.

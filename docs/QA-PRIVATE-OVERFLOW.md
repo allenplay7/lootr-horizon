@@ -90,3 +90,36 @@ data modify block <pos> <alias-key> set from block <pos> <canonical-key>
 
 This is a damaged-save control, not a change to the standard lower-case
 save format or an automatic repair. Do not run it on a real save.
+
+
+## Preserve untouched saved slots during a withdrawal
+
+Use a fresh disposable LAN save with the four-emerald fixture, two Survival
+players and an ordinary barrel with one shared diamond. Disable refresh and
+decay. Both players open the converted chest and close it without taking
+anything. In the guest's claim only, use `data modify block` to set the
+existing emerald count to the NBT byte `4b` and add a stack with count
+`2s` and a literal name in a different slot. For example, if slot 12 is
+unoccupied:
+
+```mcfunction
+data modify block <pos> lootr_player_<guest-uuid>."12" set value {id:"minecraft:diamond",count:2s,components:{"minecraft:custom_name":"Sealed sample"}}
+```
+
+Read back the whole block entity before continuing. Count types and the
+component payload are part of the comparison. Use a separate world from
+the malformed-save controls.
+
+1. With a free main inventory slot, the guest right-clicks their emerald
+   stack once. The only saved change is `4b` becoming `3b` in that slot.
+   The guest receives one emerald. Their other slot, the host's private
+   claim, the table and seed, and the ordinary barrel are unchanged.
+2. Fully stop and restart the host. The guest must still see three
+   emeralds and the named stack. Withdraw the last three. Only the
+   emerald slot key is removed. The named stack must keep `2s` and the
+   exact component payload in the saved claim.
+3. Take the named stack. The guest has exactly four emeralds and two named
+   diamonds. Their claim is an empty compound, not missing. Open it once
+   more and again after a full restart. It stays empty. The host still
+   sees four unwithdrawn private emeralds, and both players see the same
+   one shared diamond in the ordinary barrel. There are no loose items.

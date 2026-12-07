@@ -1586,7 +1586,8 @@ fn reset_target(
     }
     let entity = host.block_entity(level, pos).ok_or(())?;
     let data = entity.data(host).ok_or(())?;
-    Ok(storage::resettable_claim(&data, uuid)?.then_some((Container { entity, level, pos }, data)))
+    Ok(storage::resettable_claim(host, &data, uuid)?
+        .then_some((Container { entity, level, pos }, data)))
 }
 
 enum AreaCell {
@@ -2480,6 +2481,7 @@ mod command_tests {
 
     #[test]
     fn bulk_reset_refuses_the_entire_batch_if_one_selected_claim_is_malformed() {
+        let host = FakeHost::new();
         let area = InspectArea::new([0, 64, 0], [1, 64, 0]).unwrap();
         let owner = 11_u128;
         let unaffected = 22_u128;
@@ -2508,7 +2510,7 @@ mod command_tests {
                 ]),
             ];
             let read = |uuid, pos: [i32; 3]| {
-                storage::resettable_claim(&containers[pos[0] as usize], uuid)
+                storage::resettable_claim(&host, &containers[pos[0] as usize], uuid)
                     .map(|matches| matches.then_some(pos))
             };
             assert_eq!(
@@ -2525,7 +2527,68 @@ mod command_tests {
     }
 
     #[test]
+    fn bulk_reset_preserves_an_entire_plan_if_a_later_claim_cannot_decode() {
+        let mut host = FakeHost::new();
+        let emerald = api::Identifier::parse("minecraft:emerald").unwrap();
+        host.registries.resolve_items([emerald]).unwrap();
+        let owner = 17_u128;
+        let unaffected = 18_u128;
+        let ordinary = 19_u128;
+        let key = |uuid| format!("lootr_player_{uuid:032x}");
+        let area = InspectArea::new([0, 64, 0], [2, 64, 0]).unwrap();
+        let stack = |id| {
+            api::Compound::from([
+                ("id".into(), Tag::String(id)),
+                ("count".into(), Tag::Int(1)),
+            ])
+        };
+        let claims = |stack| Tag::compound([("0", Tag::Compound(stack))]);
+        let registered = stack("minecraft:emerald".into());
+        let first = api::Compound::from([(
+            key(owner).as_str().into(),
+            Tag::Compound(api::Compound::new()),
+        )]);
+        let mut bad_patch = registered.clone();
+        bad_patch.insert(
+            "components".into(),
+            Tag::compound([("minecraft:damage", Tag::Int(-1))]),
+        );
+        for unreadable in [stack("fixture:private_item_sentinel".into()), bad_patch] {
+            let mut saved = [
+                first.clone(),
+                api::Compound::from([
+                    (key(owner).as_str().into(), claims(unreadable)),
+                    (key(unaffected).as_str().into(), claims(registered.clone())),
+                ]),
+                api::Compound::from([(
+                    "Items".into(),
+                    Tag::List(vec![Tag::Compound(registered.clone())]),
+                )]),
+            ];
+            let before = saved.clone();
+            let plan = |rows: &[api::Compound; 3], uuid| {
+                reset_plan(&area, |pos| {
+                    storage::resettable_claim(&host, &rows[pos[0] as usize], uuid)
+                        .map(|has| has.then_some(pos))
+                })
+            };
+            assert!(storage::validate_inventory_layout(&saved[1], owner).is_ok());
+            assert!(storage::inspect_inventory(&host, &saved[1], owner).is_err());
+            assert_eq!(
+                plan(&saved, owner),
+                Err(ResetPlanError::Unreadable([1, 64, 0]))
+            );
+            assert_eq!(plan(&saved, unaffected), Ok(vec![[1, 64, 0]]));
+            assert_eq!(plan(&saved, ordinary), Ok(vec![]));
+            assert_eq!(saved, before);
+            saved[1].insert(key(owner).as_str().into(), claims(registered.clone()));
+            assert_eq!(plan(&saved, owner), Ok(vec![[0, 64, 0], [1, 64, 0]]));
+        }
+    }
+
+    #[test]
     fn bulk_reset_refuses_a_later_owner_alias_without_changing_the_plan_for_other_owners() {
+        let host = FakeHost::new();
         let area = InspectArea::new([0, 64, 0], [1, 64, 0]).unwrap();
         let first = [0, 64, 0];
         let second = [1, 64, 0];
@@ -2544,7 +2607,7 @@ mod command_tests {
         ];
         let plan = |containers: &[api::Compound; 2], uuid| {
             reset_plan(&area, |pos| {
-                storage::resettable_claim(&containers[pos[0] as usize], uuid)
+                storage::resettable_claim(&host, &containers[pos[0] as usize], uuid)
                     .map(|matches| matches.then_some(pos))
             })
         };

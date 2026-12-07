@@ -289,6 +289,10 @@ must be loaded in the command's dimension and must contain at most 4,096
 positions and at most 32 matching saved claims. A malformed UUID, unreadable
 target, unrecognized private slot layout, unsupported stack record, ambiguous
 saved owner key, or excess size refuses the batch without changing any claims.
+This also applies when the saved item is missing from the running registry or
+the pinned host rejects its components. Both preview and apply validate the
+selected owner's saved stacks with the same decoder used by the private menu.
+Refusal reports the failing coordinate without revealing item or owner data.
 The preview reports counts, not identifiers or items. The apply command
 rescans and commits the selected NBT resets before closing that owner's
 affected window. It never clears another owner's claim or resets timers.
@@ -317,6 +321,19 @@ After removing just the synthetic slot, repeat the valid reset and check
 the same inventory, shared chest and no-drop controls.
 Run the same refusal once more with slot 27 absent and the explicit count
 removed from an otherwise valid slot in the second target.
+
+On a separate disposable copy, keep the first selected claim readable and
+temporarily give the later selected claim a single slot with a positive
+count but an item ID missing from the registry. Use a deliberately unregistered
+ID such as `lootr_qa:absent_item`. Repeat with a registered item and a
+component patch the pinned decoder rejects (for example `components:{"minecraft:damage":-1}`).
+The other owner's saved claim, a pending vanilla chest, and ordinary shared
+storage are controls. Require both area commands to refuse at the later
+coordinate without revealing the item ID or component. Compare both sets of
+saved NBT and live menus before and after the refusal and after a full host
+restart. Restore just the original slot, verify the preview and apply now
+work, then verify exactly one intentional refill and no loose items. The
+explicit single-target reset commands retain their existing behavior.
 
 On a separate disposable copy, leave the first selected claim valid and use
 the [owner spelling fixture](QA-PRIVATE-OVERFLOW.md#refuse-two-spellings-of-the-same-saved-owner)

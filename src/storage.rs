@@ -849,6 +849,60 @@ mod tests {
     }
 
     #[test]
+    fn withdrawal_refuses_an_alias_added_after_the_owner_opened() {
+        const OWNER: u128 = 0xabcd;
+        const OTHER: u128 = 0xabce;
+        let key = player_key(OWNER);
+        let alias = "lootr_player_0000000000000000000000000000AbCd";
+        let mut host = FakeHost::new();
+        let emerald = Identifier::parse("minecraft:emerald").unwrap();
+        host.registries.resolve_items([emerald.clone()]).unwrap();
+        let stack = ItemStack::new(host.item_key(&emerald).unwrap(), 4).unwrap();
+        let mut data = Compound::from([(TABLE_SEED.into(), Tag::Long(-555))]);
+        set_inventory(&host, &mut data, OWNER, &[Some(stack.clone())]).unwrap();
+        set_inventory(&host, &mut data, OTHER, &[Some(stack.clone())]).unwrap();
+        let offered = read_inventory(&host, &data, OWNER).unwrap()[0]
+            .clone()
+            .unwrap();
+        let canonical = data.get(&key.as_str().into()).unwrap().clone();
+        data.insert(alias.into(), canonical);
+
+        for alias_only in [false, true] {
+            if alias_only {
+                data.remove(&key.as_str().into());
+            }
+            let before = data.clone();
+            assert!(withdraw_slot(&host, &mut data, OWNER, 0, &offered, 1).is_err());
+            assert_eq!(data, before);
+        }
+
+        assert_eq!(withdraw_slot(&host, &mut data, OTHER, 0, &stack, 1), Ok(()));
+        assert_eq!(
+            read_inventory(&host, &data, OTHER).unwrap()[0]
+                .as_ref()
+                .unwrap()
+                .count(),
+            3
+        );
+        assert_eq!(data.get(&TABLE_SEED.into()), Some(&Tag::Long(-555)));
+        assert!(!data.contains_key(&key.as_str().into()));
+
+        let original = data.remove(&alias.into()).unwrap();
+        data.insert(key.as_str().into(), original);
+        assert_eq!(
+            withdraw_slot(&host, &mut data, OWNER, 0, &offered, 1),
+            Ok(())
+        );
+        assert_eq!(
+            read_inventory(&host, &data, OWNER).unwrap()[0]
+                .as_ref()
+                .unwrap()
+                .count(),
+            3
+        );
+    }
+
+    #[test]
     fn saved_stacks_never_default_a_missing_count_or_drop_an_unknown_field() {
         let mut host = FakeHost::new();
         let diamond = Identifier::parse("minecraft:diamond").unwrap();

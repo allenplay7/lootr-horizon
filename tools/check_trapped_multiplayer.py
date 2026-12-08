@@ -198,9 +198,10 @@ def saved_marker(host, marker):
     # mentioning the token. Only a fresh reply to the read is evidence.
     value = re.escape(marker)
     suffix = re.compile(rf"(?:\"{value}\"|'{value}'|{value})\s*$")
+    storage_id = re.compile(rf"(?<![\w:/.-]){re.escape(RESTART_STORAGE)}(?![\w:/.-])")
     read_fresh_feedback(host, f"data get storage {RESTART_STORAGE} marker",
                         "the original saved fixture marker",
-                        lambda line: line.startswith(f"{RESTART_STORAGE} ")
+                        lambda line: storage_id.search(line) is not None
                         and (found := suffix.search(line)) is not None
                         and line[found.start() - 1:found.start()] == " ")
 

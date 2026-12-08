@@ -108,7 +108,7 @@ class LanModel:
             if line == f"data get storage {qa.RESTART_STORAGE} marker":
                 value = json.dumps(self.restart_marker) if self.restart_marker else "no data"
                 self.events.append({"event": "chat", "seq": len(self.events) + 1,
-                                    "text": f"{qa.RESTART_STORAGE} has the following contents: {value}"})
+                                    "text": f"Storage {qa.RESTART_STORAGE} has the following contents: {value}"})
                 return {"ok": True}
             if line.startswith("setblock "):
                 assert line == ('setblock 0 100 0 minecraft:trapped_chest[facing=north]'

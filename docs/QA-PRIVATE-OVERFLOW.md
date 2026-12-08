@@ -91,6 +91,13 @@ data modify block <pos> <alias-key> set from block <pos> <canonical-key>
 This is a damaged-save control, not a change to the standard lower-case
 save format or an automatic repair. Do not run it on a real save.
 
+Use a separate fixture to exercise an already-open menu. Let A open a valid
+claim, then have the operator insert the duplicate key before A clicks its
+previously offered stack. The click must not debit either spelling or give A
+an item. B must still be able to take their own stock. Save and restart with
+both spellings present, confirm that A cannot open the claim, and then remove
+only the synthetic alias before verifying one normal withdrawal for A.
+
 
 ## Preserve untouched saved slots during a withdrawal
 

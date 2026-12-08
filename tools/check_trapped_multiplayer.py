@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 import time
+import uuid
 
 
 TRAP = (0, 100, 0)
@@ -19,6 +20,8 @@ TRAPPED_CHEST = "minecraft:trapped_chest"
 LOOTR_TRAP = "lootr:lootr_trapped_chest"
 SEED = -1234567890123
 GUEST = "LootrTrapGuest"
+RESTART_STORAGE = "lootr_qa:trap_restart"
+RESTART_MARKER = re.compile(r"lootr-[0-9a-f]{32}")
 FILETIME_UNIX_EPOCH = 116444736000000000
 
 
@@ -166,24 +169,40 @@ def remote_guests(lan, expected_host):
     return [row for row in roster if row["name"] != expected_host]
 
 
-def saved_seed(host):
-    x, y, z = TRAP
+def read_fresh_feedback(host, command, label, matches):
     cursor = host("events", "--limit", 1).get("last")
     if type(cursor) is not int or cursor < 0:
-        raise FixtureError("Missing host event cursor before querying the saved seed")
-    host("command", f"data get block {x} {y} {z} lootr_table_seed")
-    # The pinned host renders the queried Long as SNBT at the end of its
-    # feedback line. The integrated server can reply later, and the command's
-    # recent chat can still include the answer from a previous request.
-    suffix = re.compile(rf"(?<![\w+\-]){SEED}[Ll]\s*$")
+        raise FixtureError(f"Missing host event cursor before checking {label}")
+    host("command", command)
 
     def fresh_feedback():
         return [event.get("text", "") for event in host("events", "--since", cursor)["events"]
                 if event.get("event") == "chat" and event.get("seq", 0) > cursor]
 
-    wait_for("the original signed Long seed on the converted trap", fresh_feedback,
-             lambda lines: any(isinstance(line, str) and suffix.search(line) for line in lines))
+    wait_for(label, fresh_feedback,
+             lambda lines: any(isinstance(line, str) and matches(line) for line in lines))
+
+
+def saved_seed(host):
+    x, y, z = TRAP
+    # The pinned host renders the queried Long as SNBT at the end of its
+    # feedback line. A stale chat receipt must not satisfy this query.
+    suffix = re.compile(rf"(?<![\w+\-]){SEED}[Ll]\s*$")
+    read_fresh_feedback(host, f"data get block {x} {y} {z} lootr_table_seed",
+                        "the original signed Long seed on the converted trap", suffix.search)
     return SEED
+
+
+def saved_marker(host, marker):
+    # Check the storage query's ID and terminal string, not arbitrary chat
+    # mentioning the token. Only a fresh reply to the read is evidence.
+    value = re.escape(marker)
+    suffix = re.compile(rf"(?:\"{value}\"|'{value}'|{value})\s*$")
+    read_fresh_feedback(host, f"data get storage {RESTART_STORAGE} marker",
+                        "the original saved fixture marker",
+                        lambda line: line.startswith(f"{RESTART_STORAGE} ")
+                        and (found := suffix.search(line)) is not None
+                        and line[found.start() - 1:found.start()] == " ")
 
 
 def dropped_nearby(host):
@@ -296,6 +315,11 @@ def run_case(host, guest, world, previous=None):
         or previous.get("guest") != GUEST or previous.get("power") != [0, 1, 2, 1, 0]
         or previous.get("seed") != SEED):
         raise FixtureError("The first-phase report does not match this world and its players")
+    if previous is not None:
+        marker = previous.get("fixture_marker")
+        if not isinstance(marker, str) or not RESTART_MARKER.fullmatch(marker):
+            raise FixtureError("The first-phase report has no valid fixture marker")
+        saved_marker(host, marker)
     checked_block(host, TRAP, LOOTR_TRAP if previous is not None else TRAPPED_CHEST)
     checked_block(host, CHEST, "minecraft:chest")
     expected_host = [1, 1] if previous is not None else [0, 0]
@@ -375,7 +399,7 @@ def run_case(host, guest, world, previous=None):
             raise FixtureError("Destruction changed the players' emerald counts")
         recovered = place_recovered(host, guest, empty)
         return {"phase": "reopened", "world": world, "host": lan["host"], "guest": GUEST,
-                "emeralds": [1, 1], "diamonds": [1, 0], "seed": seed,
+                "emeralds": [1, 1], "diamonds": [1, 0], "seed": seed, "fixture_marker": marker,
                 "destruction_drops": {"depleted_claims": depleted_drops, "stocked_claims": stocked_drops},
                 "recovered_chest": recovered,
                 "covered": "reopened saved claims, shared chest, signed seed, survival destruction and replacement",
@@ -426,8 +450,13 @@ def run_case(host, guest, world, previous=None):
     if [host_counts.get(EMERALD, 0), guest_counts.get(EMERALD, 0),
         host_counts.get(DIAMOND, 0), guest_counts.get(DIAMOND, 0)] != [1, 1, 1, 0]:
         raise FixtureError("Unexpected final emerald or diamond counts")
+    seed = saved_seed(host)
+    marker = f"lootr-{uuid.uuid4().hex}"
+    host("command", f"data modify storage {RESTART_STORAGE} marker set value {json.dumps(marker)}")
+    saved_marker(host, marker)
     return {"phase": "initial", "world": world, "host": lan["host"], "guest": GUEST,
-            "power": observed, "emeralds": [1, 1], "diamonds": [1, 0], "seed": saved_seed(host),
+            "power": observed, "emeralds": [1, 1], "diamonds": [1, 0], "seed": seed,
+            "fixture_marker": marker,
             "covered": "LAN viewers, reconnect, private claims, shared vanilla chest and signed seed",
             "not_covered": ["host restart", "destruction drops", "package installation and checksum"]}
 

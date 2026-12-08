@@ -25,6 +25,8 @@ class LanModel:
         self.actions = []
         self.trap_missing = False
         self.seed_text = f"{qa.SEED}L"
+        self.restart_marker = None
+        self.persist_marker = True
         self.events = []
         self.break_drops = {qa.TRAPPED_CHEST: 1}
         self.duplicate_during_pickup = False
@@ -94,6 +96,19 @@ class LanModel:
                 assert self.converted and not self.trap_missing
                 self.events.append({"event": "chat", "seq": len(self.events) + 1,
                                     "text": f"0, 100, 0 has the following block data: {self.seed_text}"})
+                return {"ok": True}
+            modify_marker = f"data modify storage {qa.RESTART_STORAGE} marker set value "
+            if line.startswith(modify_marker):
+                assert self.converted and self.menus == [None, None]
+                marker = json.loads(line.removeprefix(modify_marker))
+                assert qa.RESTART_MARKER.fullmatch(marker)
+                if self.persist_marker:
+                    self.restart_marker = marker
+                return {"ok": True}
+            if line == f"data get storage {qa.RESTART_STORAGE} marker":
+                value = json.dumps(self.restart_marker) if self.restart_marker else "no data"
+                self.events.append({"event": "chat", "seq": len(self.events) + 1,
+                                    "text": f"{qa.RESTART_STORAGE} has the following contents: {value}"})
                 return {"ok": True}
             if line.startswith("setblock "):
                 assert line == ('setblock 0 100 0 minecraft:trapped_chest[facing=north]'
@@ -245,6 +260,8 @@ class TestLanDriver(unittest.TestCase):
         self.assertEqual(result["emeralds"], [1, 1])
         self.assertEqual(result["diamonds"], [1, 0])
         self.assertEqual(result["seed"], qa.SEED)
+        self.assertTrue(qa.RESTART_MARKER.fullmatch(result["fixture_marker"]))
+        self.assertEqual(result["fixture_marker"], self.model.restart_marker)
         self.assertIn("host restart", result["not_covered"])
         actions = self.model.actions
         disconnect = next(i for i, step in enumerate(actions) if step[:2] == (1, "disconnect"))
@@ -289,6 +306,7 @@ class TestLanDriver(unittest.TestCase):
         self.assertEqual(report["phase"], "reopened")
         self.assertIn("host process restart confirmation", report["not_covered"])
         self.assertEqual(report["seed"], qa.SEED)
+        self.assertEqual(report["fixture_marker"], prior["fixture_marker"])
         self.assertEqual(report["destruction_drops"], {
             "depleted_claims": {qa.TRAPPED_CHEST: 1}, "stocked_claims": {qa.TRAPPED_CHEST: 1},
         })
@@ -365,6 +383,33 @@ class TestLanDriver(unittest.TestCase):
         self.model.actions.clear()
         prior["world"] = "lootr-qa-trapped-other"
         with self.assertRaisesRegex(qa.FixtureError, "does not match"):
+            self.run_case(previous=prior)
+        self.assertEqual(self.model.actions, [])
+
+    def test_restart_refuses_a_matching_world_without_the_original_saved_marker(self):
+        prior = self.run_case()
+        self.model.joined = False
+        self.model.actions.clear()
+        # Keep the same world name, players, signed seed, blocks and item
+        # counts. Only the first phase's saved marker is absent or different.
+        self.model.restart_marker = "lootr-" + "c" * 32
+        self.assertIn(prior["fixture_marker"], self.model.events[-1]["text"])
+        with self.assertRaisesRegex(qa.FixtureError, "original saved fixture marker"):
+            self.run_case(previous=prior)
+        self.assertFalse(any(step[1] in ("connect", "break", "place") for step in self.model.actions))
+        self.assertEqual(self.model.restart_marker, "lootr-" + "c" * 32)
+
+    def test_initial_receipt_requires_the_marker_to_read_back(self):
+        self.model.persist_marker = False
+        with self.assertRaisesRegex(qa.FixtureError, "original saved fixture marker"):
+            self.run_case()
+
+    def test_restart_rejects_initial_evidence_without_a_valid_marker(self):
+        prior = self.run_case()
+        self.model.joined = False
+        self.model.actions.clear()
+        prior["fixture_marker"] = 'invalid" marker'
+        with self.assertRaisesRegex(qa.FixtureError, "valid fixture marker"):
             self.run_case(previous=prior)
         self.assertEqual(self.model.actions, [])
 

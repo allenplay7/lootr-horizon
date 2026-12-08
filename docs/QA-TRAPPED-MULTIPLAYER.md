@@ -53,12 +53,19 @@ shared chest, and the saved signed seed from fresh command feedback. It calls
 the pinned client's `disconnect` with the guest menu
 still open. That path closes the remote transport without first issuing a
 menu-close input. It does not terminate an existing process. The driver
-leaves the clients open after the shared-chest check. For a fresh evidence
+leaves the clients open after the shared-chest check. At the end of the
+initial phase it writes and reads back one random fixture marker in the
+world's `lootr_qa:trap_restart` command storage. This does not modify a
+container or an inventory. Save that disposable world before restarting.
+For a fresh evidence
 file after saving, stopping and reopening the host, disconnect the guest
 to its title screen, reopen LAN with no guests, then rerun the same command
 with `--after-restart C:\Fixtures\trap-lan-result.json` and a new `--report`
-path. Use an initial report from this version of the driver. On Windows
-older reports also lack the process evidence needed for the second phase.
+path. Use an initial report from this version of the driver. The second
+phase reads the original marker before connecting the guest or starting
+the destructive checks. A separate save with the same world name and
+test setup cannot pass if it lacks that marker. Old reports without a
+marker must be regenerated in a fresh disposable world.
 The second phase rechecks saved claims, shared
 storage and the seed before mining the trapped chest in Survival. It then
 uses a new trap at the test position to exercise destruction while **both**

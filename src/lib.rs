@@ -193,7 +193,7 @@ fn shulker_clearance_uses_only_the_deflated_half_block_on_its_opening_face() {
     assert!(shulker_lid_box(pos, "unknown").is_none());
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct Container {
     entity: BlockEntityRef,
     level: LevelRef,

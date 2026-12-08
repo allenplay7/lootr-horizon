@@ -6,7 +6,7 @@ use std::{collections::HashMap, sync::Mutex};
 
 const INTERVAL: i64 = 20;
 const GROUPS: i64 = 4;
-const MAX_CANDIDATES: usize = 64;
+const MAX_CANDIDATES_PER_VIEWER: usize = 64;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Policy {
@@ -50,7 +50,11 @@ pub(crate) struct Queue(Mutex<HashMap<LevelRef, Frame>>);
 
 struct Frame {
     tick: i64,
-    viewers: Vec<[f64; 3]>,
+    viewers: HashMap<u128, Nearby>,
+}
+
+struct Nearby {
+    at: [f64; 3],
     holders: Vec<Container>,
 }
 
@@ -65,7 +69,7 @@ impl Queue {
         self.offer_with_viewers(holder, now, || {
             viewers_in_level(host, holder.level)
                 .into_iter()
-                .map(|(_, at)| at)
+                .map(|(player, at)| (player.uuid(), at))
                 .collect()
         });
     }
@@ -74,7 +78,7 @@ impl Queue {
         &self,
         holder: Container,
         now: i64,
-        viewers: impl FnOnce() -> Vec<[f64; 3]>,
+        viewers: impl FnOnce() -> Vec<(u128, [f64; 3])>,
     ) {
         if phase(holder.pos) != now.rem_euclid(GROUPS * INTERVAL) {
             return;
@@ -84,36 +88,45 @@ impl Queue {
             .get(&holder.level)
             .is_none_or(|frame| frame.tick != now)
         {
-            // Take one position snapshot for this level and tick. Do not
-            // spend its bounded candidate budget on distant loaded chunks.
+            // Take one position snapshot per level and tick. A dense
+            // group around one player cannot exhaust another's budget.
             queued.insert(
                 holder.level,
                 Frame {
                     tick: now,
-                    viewers: viewers(),
-                    holders: Vec::new(),
+                    viewers: viewers()
+                        .into_iter()
+                        .map(|(uuid, at)| {
+                            (
+                                uuid,
+                                Nearby {
+                                    at,
+                                    holders: Vec::new(),
+                                },
+                            )
+                        })
+                        .collect(),
                 },
             );
         }
         let frame = queued.get_mut(&holder.level).unwrap();
-        if frame.holders.len() < MAX_CANDIDATES
-            && frame
-                .viewers
-                .iter()
-                .any(|&at| claim_feedback::in_range(at, holder.pos))
-            && !frame.holders.contains(&holder)
-        {
-            frame.holders.push(holder);
+        for nearby in frame.viewers.values_mut() {
+            if nearby.holders.len() < MAX_CANDIDATES_PER_VIEWER
+                && claim_feedback::in_range(nearby.at, holder.pos)
+                && !nearby.holders.contains(&holder)
+            {
+                nearby.holders.push(holder);
+            }
         }
     }
 
-    fn drain(&self, level: LevelRef, now: i64) -> Vec<Container> {
+    fn drain(&self, level: LevelRef, now: i64) -> HashMap<u128, Nearby> {
         self.0
             .lock()
             .unwrap()
             .remove(&level)
             .filter(|frame| frame.tick == now)
-            .map(|frame| frame.holders)
+            .map(|frame| frame.viewers)
             .unwrap_or_default()
     }
 
@@ -131,29 +144,37 @@ impl Queue {
         now: i64,
         policy: Policy,
     ) {
-        let holders = self.drain(level, now);
-        if !policy.enabled() || holders.is_empty() {
+        let viewers = self.drain(level, now);
+        if !policy.enabled() || viewers.values().all(|nearby| nearby.holders.is_empty()) {
             return;
         }
-        let players = viewers_in_level(host, level);
-        let candidates: Vec<_> = holders
-            .into_iter()
-            .filter(|holder| {
-                players
-                    .iter()
-                    .any(|(_, at)| claim_feedback::in_range(*at, holder.pos))
-                    && host.block_entity_identity(level, holder.pos) == Some(holder.entity)
-                    && is_holder(host, level.dimension_id(), holder.pos)
-            })
-            .filter_map(|holder| {
-                let data = holder.entity.data(host)?;
-                storage::table(&data, storage::TABLE)?;
-                Some((holder.pos, data))
-            })
-            .collect();
-
-        for (player, at) in players {
-            if let Some((pos, cue)) = select(&candidates, player.uuid(), at, now, policy) {
+        // A holder shared by many viewers needs only one live validation
+        // and NBT read. Never reuse data across block-entity identities.
+        let mut cache = HashMap::new();
+        for (player, at) in viewers_in_level(host, level) {
+            let Some(nearby) = viewers.get(&player.uuid()) else {
+                continue;
+            };
+            for &holder in &nearby.holders {
+                if !claim_feedback::in_range(at, holder.pos) {
+                    continue;
+                }
+                cache.entry(holder).or_insert_with(|| {
+                    if host.block_entity_identity(level, holder.pos) != Some(holder.entity)
+                        || !is_holder(host, level.dimension_id(), holder.pos)
+                    {
+                        return None;
+                    }
+                    let data = holder.entity.data(host)?;
+                    storage::table(&data, storage::TABLE)?;
+                    Some(data)
+                });
+            }
+            let candidates = nearby
+                .holders
+                .iter()
+                .filter_map(|holder| Some((holder.pos, cache.get(holder)?.as_ref()?)));
+            if let Some((pos, cue)) = select(candidates, player.uuid(), at, now, policy) {
                 claim_feedback::send_cue(host, player, level.dimension_id(), pos, cue);
             }
         }
@@ -181,24 +202,23 @@ pub(crate) fn is_holder(host: &dyn Host, dimension: &str, pos: [i32; 3]) -> bool
         })
 }
 
-fn select(
-    candidates: &[([i32; 3], Compound)],
+fn select<'a>(
+    candidates: impl Iterator<Item = ([i32; 3], &'a Compound)>,
     player: u128,
     at: [f64; 3],
     now: i64,
     policy: Policy,
 ) -> Option<([i32; 3], Cue)> {
     candidates
-        .iter()
         .filter(|(pos, _)| claim_feedback::in_range(at, *pos))
         .filter_map(|(pos, data)| {
             let cue = policy.for_viewer(data, player, now)?;
             let distance = at
                 .into_iter()
-                .zip(crate::center(*pos))
+                .zip(crate::center(pos))
                 .map(|(a, b)| (a - b).powi(2))
                 .sum::<f64>();
-            Some((*pos, distance, cue))
+            Some((pos, distance, cue))
         })
         .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)))
         .map(|(pos, _, cue)| (pos, cue))
@@ -208,6 +228,21 @@ fn select(
 mod tests {
     use super::*;
     use crate::api::{Tag, testing::FakeHost};
+
+    fn choose(
+        candidates: &[([i32; 3], Compound)],
+        player: u128,
+        at: [f64; 3],
+        policy: Policy,
+    ) -> Option<([i32; 3], Cue)> {
+        select(
+            candidates.iter().map(|(pos, data)| (*pos, data)),
+            player,
+            at,
+            0,
+            policy,
+        )
+    }
 
     #[test]
     fn a_nearby_hint_uses_only_the_receiving_players_claim_and_never_reveals_items() {
@@ -229,15 +264,12 @@ mod tests {
         let policy = lifecycle::Settings::parse("ambient_unopened_particles=true")
             .unwrap()
             .ambient_policy();
-        assert_eq!(select(&candidates, 11, at, 0, policy), None);
+        assert_eq!(choose(&candidates, 11, at, policy), None);
         assert_eq!(
-            select(&candidates, 12, at, 0, policy),
+            choose(&candidates, 12, at, policy),
             Some((nearest, Cue::Unopened))
         );
-        assert_eq!(
-            select(&candidates, 12, [0.0, f64::NAN, 0.0], 0, policy),
-            None
-        );
+        assert_eq!(choose(&candidates, 12, [0.0, f64::NAN, 0.0], policy), None);
         assert_eq!(candidates, before);
 
         let mut refreshed = candidates;
@@ -246,7 +278,7 @@ mod tests {
             storage::ResetClaim::Removed
         );
         assert_eq!(
-            select(&refreshed, 11, at, 0, policy),
+            choose(&refreshed, 11, at, policy),
             Some((nearest, Cue::Unopened))
         );
     }
@@ -331,7 +363,7 @@ mod tests {
         assert_ne!(phase(pos), phase([0, 64, 0]));
         let positions =
             (-5..=5).flat_map(|x| (59..=69).flat_map(move |y| (-5..=5).map(move |z| [x, y, z])));
-        let viewers = || vec![crate::center([0, 64, 0])];
+        let viewers = || vec![(11, crate::center([0, 64, 0]))];
         for pos in positions {
             host.level.block_entity(pos);
             let holder = Container {
@@ -340,7 +372,8 @@ mod tests {
                 entity: host.block_entity(level, pos).unwrap(),
             };
             queue.offer_with_viewers(holder, 0, viewers);
-            if phase(pos) == 0 && claim_feedback::in_range(viewers()[0], pos) && chosen.is_none() {
+            if phase(pos) == 0 && claim_feedback::in_range(viewers()[0].1, pos) && chosen.is_none()
+            {
                 chosen = Some(holder);
                 queue.offer_with_viewers(holder, 0, viewers);
             }
@@ -357,10 +390,10 @@ mod tests {
         };
         queue.offer_with_viewers(other_holder, 0, viewers);
         let other_ready = queue.drain(other_level, 0);
-        assert_eq!(other_ready.len(), 1);
-        assert!(other_ready[0] == other_holder);
-        let ready = queue.drain(level, 0);
-        assert_eq!(ready.len(), MAX_CANDIDATES);
+        assert_eq!(other_ready[&11].holders, [other_holder]);
+        let drained = queue.drain(level, 0);
+        let ready = &drained[&11].holders;
+        assert_eq!(ready.len(), MAX_CANDIDATES_PER_VIEWER);
         assert_eq!(ready.iter().filter(|&&entry| entry == chosen).count(), 1);
         assert!(ready.iter().all(|entry| phase(entry.pos) == 0));
 
@@ -383,7 +416,7 @@ mod tests {
         let scans = Cell::new(0);
         let viewers = || {
             scans.set(scans.get() + 1);
-            vec![crate::center(nearby)]
+            vec![(11, crate::center(nearby))]
         };
         let mut sampled = 0;
         for x in 100..1000 {
@@ -403,7 +436,7 @@ mod tests {
             );
             sampled += 1;
         }
-        assert!(sampled > MAX_CANDIDATES);
+        assert!(sampled > MAX_CANDIDATES_PER_VIEWER);
         host.level.block_entity(nearby);
         let target = Container {
             level,
@@ -412,9 +445,50 @@ mod tests {
         };
         queue.offer_with_viewers(target, now, viewers);
         let eligible = queue.drain(level, now);
-        assert_eq!(eligible.len(), 1);
-        assert!(eligible[0] == target);
+        assert_eq!(eligible[&11].holders, [target]);
         assert_eq!(scans.get(), 1);
+    }
+
+    #[test]
+    fn one_viewers_crowd_cannot_starve_the_other_viewers_holder() {
+        use crate::api::prelude::BlockEntitiesHost;
+        let mut host = FakeHost::new();
+        let level = host.level.level();
+        let queue = Queue::default();
+        let a = [0, 64, 0];
+        let b = [64, 64, 0];
+        let now = phase(b);
+        let viewers = || vec![(11, crate::center(a)), (22, crate::center(b))];
+        let mut local = Vec::new();
+        for x in -5..=5 {
+            for y in 59..=69 {
+                for z in -5..=5 {
+                    let pos = [x, y, z];
+                    if phase(pos) != now || !claim_feedback::in_range(viewers()[0].1, pos) {
+                        continue;
+                    }
+                    host.level.block_entity(pos);
+                    let holder = Container {
+                        level,
+                        pos,
+                        entity: host.block_entity(level, pos).unwrap(),
+                    };
+                    local.push(holder);
+                    queue.offer_with_viewers(holder, now, viewers);
+                }
+            }
+        }
+        assert!(local.len() > MAX_CANDIDATES_PER_VIEWER);
+        host.level.block_entity(b);
+        let target = Container {
+            level,
+            pos: b,
+            entity: host.block_entity(level, b).unwrap(),
+        };
+        queue.offer_with_viewers(target, now, viewers);
+        let ready = queue.drain(level, now);
+        assert_eq!(ready[&11].holders, local[..MAX_CANDIDATES_PER_VIEWER]);
+        assert_eq!(ready[&22].holders, [target]);
     }
 
     #[test]

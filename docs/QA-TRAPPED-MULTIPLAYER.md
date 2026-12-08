@@ -144,6 +144,30 @@ Record the package SHA-256, Horizon revision, both player identities, the five m
 values, and the restart observations. If any step fails, preserve the disposable world and both
 clients' logs before trying a fix.
 
+## Replace a viewed trap within one server tick
+
+Use a new disposable copy of the main LAN fixture with the updated fixture
+pack. Run `/scoreboard objectives add lootr_swap dummy` once. Open the chest
+with both Survival players and leave their two emeralds in their separate
+menus. Verify the supported wire is at power 2 before proceeding. From the
+host console (not a viewer's chat screen), run
+`function lootr_qa:trap_replace_same_tick`. Its commands remove and replace
+only the trap at `0 100 0`, then record the wire power inside the function,
+before the level tick can close stale menus. Use `scoreboard players get
+#before lootr_swap` and `scoreboard players get #after lootr_swap`. Both must
+report 1. A missing or zero `#before` means the test did not run the swap.
+
+Allow ticks for both old menus to close. Neither player should gain any
+emeralds or see any drops. The new trap stays at zero power. Add a fresh
+pending table with `data merge block 0 100 0 {lootr_table:"lootr_qa:chests/sample",lootr_table_seed:-321L}`.
+Before either player reopens it, verify the new holder has zero claims using
+`lootr status 0 100 0`. Give the host one new claim and the guest the other.
+Power should rise to 1 and then 2. Withdraw only the guest's emerald, save and
+restart. The guest has one emerald and an empty private menu, the host's
+emerald is still in the host's menu, and the ordinary chest still holds its
+one diamond. No items from the removed holder should survive in either menu,
+either inventory, or on the ground.
+
 ## Verify one half of a paired chest with the conversion fix
 
 Use this draft with the [pending-table fix in PR #35](https://github.com/allenplay7/lootr-horizon/pull/35). Take a new disposable normal-terrain seed-42 world with the [rearming observer and pack from PR #34](https://github.com/allenplay7/lootr-horizon/pull/34). Keep separate host logs for a fresh launch and a restart. The ordinary generated chest at `9 27 9` is the observer's positive control. Let a hopper beneath it fill, and verify exactly one ordinary roll and one emerald. Do not alter this generated chest otherwise.

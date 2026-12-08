@@ -5112,6 +5112,38 @@ fn rejects_ambiguous_timers_without_admitting_partial_bucket_data() {
 }
 
 #[test]
+fn unknown_timer_fields_block_both_exports_without_exposing_them() {
+    const FIELD: &str = "fixturePrivateDeadline";
+    for layer in ["envelope", "bucket", "row"] {
+        let mut timer = timer_file(
+            Some("f0"),
+            vec![timer_row(ID, Tag::Long(SOURCE_TIME + 250))],
+        );
+        let target = match layer {
+            "envelope" => &mut timer,
+            "bucket" => timer.get_mut("data").unwrap(),
+            "row" => {
+                let Some(Tag::List(rows)) = timer.get_mut("data").unwrap().get_mut("result") else {
+                    panic!("expected a timer fixture row");
+                };
+                rows.first_mut().unwrap()
+            }
+            _ => unreachable!(),
+        };
+        let Tag::Compound(fields) = target else {
+            panic!("expected a timer fixture compound");
+        };
+        fields.insert(FIELD.into(), text("private test sentinel"));
+        let holder = block("lootr:lootr_chest", ID, SEED);
+        let source = staging_world(vec![inventory(11, None)], holder.clone());
+        let upgrade = upgraded_world(vec![holder], 1230);
+        gzip(&source.0.join("data/lootr/ticking/refresh/f0.dat"), timer);
+        copy_java_sidecars(&source.0, &upgrade.0);
+        assert_redacted_sidecar_refusal(&source.0, &upgrade.0, "unsupported Java timer", FIELD);
+    }
+}
+
+#[test]
 fn audit_refuses_timer_aliases_and_unknown_lootr_metadata_instead_of_dropping_them() {
     for (path, bucket, reason) in [
         ("lootr-refreshdata.dat", None, "noncanonical timer path"),

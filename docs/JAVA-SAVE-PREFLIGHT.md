@@ -57,6 +57,11 @@ an absent timer. Preflight refuses those paths, as well as unrecognized
 deprecated `Lootr-AdvancementData.dat` file is still reported as other
 metadata and is not converted.
 
+The timer audit also refuses fields outside the pinned Java timer envelope,
+bucket data, or deadline row. It does not silently copy only the recognized
+deadline when the rest of its saved record has unknown semantics. The
+report names the refused record layer without printing the field or value.
+
 ## Stage a small fixture for the future writer
 
 Use this only on a stopped disposable world with Java team loot known to be

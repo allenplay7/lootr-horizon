@@ -79,6 +79,19 @@ fn clock(level: &Tag) -> Result<i64> {
     }
 }
 
+fn require_fields(tag: &Tag, allowed: &[&str], error: &'static str) -> Result<()> {
+    let Tag::Compound(fields) = tag else {
+        return Err(error.into());
+    };
+    if fields.keys().any(|key| match key.to_string() {
+        Ok(key) => !allowed.contains(&key.as_str()),
+        Err(_) => true,
+    }) {
+        return Err(error.into());
+    }
+    Ok(())
+}
+
 #[derive(Default)]
 pub(super) struct Timers(BTreeMap<(Kind, u128), Option<i64>>);
 
@@ -93,7 +106,20 @@ impl Timers {
         if int(root, "DataVersion")? != VERSION {
             return Err("timer file is not Java 1.21.1".into());
         }
+        // Only the pinned Java writer's format has known deadline semantics.
+        // Never silently strip an extension or report its private contents.
+        require_fields(
+            root,
+            &["DataVersion", "data"],
+            "unsupported Java timer envelope",
+        )?;
         let data = root.get("data").ok_or("missing saved timer data")?;
+        let fields: &[&str] = if bucket.is_some() {
+            &["result", "cachedName"]
+        } else {
+            &["result"]
+        };
+        require_fields(data, fields, "unsupported Java timer data")?;
         let rows = list(data, "result")?;
         let Some(bucket) = bucket else {
             return if rows.is_empty() {
@@ -108,6 +134,7 @@ impl Timers {
         let now = clock(level)?;
         let mut checked = BTreeMap::new();
         for row in rows {
+            require_fields(row, &["id", "value"], "unsupported Java timer row")?;
             let id = uuid(row.get("id"))?;
             if format!("{:02x}", id >> 120) != bucket {
                 return Err("timer UUID is in the wrong bucket".into());

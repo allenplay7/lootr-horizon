@@ -8,6 +8,9 @@ use std::path::{Path, PathBuf};
 
 pub(super) fn create(base: &Path, overlay: &Path, output: &Path) -> Result<usize> {
     let (base, overlay, manifest) = overlay_manifest::checked(base, overlay)?;
+    if manifest.base_generator.is_none() {
+        return Err("rebuild the overlay with a bound generator before materializing".into());
+    }
     let output = output_path(output, &base, &overlay)?;
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
@@ -23,6 +26,7 @@ pub(super) fn create(base: &Path, overlay: &Path, output: &Path) -> Result<usize
         if java_lootr_directory(&output)?.is_some() {
             return Err("disposable copy still contains Java Lootr sidecars".into());
         }
+        manifest.verify_generator(&output)?;
         manifest.verify_maps(&output)?;
         // Inspect the files we actually copied before publishing level.dat.
         // Unlisted regions are not bound by the overlay's fingerprints.

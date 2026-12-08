@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 
 const HORIZON_DATA_VERSION: i32 = horizon_core::version::DATA_VERSION;
 const SECTOR: u64 = 4096;
+pub(super) const GENERATOR_PATH: &str = "data/minecraft/world_gen_settings.dat";
 
 pub(super) fn write(
     source: &Path,
@@ -30,11 +31,17 @@ pub(super) fn write(
     if claim_tree(&destination)? != source_lootr {
         return Err("offline upgrade and Java source have different Lootr sidecars".into());
     }
+    let (source_seed, source_level) = snapshot_java_seed(&source)?;
+    let (upgraded_seed, base_generator) = snapshot_horizon_seed(&destination)?;
+    if source_seed != upgraded_seed {
+        return Err("Java source and upgraded world have different generator seeds".into());
+    }
     let map_refs = map_refs::references(&records)?;
     let maps = map_refs::verify_upgrade(&source, &destination, &map_refs)?;
     let mut manifest = Manifest {
         base_level,
         base_lootr: source_lootr,
+        base_generator: Some(base_generator),
         maps,
         regions: BTreeMap::new(),
     };
@@ -99,6 +106,9 @@ pub(super) fn write(
         if claim_tree(&source)? != manifest.base_lootr {
             return Err("Java Lootr sidecars changed while preparing the overlay".into());
         }
+        if snapshot_java_seed(&source)?.1 != source_level {
+            return Err("Java level.dat changed while preparing the overlay".into());
+        }
         if map_refs::verify_upgrade(&source, &destination, &map_refs)? != manifest.maps {
             return Err("map inputs changed while preparing the overlay".into());
         }
@@ -111,16 +121,46 @@ pub(super) fn write(
     result
 }
 
-pub(super) fn snapshot_clock(base: &Path) -> Result<(i64, String)> {
+fn snapshot_nbt(base: &Path, relative: &str) -> Result<(Tag, String)> {
     let mut bytes = Vec::new();
-    base_file(base, Path::new("level.dat"))?
+    base_file(base, Path::new(relative))?
         .take(LIMIT as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(io_err)?;
     if bytes.len() > LIMIT {
-        return Err("compressed destination level.dat exceeds 32 MiB".into());
+        return Err(format!("compressed {relative} exceeds 32 MiB"));
     }
-    let level = read_nbt(MultiGzDecoder::new(bytes.as_slice()))?;
+    Ok((
+        read_nbt(MultiGzDecoder::new(bytes.as_slice()))?,
+        fingerprint(bytes.as_slice())?,
+    ))
+}
+
+fn snapshot_java_seed(source: &Path) -> Result<(i64, String)> {
+    let (level, hash) = snapshot_nbt(source, "level.dat")?;
+    let seed = level
+        .get("Data")
+        .and_then(|data| data.get("WorldGenSettings"))
+        .and_then(|generator| generator.get("seed"));
+    match seed {
+        Some(Tag::Long(seed)) => Ok((*seed, hash)),
+        _ => Err("Java world generator seed is unavailable".into()),
+    }
+}
+
+fn snapshot_horizon_seed(base: &Path) -> Result<(i64, String)> {
+    let (settings, hash) = snapshot_nbt(base, GENERATOR_PATH)?;
+    if int(&settings, "DataVersion")? != HORIZON_DATA_VERSION {
+        return Err("destination generator settings have not been upgraded".into());
+    }
+    match settings.get("data").and_then(|data| data.get("seed")) {
+        Some(Tag::Long(seed)) => Ok((*seed, hash)),
+        _ => Err("destination world generator seed is unavailable".into()),
+    }
+}
+
+pub(super) fn snapshot_clock(base: &Path) -> Result<(i64, String)> {
+    let (level, hash) = snapshot_nbt(base, "level.dat")?;
     let data = level.get("Data").ok_or("missing destination world data")?;
     if int(data, "DataVersion")? != HORIZON_DATA_VERSION {
         return Err("destination has not been upgraded to the pinned Horizon world version".into());
@@ -131,7 +171,7 @@ pub(super) fn snapshot_clock(base: &Path) -> Result<(i64, String)> {
     if *now < 0 {
         return Err("invalid destination game time".into());
     }
-    Ok((*now, fingerprint(bytes.as_slice())?))
+    Ok((*now, hash))
 }
 
 pub(super) fn snapshot_region(

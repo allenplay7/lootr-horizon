@@ -203,7 +203,30 @@ fn level_data() -> Tag {
     Tag::compound([
         ("DataVersion", Tag::Int(VERSION)),
         ("Time", Tag::Long(SOURCE_TIME)),
+        (
+            "WorldGenSettings",
+            Tag::compound([("seed", Tag::Long(FIXTURE_WORLD_SEED))]),
+        ),
     ])
+}
+
+const FIXTURE_WORLD_SEED: i64 = -9172836450123;
+const FIXTURE_GENERATOR: &str = "data/minecraft/world_gen_settings.dat";
+
+fn write_fixture_generator(world: &Path, seed: i64, structures: bool) {
+    gzip(
+        &world.join(FIXTURE_GENERATOR),
+        Tag::compound([
+            ("DataVersion", Tag::Int(horizon_core::version::DATA_VERSION)),
+            (
+                "data",
+                Tag::compound([
+                    ("seed", Tag::Long(seed)),
+                    ("generate_features", Tag::Byte(i8::from(structures))),
+                ]),
+            ),
+        ]),
+    );
 }
 
 fn timer_row(id: u128, value: Tag) -> Tag {
@@ -690,6 +713,7 @@ fn upgraded_world(mut entities: Vec<Tag>, clock: i64) -> Scratch {
             ]),
         )]),
     );
+    write_fixture_generator(&world.0, FIXTURE_WORLD_SEED, true);
     let mut vanilla = block("minecraft:chest", ID + 1, 0);
     *vanilla.get_mut("x").unwrap() = Tag::Int(POS[0] - 1);
     let Tag::Compound(fields) = &mut vanilla else {
@@ -1097,6 +1121,12 @@ fn overlay_verifies_exact_base_and_refuses_stale_replayed_or_damaged_inputs() {
     fs::create_dir_all(region.parent().unwrap()).unwrap();
     fs::write(&level, &base_level).unwrap();
     fs::write(&region, &base_region).unwrap();
+    fs::create_dir_all(clone.0.join(FIXTURE_GENERATOR).parent().unwrap()).unwrap();
+    fs::copy(
+        dest.0.join(FIXTURE_GENERATOR),
+        clone.0.join(FIXTURE_GENERATOR),
+    )
+    .unwrap();
     copy_java_sidecars(&dest.0, &clone.0);
     let verify = || overlay_manifest::verify(&clone.0, &output);
     assert_eq!(verify(), Ok(1));
@@ -1283,6 +1313,65 @@ fn overlay_rejects_changed_claims_and_timer_paths_before_writing_a_new_world() {
 }
 
 #[test]
+fn overlay_binds_the_upgraded_generator_even_when_claims_and_terrain_match() {
+    let holder = block("lootr:lootr_chest", ID, SEED);
+    let source = staging_world(vec![inventory(11, Some(vec![item(7)]))], holder.clone());
+    let base = upgraded_world(vec![holder], 1230);
+    copy_java_sidecars(&source.0, &base.0);
+    let output = Scratch::new();
+    let overlay = output.0.join("overlay");
+    let fixture = output.0.join("fixture");
+    let file = base.0.join(FIXTURE_GENERATOR);
+    let original = fs::read(&file).unwrap();
+
+    write_fixture_generator(&base.0, 17, true);
+    let wrong = fs::read(&file).unwrap();
+    assert_eq!(
+        build_region_overlay(&source.0, &base.0, &overlay, io::sink()),
+        Err("Java source and upgraded world have different generator seeds".into()),
+    );
+    assert!(!overlay.exists());
+    assert_eq!(fs::read(&file).unwrap(), wrong);
+
+    fs::write(&file, &original).unwrap();
+    assert!(build_region_overlay(&source.0, &base.0, &overlay, io::sink()).unwrap());
+    assert_eq!(overlay_manifest::verify(&base.0, &overlay), Ok(1));
+
+    // Keep the seed unchanged but alter another generation setting. Its
+    // exact upgraded file must be bound independently of level.dat.
+    write_fixture_generator(&base.0, FIXTURE_WORLD_SEED, false);
+    let modified = fs::read(&file).unwrap();
+    assert_eq!(
+        overlay_manifest::verify(&base.0, &overlay),
+        Err("stopped base generator settings differ from the overlay input".into()),
+    );
+    assert!(fixture_copy::create(&base.0, &overlay, &fixture).is_err());
+    assert!(!fixture.exists());
+    assert_eq!(fs::read(&file).unwrap(), modified);
+
+    fs::write(&file, &original).unwrap();
+    assert_eq!(fixture_copy::create(&base.0, &overlay, &fixture), Ok(1));
+    assert_eq!(fs::read(fixture.join(FIXTURE_GENERATOR)).unwrap(), original);
+
+    let manifest = overlay.join("OVERLAY.txt");
+    let current = fs::read_to_string(&manifest).unwrap();
+    let legacy = current
+        .lines()
+        .filter(|line| !line.starts_with("generator "))
+        .collect::<Vec<_>>()
+        .join("\n")
+        .replacen("overlay v4", "overlay v3", 1);
+    fs::write(manifest, legacy).unwrap();
+    assert_eq!(overlay_manifest::verify(&base.0, &overlay), Ok(1));
+    let refused = output.0.join("legacy-fixture");
+    assert_eq!(
+        fixture_copy::create(&base.0, &overlay, &refused),
+        Err("rebuild the overlay with a bound generator before materializing".into())
+    );
+    assert!(!refused.exists());
+}
+
+#[test]
 fn overlay_reads_the_hashed_snapshot_and_refuses_a_changed_input_before_publication() {
     let holder = block("lootr:lootr_chest", ID, SEED);
     let dest = upgraded_world(vec![holder], 1230);
@@ -1300,6 +1389,10 @@ fn overlay_reads_the_hashed_snapshot_and_refuses_a_changed_input_before_publicat
     let manifest = overlay_manifest::Manifest {
         base_level,
         base_lootr: overlay_manifest::claim_tree(&base).unwrap(),
+        base_generator: Some(
+            overlay_manifest::fingerprint(File::open(base.join(FIXTURE_GENERATOR)).unwrap())
+                .unwrap(),
+        ),
         maps: None,
         regions: BTreeMap::from([(relative.clone(), (base_region, String::new()))]),
     };
@@ -3699,6 +3792,37 @@ fn upstream_java_gametest_then_lootr_overlay() {
     let completed = build_region_overlay(&source, &upgraded.0, &output, &mut report);
     assert_eq!(completed, Ok(true), "{}", String::from_utf8_lossy(&report));
     assert_eq!(overlay_manifest::verify(&upgraded.0, &output), Ok(1));
+
+    // Keep genuine Java sidecars and terrain, but change the upgraded seed
+    // in a separate stopped clone. Neither new nor already-built overlays
+    // may be used with the wrong generator.
+    let wrong_generator = Scratch::new();
+    for (name, bytes) in &fixed {
+        let path = wrong_generator.0.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, bytes).unwrap();
+    }
+    let path = wrong_generator.0.join(overlay::GENERATOR_PATH);
+    let canonical = wrong_generator.0.canonicalize().unwrap();
+    let mut changed = saved(&canonical, &path).unwrap();
+    let seed = changed.get_mut("data").unwrap().get_mut("seed").unwrap();
+    let Tag::Long(actual) = *seed else {
+        panic!("expected signed generator seed")
+    };
+    *seed = Tag::Long(actual ^ 1);
+    gzip(&path, changed);
+    let wrong = fs::read(&path).unwrap();
+    let wrong_overlay = scratch.0.join("refused-generator-overlay");
+    let wrong_fixture = scratch.0.join("refused-generator-fixture");
+    assert_eq!(
+        build_region_overlay(&source, &wrong_generator.0, &wrong_overlay, io::sink()),
+        Err("Java source and upgraded world have different generator seeds".into()),
+    );
+    assert!(overlay_manifest::verify(&wrong_generator.0, &output).is_err());
+    assert!(fixture_copy::create(&wrong_generator.0, &output, &wrong_fixture).is_err());
+    assert!(!wrong_overlay.exists() && !wrong_fixture.exists());
+    assert_eq!(fs::read(&path).unwrap(), wrong);
+    println!("Changing only the upgraded generator seed blocked both overlay paths.");
     if table == "minecraft:chests/stronghold_library" && !with_map {
         let (_, _, manifest) = overlay_manifest::checked(&upgraded.0, &output).unwrap();
         assert!(

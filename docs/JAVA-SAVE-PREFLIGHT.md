@@ -169,7 +169,10 @@ and a **separate copy of that same fixture** upgraded offline to the pinned
 Horizon 26.3 DataVersion 5023. It does not perform the offline upgrade.
 The destination must still have the original Lootr block entities with
 their Java UUID, table and seed, plus explicit upgraded block-state
-properties. Its Java `data/lootr` files must match the source byte for byte,
+properties. The world generator seed, which is separate from the Lootr seed,
+must match the Java world's signed seed in `level.dat`. Horizon 26.3 keeps
+that seed in `data/minecraft/world_gen_settings.dat`. Its Java `data/lootr`
+files must also match the source byte for byte,
 including their relative paths. A world played after copying can have
 different private claims or timers even though the blocks still look the
 same. The writer refuses that copy. Do not play the destination before
@@ -188,7 +191,7 @@ regions in a new directory outside all saves. The copied region bytes are
 both the input to chunk decoding and the source of the base fingerprint.
 Likewise, the destination clock and its fingerprint come from the same
 `level.dat` bytes. Before publishing the manifest, the writer rechecks
-the touched input regions, `level.dat`, and both Java Lootr sidecar trees
+the touched input regions, `level.dat`, the upgraded generator file, and both Java Lootr sidecar trees
 and refuses if they changed.
 
 For supported filled maps it also verifies the referenced 128×128 pixel data,
@@ -229,15 +232,18 @@ cargo run --locked --manifest-path tools/save-preflight/Cargo.toml -- --verify-o
 ```
 
 The read-only check compares SHA-256 fingerprints of the clone's `level.dat`,
-Java Lootr sidecar tree, each affected original region, and each replacement
-region against `OVERLAY.txt`. It refuses incomplete manifests, extra or
+upgraded generator file, Java Lootr sidecar tree, each affected original
+region, and each replacement region against `OVERLAY.txt`. It refuses incomplete manifests, extra or
 missing overlay files, and regions that already contain the replacement.
 This fingerprint-only command does not rescan retained terrain or entities.
 It is not a signature or a live save lock. Rebuild older overlays with a
-v1 or missing manifest. New v3 manifests also bind the referenced Horizon
-map files and allocation counter, when present. Older v2 overlays remain
-readable for fixtures without supported filled maps. Materialization checks
-the copied map data before exposing a usable `level.dat`.
+v1 or missing manifest. Version 3 also binds the referenced Horizon map files
+and allocation counter, when present. Version 4 additionally binds the exact
+26.3 generator file. Versions 2 and 3 remain readable for fingerprint checks
+using the fields they recorded, but must be rebuilt before materialization.
+Materialization checks the copied generator and map data before exposing a
+usable `level.dat`. A shared seed is not proof the worlds were copied from
+the same save. Use a stopped offline upgrade of the original fixture.
 
 For a **live disposable fixture only**, materialize the overlay and the same
 stopped upgrade in one new directory. Do not point this command at a real save.

@@ -1,5 +1,7 @@
 //! Read-only byte checks for a stopped overlay base and its replacement files.
-use super::{Result, io_err, java_lootr_directory, map_refs, open, region};
+use super::{
+    Result, io_err, java_lootr_directory, map_refs, open, overlay::GENERATOR_PATH, region,
+};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, OpenOptions};
@@ -7,7 +9,8 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 const NAME: &str = "OVERLAY.txt";
-const HEADER: &str = "Lootr region overlay v3; not a world.";
+const HEADER: &str = "Lootr region overlay v4; not a world.";
+const MAP_HEADER: &str = "Lootr region overlay v3; not a world.";
 const LEGACY_HEADER: &str = "Lootr region overlay v2; not a world.";
 const MAX_BYTES: usize = 1024 * 1024;
 const MAX_REGIONS: usize = 2048;
@@ -82,12 +85,22 @@ fn hash_claim_files(
 pub(super) struct Manifest {
     pub base_level: String,
     pub base_lootr: String,
+    pub base_generator: Option<String>,
     pub maps: Option<map_refs::Binding>,
     // Path -> SHA-256 of the exact region copied, and of its replacement.
     pub regions: BTreeMap<PathBuf, (String, String)>,
 }
 
 impl Manifest {
+    pub(super) fn verify_generator(&self, base: &Path) -> Result<()> {
+        if let Some(expected) = &self.base_generator
+            && fingerprint(base_file(base, Path::new(GENERATOR_PATH))?)? != *expected
+        {
+            return Err("stopped base generator settings differ from the overlay input".into());
+        }
+        Ok(())
+    }
+
     pub(super) fn verify_maps(&self, base: &Path) -> Result<()> {
         if let Some(maps) = &self.maps {
             maps.verify(base)?;
@@ -102,6 +115,7 @@ impl Manifest {
         if claim_tree(base)? != self.base_lootr {
             return Err("stopped base Java Lootr sidecars differ from the overlay input".into());
         }
+        self.verify_generator(base)?;
         self.verify_maps(base)?;
         for (relative, (base_hash, _)) in &self.regions {
             if fingerprint(base_file(base, relative)?)? != *base_hash {
@@ -117,6 +131,10 @@ impl Manifest {
     pub(super) fn publish(&self, base: &Path, overlay: &Path) -> Result<()> {
         // Tie publication to the exact stopped bytes used by the writer.
         self.verify_base(base)?;
+        let generator = self
+            .base_generator
+            .as_deref()
+            .ok_or("missing destination generator fingerprint")?;
         let mut manifest = OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -124,7 +142,7 @@ impl Manifest {
             .map_err(io_err)?;
         writeln!(
             manifest,
-            "{HEADER}\nlevel.dat {}\ndata/lootr {}",
+            "{HEADER}\nlevel.dat {}\ndata/lootr {}\ngenerator {generator}",
             self.base_level, self.base_lootr
         )
         .map_err(io_err)?;
@@ -171,9 +189,10 @@ fn digest(s: &str) -> Result<String> {
 
 fn parse(text: &str) -> Result<Manifest> {
     let mut lines = text.lines();
-    let legacy = match lines.next() {
-        Some(HEADER) => false,
-        Some(LEGACY_HEADER) => true,
+    let version = match lines.next() {
+        Some(HEADER) => 4,
+        Some(MAP_HEADER) => 3,
+        Some(LEGACY_HEADER) => 2,
         _ => return Err("missing or unsupported overlay manifest version".into()),
     };
     let base_level = digest(
@@ -188,7 +207,17 @@ fn parse(text: &str) -> Result<Manifest> {
             .and_then(|line| line.strip_prefix("data/lootr "))
             .ok_or("missing destination Java Lootr sidecar fingerprint")?,
     )?;
-    let maps = if legacy {
+    let base_generator = if version >= 4 {
+        Some(digest(
+            lines
+                .next()
+                .and_then(|line| line.strip_prefix("generator "))
+                .ok_or("missing destination generator fingerprint")?,
+        )?)
+    } else {
+        None
+    };
+    let maps = if version == 2 {
         None
     } else {
         match lines.next() {
@@ -213,6 +242,7 @@ fn parse(text: &str) -> Result<Manifest> {
                 return Ok(Manifest {
                     base_level,
                     base_lootr,
+                    base_generator,
                     maps,
                     regions,
                 });
@@ -337,9 +367,10 @@ mod tests {
             format!("{hash} {hash} dimensions/minecraft/overworld/region/r.0.0.mca\nend 1\n");
         let legacy = format!("{}{region}", header(LEGACY_HEADER));
         assert!(parse(&legacy).unwrap().maps.is_none());
-        assert!(parse(&format!("{}{region}", header(HEADER))).is_err());
+        assert!(parse(&format!("{}{region}", header(MAP_HEADER))).is_err());
 
-        let newer = |value: &str| format!("{}maps {value}\n{region}", header(HEADER));
+        let newer = |value: &str| format!("{}maps {value}\n{region}", header(MAP_HEADER));
+        assert!(parse(&newer("-")).unwrap().base_generator.is_none());
         let bound = parse(&newer(&format!("{hash} 0,17")))
             .unwrap()
             .maps
@@ -367,8 +398,12 @@ mod tests {
     fn strict_manifest_accepts_canonical_regions_and_rejects_ambiguous_paths() {
         let hash = "0".repeat(64);
         let entry = |path| format!("{hash} {hash} {path}\n");
-        let head = format!("{HEADER}\nlevel.dat {hash}\ndata/lootr {hash}\nmaps -\n");
+        let head =
+            format!("{HEADER}\nlevel.dat {hash}\ndata/lootr {hash}\ngenerator {hash}\nmaps -\n");
         let valid = entry("dimensions/minecraft/the_end/region/r.-12.3.mca");
+        let complete = format!("{head}{valid}end 1\n");
+        assert_eq!(parse(&complete).unwrap().base_generator, Some(hash.clone()));
+        assert!(parse(&complete.replace(&format!("generator {hash}\n"), "")).is_err());
         assert_eq!(
             parse(&format!("{head}{valid}end 1\n"))
                 .unwrap()

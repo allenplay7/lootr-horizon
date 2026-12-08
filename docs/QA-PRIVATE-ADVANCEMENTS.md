@@ -389,6 +389,33 @@ must stay vanilla, the guest must see an empty slot, and there must be no extra
 emeralds, diamonds, or loose items. This checks menu ordering, not personal
 loot for vehicles.
 
+### Verify another mod's committed menu supersedes the queued chest
+
+Repeat the same disposable two-player setup with the standalone
+[storage probe](QA-AUTOMATION-PROBE.md) installed alongside Lootr and
+`--game-tests` enabled on the host. Temporarily give the guest operator
+level 2 in this fixture. Run `/lootr-menu-handoff-probe` as that guest
+without touching either chest to confirm it opens a one-row empty window
+titled **Lootr handoff control**, then close it. This command opens a
+native SDK menu for its caller. It grants no items and writes no blocks
+or claim data.
+
+Arm a fresh guest tick script before the first open of the emerald chest.
+The second step sends the fixture command without opening chat or clicking
+another block.
+
+```json
+{"name":"chest-then-mod-menu","ticks":12,"steps":{"1":["interact 9 150 9"],"2":["command lootr-menu-handoff-probe"]}}
+```
+
+The guest must receive the probe's `PASS` message and still see its empty
+control window after the script completes. The Lootr block is converted,
+but the guest has no claim or first-open credit and neither player has
+gained an item. After closing the probe, rerun the explicit Lootr open,
+withdrawal and restart checks from the cart fixture with an ordinary
+stocked chest as the separate vanilla storage control.
+Do not ship or keep the probe in a normal installation.
+
 
 ## Verify owner-only unopened hints
 

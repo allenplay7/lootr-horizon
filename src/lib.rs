@@ -474,9 +474,9 @@ fn complete_timer_tick(
         Visit::Changed => (true, true),
         Visit::Decayed => match decay(data) {
             DecayOutcome::Applied => return TimerTick::Removed,
-            // An unreadable private item defers only the destructive action.
+            // Unrecognized holder data defers only the destructive action.
             // The retained block must still serve viewers and public redstone.
-            DecayOutcome::UnreadableClaims => (false, false),
+            DecayOutcome::UnreadableClaims | DecayOutcome::UnrecognizedHolderData => (false, false),
             DecayOutcome::UnexpectedSharedData | DecayOutcome::WriteRefused => {
                 return TimerTick::Refused;
             }
@@ -1309,7 +1309,9 @@ impl Hooks for Lootr {
                     host,
                     "Lootr decay refused unexpected shared container data. No changes made.".into(),
                 ),
-                DecayOutcome::WriteRefused | DecayOutcome::UnreadableClaims => {
+                DecayOutcome::WriteRefused
+                | DecayOutcome::UnreadableClaims
+                | DecayOutcome::UnrecognizedHolderData => {
                     respond(host, "The Lootr container could not be removed.".into());
                 }
             },
@@ -2105,6 +2107,120 @@ fn decay_refuses_unexpected_shared_data_before_either_world_write() {
 
 #[cfg(test)]
 #[test]
+fn timed_decay_does_not_discard_unrecognized_holder_metadata() {
+    use api::prelude::ItemsHost;
+    let mut host = api::testing::FakeHost::new();
+    let level = host.level.level();
+    let settings = Settings::parse("decay_ticks=20\nstart_decay_while_ticking=true").unwrap();
+    let item = api::Identifier::parse("minecraft:emerald").unwrap();
+    host.registries.resolve_items([item.clone()]).unwrap();
+    let emerald = ItemStack::of(host.item_key(&item).unwrap());
+    let mut base = api::Compound::from([
+        (
+            storage::TABLE.into(),
+            Tag::String("lootr_qa:chests/sample".into()),
+        ),
+        ("lootr_table_seed".into(), Tag::Long(-555)),
+        (storage::TITLE.into(), Tag::String("Private cache".into())),
+        ("lootr_generation".into(), Tag::Long(8)),
+        ("Items".into(), Tag::List(Vec::new())),
+        ("components".into(), Tag::Compound(api::Compound::new())),
+    ]);
+    storage::set_inventory(&host, &mut base, 1, &[Some(emerald.clone())]).unwrap();
+    storage::set_inventory(&host, &mut base, 2, &[]).unwrap();
+    storage::prepare_open_history(&mut base, 2, true);
+    let mut clean = base.clone();
+    assert!(matches!(
+        settings.visit_tick(&host, &mut clean, 100, "minecraft:overworld"),
+        Visit::Scheduled
+    ));
+    settings.sync_comparator_power(&mut clean);
+    assert_eq!(
+        check_decay(&host, &clean, DecayMode::Timed { replace: true }),
+        Ok(())
+    );
+
+    for (key, value) in [
+        (
+            "fixture:add_on_state",
+            Tag::compound([("version", Tag::Int(1))]),
+        ),
+        ("lootr_future_data", Tag::Int(1)),
+        (
+            "lootr_opened_00000000000000000000000000000001",
+            Tag::Byte(2),
+        ),
+        (
+            "components",
+            Tag::compound([("fixture:custom_data", Tag::Int(1))]),
+        ),
+    ] {
+        let mut data = base.clone();
+        data.insert(key.into(), value);
+        let unarmed = data.clone();
+        assert!(
+            matches!(
+                settings.visit_tick(&host, &mut data, 100, "minecraft:overworld"),
+                Visit::Ready
+            ),
+            "{key}"
+        );
+        assert!(
+            matches!(
+                settings.visit(&host, &mut data, 100, Some("minecraft:overworld")),
+                Visit::Ready
+            ),
+            "{key}"
+        );
+        assert_eq!(data, unarmed);
+        // Represents a saved timer from before the payload was written.
+        assert_eq!(settings.schedule(&mut data, Timer::Decay, 100), Some(120));
+        settings.sync_comparator_power(&mut data);
+        let saved = data.clone();
+        assert!(matches!(
+            settings.visit(&host, &mut data, 120, None),
+            Visit::Decayed
+        ));
+        for replace in [false, true] {
+            let mode = DecayMode::Timed { replace };
+            assert_eq!(
+                check_decay(&host, &data, mode),
+                Err(DecayOutcome::UnrecognizedHolderData),
+                "{key}"
+            );
+            assert_eq!(
+                complete_timer_tick(&settings, &mut data, Visit::Decayed, |data| {
+                    finish_decay(&mut host, level, [0, 64, 0], data, mode)
+                }),
+                TimerTick::Retained {
+                    dirty: false,
+                    power_changed: false,
+                    refreshed: false
+                }
+            );
+        }
+        assert_eq!(data, saved);
+        assert_eq!(check_decay(&host, &data, DecayMode::Manual), Ok(()));
+        assert_eq!(
+            storage::read_inventory(&host, &data, 1).unwrap()[0],
+            Some(emerald.clone())
+        );
+        assert!(
+            storage::read_inventory(&host, &data, 2)
+                .unwrap()
+                .iter()
+                .all(Option::is_none)
+        );
+        data.remove(&key.into());
+        assert_eq!(
+            check_decay(&host, &data, DecayMode::Timed { replace: false }),
+            Ok(())
+        );
+    }
+}
+
+#[cfg(test)]
+#[test]
 fn automatic_decay_preserves_both_claims_when_an_item_is_missing() {
     use api::prelude::ItemsHost;
     let mut host = api::testing::FakeHost::new();
@@ -2178,6 +2294,7 @@ enum DecayOutcome {
     Applied,
     UnexpectedSharedData,
     UnreadableClaims,
+    UnrecognizedHolderData,
     WriteRefused,
 }
 
@@ -2189,8 +2306,13 @@ fn check_decay(
     if !may_decay(data) {
         return Err(DecayOutcome::UnexpectedSharedData);
     }
-    if matches!(mode, DecayMode::Timed { .. }) && !storage::claims_readable(host, data) {
-        return Err(DecayOutcome::UnreadableClaims);
+    if matches!(mode, DecayMode::Timed { .. }) {
+        if !storage::decay_metadata_is_known(data) {
+            return Err(DecayOutcome::UnrecognizedHolderData);
+        }
+        if !storage::claims_readable(host, data) {
+            return Err(DecayOutcome::UnreadableClaims);
+        }
     }
     Ok(())
 }
@@ -2341,12 +2463,14 @@ fn active_data(
             |host, uuid, session| lootr.retire_session(host, uuid, session),
         ) {
             DecayOutcome::Applied => Ok(ActiveData::Unavailable(notice)),
-            DecayOutcome::UnreadableClaims => Ok(ActiveData::Ready {
-                data,
-                changed: false,
-                refreshed: false,
-                notice: None,
-            }),
+            DecayOutcome::UnreadableClaims | DecayOutcome::UnrecognizedHolderData => {
+                Ok(ActiveData::Ready {
+                    data,
+                    changed: false,
+                    refreshed: false,
+                    notice: None,
+                })
+            }
             _ => Err(()),
         },
         Visit::Changed if !opening => {

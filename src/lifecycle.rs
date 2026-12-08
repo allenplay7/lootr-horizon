@@ -45,6 +45,10 @@ const DECAY_AT: &str = "lootr_decay_at";
 const GENERATION: &str = "lootr_generation";
 const COMPARATOR_POWER: &str = "lootr_comparator_power";
 
+pub(crate) fn owns_timer_field(name: &str) -> bool {
+    matches!(name, REFRESH_AT | DECAY_AT | GENERATION | COMPARATOR_POWER)
+}
+
 #[derive(Clone)]
 pub struct Settings {
     refresh_ticks: i64,
@@ -333,7 +337,8 @@ impl Settings {
             && self.decay_ticks > 0
             && !data.contains_key(&DECAY_AT.into())
             && self.decay_scope.allows(dimension, data)
-            && crate::may_decay(data);
+            && crate::may_decay(data)
+            && crate::storage::decay_metadata_is_known(data);
         if !(start_refresh || start_decay)
             || crate::storage::table(data, crate::storage::TABLE).is_none()
             || !crate::storage::can_start_tick_timer(host, data)
@@ -392,6 +397,8 @@ impl Settings {
         if self.decay_ticks > 0
             && !data.contains_key(&DECAY_AT.into())
             && opening.is_some_and(|dimension| self.decay_scope.allows(dimension, data))
+            && crate::may_decay(data)
+            && crate::storage::decay_metadata_is_known(data)
         {
             set_deadline(data, DECAY_AT, now, self.decay_ticks);
             changed = true;

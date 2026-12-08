@@ -450,6 +450,31 @@ pub fn claims_readable(host: &dyn Host, data: &Compound) -> bool {
     readable_claim_owners(host, data).all(|owner| owner.is_ok())
 }
 
+/// Automatic removal discards the whole holder, unlike a refresh or reset.
+/// Do not claim ownership of extension fields that happen to use our prefix.
+/// Shared slots and private inventories are validated by their existing guards.
+pub(crate) fn decay_metadata_is_known(data: &Compound) -> bool {
+    data.iter().all(|(key, value)| {
+        let Ok(key) = key.to_string() else {
+            return false;
+        };
+        match key.as_str() {
+            TABLE | TABLE_SEED | TITLE | "Items" => true,
+            "components" => matches!(value, Tag::Compound(patch) if patch.is_empty()),
+            name if crate::lifecycle::owns_timer_field(name) || name.starts_with(PLAYER_PREFIX) => {
+                true
+            }
+            name => name.strip_prefix(OPENED_PREFIX).is_some_and(|id| {
+                id.len() == 32
+                    && id
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                    && matches!(value, &OPEN_PENDING | &OPEN_ACCOUNTED)
+            }),
+        }
+    })
+}
+
 /// A timed refresh must not erase private records the current host cannot
 /// read. Check all saved claims before changing any claim or open history.
 pub fn try_refresh_inventories(host: &dyn Host, data: &mut Compound) -> bool {

@@ -159,6 +159,38 @@ in a separate ordinary barrel. In the first copy leave
 Immediate operator decay still intentionally deletes private claims and is
 not a recovery step for an unreadable claim.
 
+### Keep unfamiliar block-entity metadata through a decay deadline
+
+Use only disposable copies of a converted single chest with a signed seed,
+one stocked private claim and one depleted private claim. Keep a nearby
+vanilla chest with one shared diamond and turn refresh off. Schedule decay
+for the private chest, then add a synthetic field while both menus are shut:
+
+```mcfunction
+/data modify block 9 150 9 "fixture:add_on_state" set value {version:1}
+```
+
+1. Read that field back before counting the test. Let decay become overdue
+   in one copy through its loaded tick and in another copy through a player
+   interaction with `perform_decay_while_ticking = false`. Repeat both routes
+   with and without `replace_when_decayed`. In each case the original holder,
+   signed seed, metadata and deadline must remain. Both players can inspect
+   their own claims, and the elapsed deadline must not send a completion notice.
+2. Save, stop the host process and restart. Recheck the raw field, the exact
+   saved deadline, both claims, the ordinary diamond and absence of loose
+   items. Only the stocked owner should be able to take their one emerald.
+   Reopening either spent claim must not give another.
+3. In a separate unarmed copy, turn on `start_decay_while_ticking` and
+   check that neither a tick nor an ordinary private open arms decay while
+   the field is present. A clean holder with the same config still arms.
+4. Back on the overdue copy, remove just the synthetic field. The **original**
+   deadline may now remove or replace the holder as configured, with no
+   private item drops. Restart and verify the resulting block and counts.
+
+This protects unfamiliar saved fields exposed to the two decay paths,
+not data the host keeps outside those snapshots. Explicit operator decay
+is still intentional removal and is not a substitute for this check.
+
 ## Start an eligible refresh from a loaded tick
 
 Run this on the pinned Horizon build with the [fixture data pack](../tests/fixtures/custom-loot-pack)

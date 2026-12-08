@@ -16,6 +16,8 @@ Ordinary storage and containers whose loot has already generated keep their vani
 
 Converted blocks expose zero shared item slots to hoppers and other automation. Personal loot is available only through its owner's menu. See the [feature and integration matrix](docs/PARITY.md) for tested behavior and remaining gaps.
 
+The native and WebAssembly packages include the supplied Treasurework models and textures. The default uses the unclaimed designs for everyone. Claimed designs are included for resource-pack customization and do not reveal a player's claims. The original [Treasurework resource pack](resourcepacks/Lootr-Treasurework-Horizon-26.3.zip) is available separately.
+
 The first successful personal menu open for each supported container type earns a Lootr advancement. New first opens on distinct containers count toward personal milestones at 10, 25, 50 and 100. Reopens, loot refreshes, and operator resets do not add repeat credit. Existing claims can earn the type advancement on reopen without receiving new loot, but the milestone count is not backfilled. Toasts go only to the opening player, with no chat announcement or gameplay reward. See the [advancement fixture](docs/QA-PRIVATE-ADVANCEMENTS.md) and [combined LAN fixture](docs/QA-COMBINED-GAMEPLAY.md).
 
 ## Operator commands

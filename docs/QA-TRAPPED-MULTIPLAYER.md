@@ -168,6 +168,16 @@ emerald is still in the host's menu, and the ordinary chest still holds its
 one diamond. No items from the removed holder should survive in either menu,
 either inventory, or on the ground.
 
+For the menu-handoff control, repeat the same-tick replacement with the
+[disposable menu probe](QA-PRIVATE-ADVANCEMENTS.md#verify-another-mods-committed-menu-supersedes-the-queued-chest).
+Have the instrumented host install a different window for the guest before
+Lootr's next level tick. Send a click carrying the old Lootr window ID while
+it is still stale. Lootr must not debit either claim or close the guest's new
+window. The host's matching old window closes once. Keep a viewer at a
+neighboring Lootr trap as a second control. That viewer stays open and keeps
+their signal and loot. These controls require the instrumented timing, not
+two commands typed on different ticks.
+
 ## Verify one half of a paired chest with the conversion fix
 
 Use this draft with the [pending-table fix in PR #35](https://github.com/allenplay7/lootr-horizon/pull/35). Take a new disposable normal-terrain seed-42 world with the [rearming observer and pack from PR #34](https://github.com/allenplay7/lootr-horizon/pull/34). Keep separate host logs for a fresh launch and a restart. The ordinary generated chest at `9 27 9` is the observer's positive control. Let a hopper beneath it fill, and verify exactly one ordinary roll and one emerald. Do not alter this generated chest otherwise.

@@ -830,8 +830,10 @@ impl Lootr {
             .map(|(&uuid, &session)| (uuid, session))
             .collect();
         for (uuid, session) in viewers {
-            let open = host.menu(uuid, session.window).is_some();
-            if open
+            // A committed replacement invalidates this session even if the
+            // host still reports the old position or an equivalent handle.
+            if session.redstone_live
+                && host.menu(uuid, session.window).is_some()
                 && host
                     .player(uuid)
                     .is_some_and(|player| session.container.still_reachable(host, player))
@@ -1485,6 +1487,10 @@ impl Hooks for Lootr {
         let Some(session) = session.filter(|session| session.window == event.window) else {
             return;
         };
+        if !session.redstone_live {
+            self.retire_session(host, event.uuid, session);
+            return;
+        }
         let Some(player) = host.player(event.uuid) else {
             return;
         };
@@ -4079,6 +4085,129 @@ mod trapped_redstone_tests {
         );
         open_session(&lootr, 5, 4, trap);
         assert_eq!(power(), 1, "only a new viewer powers the replacement");
+
+        struct MenuHost {
+            trap: Container,
+            adjacent: Container,
+            windows: HashMap<u128, i32>,
+            closed: Vec<u128>,
+        }
+        impl MenuHost {
+            fn player_ref(&self, uuid: u128) -> PlayerRef {
+                api::__private::game::player_ref(
+                    api::EntityRef::new(self.trap.level.epoch(), uuid as u32),
+                    uuid,
+                )
+            }
+        }
+        impl api::Host for MenuHost {
+            fn backend(&self) -> Option<api::BackendRef<'_>> {
+                Some(api::__private::game::BackendRefOf::of(self))
+            }
+        }
+        api::impl_host_areas!(MenuHost, except(block_entities, players));
+        impl api::prelude::BlockEntitiesHost for MenuHost {
+            fn block_entity(&self, level: LevelRef, pos: [i32; 3]) -> Option<BlockEntityRef> {
+                [self.trap, self.adjacent]
+                    .into_iter()
+                    .find(|holder| holder.level == level && holder.pos == pos)
+                    .map(|holder| holder.entity)
+            }
+        }
+        impl api::Backend for MenuHost {}
+        api::impl_backend_areas!(MenuHost, except(entities, levels, players));
+        impl api::prelude::EntitiesBackend for MenuHost {
+            fn entity_position(&self, _: api::EntityRef) -> Option<[f64; 3]> {
+                Some(center(self.trap.pos))
+            }
+        }
+        impl api::prelude::LevelsBackend for MenuHost {
+            fn level_block(&self, _: LevelRef, _: [i32; 3]) -> Option<api::BlockKey> {
+                None
+            }
+            fn level_game_time(&self, _: LevelRef) -> Option<i64> {
+                None
+            }
+        }
+        impl api::prelude::PlayersHost for MenuHost {
+            fn player(&self, uuid: u128) -> Option<PlayerRef> {
+                self.windows
+                    .contains_key(&uuid)
+                    .then(|| self.player_ref(uuid))
+            }
+        }
+        impl api::prelude::PlayersBackend for MenuHost {
+            fn player_level(&self, _: PlayerRef) -> Option<LevelRef> {
+                Some(self.trap.level)
+            }
+            fn player_is_spectator(&self, _: PlayerRef) -> Option<bool> {
+                Some(false)
+            }
+        }
+        impl api::prelude::PlayersClientBackend for MenuHost {}
+        impl api::ServerHost for MenuHost {}
+        impl api::prelude::MenusServerHost for MenuHost {
+            fn menu(&self, player: u128, window: i32) -> Option<api::MenuRef> {
+                (self.windows.get(&player) == Some(&window))
+                    .then(|| api::__private::game::menu_ref(self.player_ref(player), window, 1))
+            }
+            fn close_menu(&mut self, player: u128) {
+                self.closed.push(player);
+                self.windows.remove(&player);
+            }
+        }
+        api::impl_server_host_areas!(MenuHost, except(menus));
+
+        // The old handles still resolve in this model. The committed state
+        // change, not an assumed generation change, must invalidate them.
+        // Player 2 already has a newer menu which must not be closed.
+        // A deferred click for player 1 survives closing their old menu.
+        lootr.pending.lock().unwrap().insert(1, (trap, 50));
+        let mut menus = MenuHost {
+            trap,
+            adjacent: neighbor,
+            windows: HashMap::from([(1, 3), (2, 9), (3, 3), (4, 3), (5, 4), (6, 8)]),
+            closed: Vec::new(),
+        };
+        open_session(&lootr, 6, 8, trap);
+        let mut sessions = lootr.menus.lock().unwrap();
+        sessions.get_mut(&6).unwrap().redstone_live = false;
+        drop(sessions);
+        lootr.menu_clicked(
+            &mut menus,
+            &mut MenuClickedEvent {
+                uuid: 6,
+                window: 8,
+                slot: 0,
+                button: 0,
+                mode: 0,
+            },
+        );
+        assert_eq!(
+            menus.closed,
+            [6],
+            "a stale click is refused before storage is read"
+        );
+        lootr.level_tick_post(
+            HostSide::Server(&mut menus),
+            &mut api::LevelTickPostEvent { level: trap.level },
+        );
+        menus.closed.sort_unstable();
+        assert_eq!(menus.closed, [1, 6]);
+        assert_eq!(menus.windows.get(&2), Some(&9));
+        let remaining = lootr.menus.lock().unwrap();
+        assert_eq!(remaining.len(), 3);
+        for player in [3, 4, 5] {
+            assert!(remaining.contains_key(&player));
+        }
+        drop(remaining);
+        assert!(lootr.pending.lock().unwrap().contains_key(&1));
+        assert_eq!(power(), 1);
+        lootr.level_tick_post(
+            HostSide::Server(&mut menus),
+            &mut api::LevelTickPostEvent { level: trap.level },
+        );
+        assert_eq!(menus.closed, [1, 6], "each stale menu closes only once");
     }
 
     #[test]

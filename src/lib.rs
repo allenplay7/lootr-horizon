@@ -601,6 +601,18 @@ impl Hooks for Lootr {
             return;
         };
         let level = event.level;
+        // Native menus have no block backing for Horizon's own validity check. Retire the
+        // viewers invalidated by block_changed before a pending open can replace their menu.
+        let displaced: Vec<_> = self
+            .menus
+            .lock()
+            .unwrap()
+            .extract_if(|_, session| session.container.level == level && !session.redstone_live)
+            .map(|(player, _)| player)
+            .collect();
+        for player in displaced {
+            host.close_menu(player);
+        }
         let Some(tick) = level.game_time(host) else {
             return;
         };
@@ -1069,6 +1081,43 @@ mod trapped_redstone_tests {
         );
         open_session(&lootr, 5, 4, trap);
         assert_eq!(power(), 1, "only a new viewer powers the replacement");
+
+        #[derive(Default)]
+        struct MenuHost {
+            closed: Vec<u128>,
+        }
+        impl api::Host for MenuHost {}
+        api::impl_host_areas!(MenuHost);
+        impl api::ServerHost for MenuHost {}
+        impl api::prelude::MenusServerHost for MenuHost {
+            fn close_menu(&mut self, player: u128) {
+                self.closed.push(player);
+            }
+        }
+        api::impl_server_host_areas!(MenuHost, except(menus));
+
+        // A new conversion queued for an old viewer must survive closing their old menu.
+        lootr.pending.lock().unwrap().insert(1, (trap, 50));
+        let mut menus = MenuHost::default();
+        lootr.level_tick_post(
+            HostSide::Server(&mut menus),
+            &mut api::LevelTickPostEvent { level: trap.level },
+        );
+        menus.closed.sort_unstable();
+        assert_eq!(menus.closed, [1, 2]);
+        let remaining = lootr.menus.lock().unwrap();
+        assert_eq!(remaining.len(), 3);
+        for player in [3, 4, 5] {
+            assert!(remaining.contains_key(&player));
+        }
+        drop(remaining);
+        assert!(lootr.pending.lock().unwrap().contains_key(&1));
+        assert_eq!(power(), 1);
+        lootr.level_tick_post(
+            HostSide::Server(&mut menus),
+            &mut api::LevelTickPostEvent { level: trap.level },
+        );
+        assert_eq!(menus.closed, [1, 2], "each stale menu closes only once");
     }
 
     #[test]

@@ -337,6 +337,7 @@ impl Settings {
         let start_refresh = self.start_refresh_while_ticking
             && self.refresh_ticks > 0
             && !data.contains_key(&REFRESH_AT.into())
+            && refresh_generation_is_readable(data)
             && self.refresh_scope.allows(dimension, data);
         let start_decay = self.start_decay_while_ticking
             && self.decay_ticks > 0
@@ -386,9 +387,13 @@ impl Settings {
             return Visit::Decayed;
         }
 
+        // Refresh replaces the generation and clears every claim. A malformed
+        // present value is not a legacy holder with no saved generation.
+        let refresh_generation_is_readable = refresh_generation_is_readable(data);
         let refresh_at = read_tick(data, REFRESH_AT);
         let refreshed = (player_action || self.perform_refresh_while_ticking)
             && self.refresh_ticks > 0
+            && refresh_generation_is_readable
             && refresh_at.is_some_and(|at| now >= at)
             && crate::storage::try_refresh_inventories(host, data);
         let mut changed = refreshed;
@@ -409,6 +414,7 @@ impl Settings {
             changed = true;
         }
         if self.refresh_ticks > 0
+            && refresh_generation_is_readable
             && !data.contains_key(&REFRESH_AT.into())
             && opening.is_some_and(|dimension| self.refresh_scope.allows(dimension, data))
         {
@@ -458,6 +464,9 @@ impl Settings {
         ]
         .into_iter()
         .filter_map(|(timer, enabled, before, after)| {
+            if timer == Timer::Refresh && !refresh_generation_is_readable(data) {
+                return None;
+            }
             let remaining = after?.saturating_sub(now);
             (enabled > 0 && (1..=self.timer_notify_ticks).contains(&remaining)).then_some((
                 remaining,
@@ -525,6 +534,10 @@ pub fn generation(data: &Compound) -> i64 {
     read_tick(data, GENERATION).unwrap_or_default()
 }
 
+fn refresh_generation_is_readable(data: &Compound) -> bool {
+    matches!(data.get(&GENERATION.into()), None | Some(Tag::Long(_)))
+}
+
 pub fn advance_generation(data: &mut Compound) {
     data.insert(
         GENERATION.into(),
@@ -589,6 +602,55 @@ mod tests {
 
     fn timer_holder(table: &str) -> Compound {
         Compound::from([(crate::storage::TABLE.into(), Tag::String(table.into()))])
+    }
+
+    #[test]
+    fn implicit_refresh_preserves_an_unreadable_saved_generation_until_repaired() {
+        let mut host = FakeHost::new();
+        let id = Identifier::parse("minecraft:emerald").unwrap();
+        host.registries.resolve_items([id.clone()]).unwrap();
+        let emerald = crate::api::ItemStack::of(host.item_key(&id).unwrap());
+        let world = "minecraft:overworld";
+        let tick_settings =
+            Settings::parse("refresh_ticks=20\nstart_refresh_while_ticking=true").unwrap();
+        let open_settings =
+            Settings::parse("refresh_ticks=20\nperform_refresh_while_ticking=false").unwrap();
+        let mut saved = timer_holder("lootr_qa:chests/sample");
+        crate::storage::set_inventory(&host, &mut saved, 1, &[]).unwrap();
+        crate::storage::set_inventory(&host, &mut saved, 2, &[Some(emerald)]).unwrap();
+        saved.insert(GENERATION.into(), Tag::String("future-format".into()));
+        saved.insert("lootr_table_seed".into(), Tag::Long(-771));
+
+        for (settings, open) in [(&tick_settings, false), (&open_settings, true)] {
+            let visit = |data: &mut Compound, now| {
+                if open {
+                    settings.visit_opening(&host, data, now, world)
+                } else {
+                    (settings.visit_tick(&host, data, now, world), None)
+                }
+            };
+            let mut data = saved.clone();
+            assert!(matches!(visit(&mut data, 100), (Visit::Ready, None)));
+            assert_eq!(data, saved, "do not implicitly arm a blocked holder");
+
+            // An existing valid schedule survives without changing any claim.
+            data.insert(REFRESH_AT.into(), Tag::Long(90));
+            let blocked = data.clone();
+            for now in [100, 120] {
+                assert!(matches!(visit(&mut data, now), (Visit::Ready, None)));
+                assert_eq!(data, blocked);
+            }
+
+            data.insert(GENERATION.into(), Tag::Long(42));
+            assert!(matches!(visit(&mut data, 140).0, Visit::Changed));
+            assert_eq!(generation(&data), 43);
+            assert_eq!(crate::storage::claimed_players(&data), 0);
+            assert_eq!(data.get(&"lootr_table_seed".into()), Some(&Tag::Long(-771)));
+            assert_ne!(deadlines(&data).0, Some(90));
+            let after_refresh = data.clone();
+            assert!(matches!(visit(&mut data, 141), (Visit::Ready, _)));
+            assert_eq!(data, after_refresh, "an overdue schedule completes once");
+        }
     }
 
     #[test]

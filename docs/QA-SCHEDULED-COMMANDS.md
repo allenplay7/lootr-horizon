@@ -365,6 +365,43 @@ restoring the item's registry entry at process start without editing the
 saved slot. It also covers a registered item whose damage component cannot
 be decoded.
 
+### Preserve an unreadable saved generation at refresh expiry
+
+Use a fresh disposable world with the one-emerald test loot table,
+`refresh_ticks = 10000`, and `decay_ticks = 0`. Use two distinct players.
+Have both open an east-facing Lootr barrel made from the pending test table
+with seed `-771L`. Only the first player takes their emerald. Keep an ordinary
+chest containing a single diamond nearby without opening it.
+
+1. Freeze ticks and use operator NBT edits on the disposable barrel only:
+   `data modify block <pos> lootr_generation set value "fixture-future-generation"`
+   and `data modify block <pos> lootr_refresh_at set value 1L`. Confirm the
+   literal string, overdue Long deadline, the first player's empty saved
+   claim and the second player's stocked claim. Unfreeze. Both claims and
+   metadata must survive loaded ticks and fresh opens. Have the first player
+   attempt to withdraw again. Their inventory must remain at one emerald.
+2. Flush the save, stop the host, restart and reconnect both identities.
+   The first player still cannot take another emerald. The second player can
+   take their original one exactly once. The String generation and Long
+   deadline must still be present, with both claims now spent.
+3. Replace **only** the malformed generation with a valid test value `42L`.
+   Do not reschedule. The existing overdue deadline should finish once and
+   advance the generation to `43L`. Reopen and take the one newly scheduled
+   refill per owner. Save, stop and restart again. Each player should still
+   have exactly two emeralds total, with no repeat payout. The barrel must
+   retain seed `-771L`, the ordinary chest must still hold one diamond, and
+   there must be no loose items near either container.
+4. Repeat in another disposable world with
+   `perform_refresh_while_ticking = false`. The test in step 1 must remain
+   blocked even on open. After repairing the Long in step 3, only interaction
+   should consume the saved deadline. The other player's stale menu must not
+   award loot from the previous generation.
+
+A legacy holder with no generation is still allowed to refresh. An existing
+non-Long generation is different. It blocks automatic arming and expiry and
+remains untouched for repair. The explicit operator commands and save layout
+have not changed.
+
 ### Close both private windows when an interaction decays the holder
 
 Use a new disposable LAN copy of the two-player trapped-chest fixture.

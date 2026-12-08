@@ -86,6 +86,51 @@ impl Region {
         self.entries[index] == original.entries[index]
     }
 
+    pub(super) fn verify_append_only(&mut self, original: &mut Self) -> Result<()> {
+        let end = original.file.metadata().map_err(io_err)?.len();
+        let mut changed = false;
+        for (&before, &after) in original.entries.iter().zip(&self.entries) {
+            if before == after {
+                continue;
+            }
+            if !matches!((before, after), (Some(_), Some((at, _))) if at >= end) {
+                return Err(
+                    "overlay must append replacements for existing chunk slots only".into(),
+                );
+            }
+            changed = true;
+        }
+        if !changed {
+            return Err("overlay region contains no appended replacement chunks".into());
+        }
+
+        // Only the first sector (the slot location table) can change in
+        // the original prefix. Compare timestamps and sectors as bytes,
+        // including records no longer referenced by the new slot table.
+        let [mut base, mut patched] = [[0u8; 32 * 1024]; 2];
+        original
+            .file
+            .seek(SeekFrom::Start(SECTOR))
+            .map_err(io_err)?;
+        self.file.seek(SeekFrom::Start(SECTOR)).map_err(io_err)?;
+        let mut remaining = end - SECTOR;
+        while remaining != 0 {
+            let count = remaining.min(base.len() as u64) as usize;
+            original
+                .file
+                .read_exact(&mut base[..count])
+                .map_err(io_err)?;
+            self.file
+                .read_exact(&mut patched[..count])
+                .map_err(io_err)?;
+            if base[..count] != patched[..count] {
+                return Err("overlay rewrote original region timestamps or sectors".into());
+            }
+            remaining -= count as u64;
+        }
+        Ok(())
+    }
+
     fn chunk(&mut self, index: usize) -> Result<Tag> {
         self.chunk_version(index, VERSION)
     }

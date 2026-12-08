@@ -1942,6 +1942,115 @@ fn materializer_checks_unchanged_slots_in_an_older_overlay_with_matching_hashes(
 }
 
 #[test]
+fn materializer_refuses_non_lootr_changes_even_with_matching_overlay_hashes() {
+    use std::io::{Seek, SeekFrom};
+    let holder = block("lootr:lootr_chest", ID, SEED);
+    let source = staging_world(
+        vec![inventory(11, None), inventory(22, Some(vec![item(7)]))],
+        holder.clone(),
+    );
+    let base = upgraded_world(vec![holder], 1230);
+    copy_java_sidecars(&source.0, &base.0);
+    let work = Scratch::new();
+    let (relative, selected) = region::upgraded_address("minecraft:overworld", POS).unwrap();
+    let ordinary_pos = [POS[0] - 1, POS[1], POS[2]];
+    let ordinary_chunk = [POS[0].div_euclid(16) - 1, POS[2].div_euclid(16)];
+    let ordinary_slot =
+        (ordinary_chunk[0].rem_euclid(32) + 32 * ordinary_chunk[1].rem_euclid(32)) as usize;
+    let base_path = base.0.join(&relative);
+    let edit = |path: &Path| {
+        fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path)
+            .unwrap()
+    };
+    overlay::append_chunk(
+        &mut edit(&base_path),
+        ordinary_slot,
+        &upgraded_neighbor(ordinary_chunk, None),
+    )
+    .unwrap();
+    let base_bytes = fs::read(&base_path).unwrap();
+
+    let clean_overlay = work.0.join("clean-overlay");
+    assert_eq!(
+        build_region_overlay(&source.0, &base.0, &clean_overlay, io::sink()),
+        Ok(true)
+    );
+    let clean_world = work.0.join("clean-world");
+    assert_eq!(
+        fixture_copy::create(&base.0, &clean_overlay, &clean_world),
+        Ok(1)
+    );
+
+    for (case, why) in [
+        ("ordinary-items", "changed an ordinary block entity"),
+        ("dropped-chunk", "existing chunk slots only"),
+        ("rewritten-root", "changed non-Lootr terrain or metadata"),
+        ("rewritten-timestamp", "rewrote original region timestamps"),
+    ] {
+        let path = work.0.join(case);
+        assert_eq!(
+            build_region_overlay(&source.0, &base.0, &path, io::sink()),
+            Ok(true)
+        );
+        let (base_root, overlay_root, mut manifest) =
+            overlay_manifest::checked(&base.0, &path).unwrap();
+        let region_path = overlay_root.join(&relative);
+        if case == "dropped-chunk" {
+            let mut file = edit(&region_path);
+            file.seek(SeekFrom::Start((ordinary_slot * 4) as u64))
+                .unwrap();
+            file.write_all(&[0; 4]).unwrap();
+        } else if case == "rewritten-timestamp" {
+            let mut file = edit(&region_path);
+            file.seek(SeekFrom::Start(4096)).unwrap();
+            file.write_all(&[base_bytes[4096] ^ 1]).unwrap();
+        } else {
+            let mut chunk = region::Region::open(&overlay_root, &region_path)
+                .unwrap()
+                .chunk_version(selected, horizon_core::version::DATA_VERSION)
+                .unwrap();
+            if case == "ordinary-items" {
+                let Some(Tag::List(rows)) = chunk.get_mut("block_entities") else {
+                    unreachable!()
+                };
+                let chest = rows
+                    .iter_mut()
+                    .find(|row| string(row, "id").as_deref() == Ok("minecraft:chest"))
+                    .unwrap();
+                assert_eq!(
+                    ["x", "y", "z"].map(|axis| int(chest, axis).unwrap()),
+                    ordinary_pos
+                );
+                *chest.get_mut("Items").unwrap() = Tag::List(vec![item(3)]);
+            } else {
+                let Tag::Compound(fields) = &mut chunk else {
+                    unreachable!()
+                };
+                fields.insert("LastUpdate".into(), Tag::Long(1234));
+            }
+            // Reproduce the writer's region layout from the original base.
+            fs::remove_file(&region_path).unwrap();
+            let (mut file, _, _) =
+                overlay::snapshot_region(&base_root, &relative, &region_path).unwrap();
+            overlay::append_chunk(&mut file, selected, &chunk).unwrap();
+        }
+        manifest.regions.get_mut(&relative).unwrap().1 =
+            overlay_manifest::fingerprint(File::open(&region_path).unwrap()).unwrap();
+        fs::remove_file(path.join("OVERLAY.txt")).unwrap();
+        manifest.publish(&base_root, &overlay_root).unwrap();
+        assert_eq!(overlay_manifest::verify(&base_root, &overlay_root), Ok(1));
+        let output = work.0.join(format!("refused-{case}"));
+        let error = fixture_copy::create(&base_root, &overlay_root, &output).unwrap_err();
+        assert!(error.contains(why), "{case}: {error}");
+        assert!(!output.exists());
+        assert_eq!(fs::read(&base_path).unwrap(), base_bytes);
+    }
+}
+
+#[test]
 fn overlay_refuses_unverified_lootr_holders_in_a_touched_destination_chunk() {
     let holder = block("lootr:lootr_chest", ID, SEED);
     let source = staging_world(vec![inventory(11, None)], holder.clone());

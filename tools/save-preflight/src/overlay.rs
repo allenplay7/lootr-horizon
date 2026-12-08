@@ -270,26 +270,98 @@ pub(super) fn verify_unreplaced_regions(
 }
 
 pub(super) fn verify_retained_slots(base: &Path, copy: &Path, relative: &Path) -> Result<()> {
-    let original = region::Region::open(base, &base.join(relative))?;
+    let mut original = region::Region::open(base, &base.join(relative))?;
     let mut replacement = region::Region::open(copy, &copy.join(relative))?;
-    // Replacement chunks are appended to each region. Offsets of all
-    // other chunks are unchanged, even for older v2 and v3 overlays.
+    // Replacement chunks are appended. All other slots keep their
+    // original offsets and the original sector bytes beneath them.
     let empty = BTreeSet::new();
     let checked = (|| {
+        replacement.verify_append_only(&mut original)?;
         for index in 0..region::CELLS {
             if replacement.populated(index) {
                 let chunk = replacement.chunk_version(index, HORIZON_DATA_VERSION)?;
                 if replacement.unchanged_slot(&original, index) {
                     verify_chunk_holders(&chunk, &empty)?;
                 } else {
-                    // Older overlays could keep this list in a changed slot.
-                    region::verify_inline_entities(&chunk)?;
+                    verify_patched_chunk(
+                        original.chunk_version(index, HORIZON_DATA_VERSION)?,
+                        &chunk,
+                    )?;
                 }
             }
         }
         Ok::<(), String>(())
     })();
     checked.map_err(|reason| format!("destination {}: {reason}", relative.display()))
+}
+
+fn verify_patched_chunk(mut expected: Tag, patched: &Tag) -> Result<()> {
+    let after = super::list(patched, "block_entities")?;
+    let Some(Tag::List(before)) = expected.get_mut("block_entities") else {
+        return Err("overlay replacement has no original block entity list".into());
+    };
+    if before.len() != after.len() {
+        return Err("overlay changed the number of block entities in a patched chunk".into());
+    }
+    let mut applied = BTreeSet::new();
+    let mut holders = Vec::new();
+    for (old, new) in before.iter_mut().zip(after) {
+        if old == new {
+            continue;
+        }
+        let kind = match string(old, "id")?.as_str() {
+            "lootr:lootr_chest" => "lootr:lootr_chest",
+            "lootr:lootr_trapped_chest" => "lootr:lootr_trapped_chest",
+            "lootr:lootr_barrel" => "lootr:lootr_barrel",
+            "lootr:lootr_shulker" => "lootr:lootr_shulker",
+            _ => return Err("overlay changed an ordinary block entity in a patched chunk".into()),
+        };
+        let pos = position(old)?;
+        if pos != position(new)?
+            || string(new, "id")? != "lootr:personal_loot"
+            || ["LootrId", "LootTable", "Items"]
+                .iter()
+                .any(|field| new.get(field).is_some())
+            || !applied.insert(pos)
+        {
+            return Err("overlay changed a Lootr holder outside its migration shape".into());
+        }
+        let Some(Tag::Long(seed)) = new.get("lootr_table_seed") else {
+            return Err("replacement Lootr holder has no signed seed".into());
+        };
+        let id = uuid(old.get("LootrId"))?;
+        verify_block_entity(
+            old,
+            &Claim {
+                id,
+                kind,
+                dimension: String::new(), // Holder verification only uses its position, kind, UUID and loot.
+                pos,
+                table: string(new, "lootr_table")?,
+                seed: *seed,
+                counts: [0; 3],
+            },
+        )?;
+        stage::verify_title(new, stage::validate_block(old)?.as_deref())?;
+        holders.push((id, kind, pos));
+        *old = new.clone();
+    }
+    if applied.is_empty() {
+        return Err("overlay patched a chunk without migrating a Java Lootr holder".into());
+    }
+    // The writer walks the canonical sidecar filenames in UUID order.
+    // Use that order too, since barrel normalization can extend a palette.
+    holders.sort_unstable();
+    for (_, kind, pos) in holders {
+        block_state::upgraded_destination(block_state::at(&expected, pos)?, kind)?;
+        if kind == "lootr:lootr_barrel" {
+            block_state::normalize_barrel(&mut expected, pos)?;
+        }
+    }
+    if &expected != patched {
+        return Err("overlay changed non-Lootr terrain or metadata in a patched chunk".into());
+    }
+    verify_chunk_holders(patched, &applied)
 }
 
 fn verify_untouched_slots(

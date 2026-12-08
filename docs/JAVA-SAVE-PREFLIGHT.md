@@ -267,7 +267,13 @@ again, including unselected slots in listed regions, so an unexpected holder
 in a region that was added after overlay publication cannot become a second
 container. It also checks the copied entity regions and legacy inline
 lists, including lists retained by older overlays. An unreadable retained
-region also refuses publication. It checks the copied level and
+region also refuses publication. For each replaced region, the materializer
+checks that original sectors and timestamps are unchanged and only existing
+chunk slots point to appended replacements. In each patched chunk, it
+compares ordinary block entities and all other terrain and metadata to the
+stopped base. Only converted Lootr holder records and their known barrel
+palette normalization may differ. A matching manifest hash alone does not
+validate those changes. It checks the copied level and
 replacements again, then publishes `level.dat` last so an interrupted
 copy has no level to open.
 The audit, fingerprint check and materializer refuse case variants of

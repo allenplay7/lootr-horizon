@@ -1,8 +1,11 @@
 import hashlib
 import io
+import json
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 
 import check_published_release as checker
@@ -122,6 +125,52 @@ class PublishedReleaseTests(unittest.TestCase):
         self.assertEqual(checker.sidecar_digest(binary, NAME), self.native)
         with self.assertRaisesRegex(ValueError, "does not name exactly"):
             checker.sidecar_digest(binary * 2, NAME)
+
+    def test_registry_checks_the_verified_bytes_and_distinguishes_both_variants(self):
+        wasm = self.add(WASM_NAME, archive(CORE, build_pin=PIN, wasm=checker.WASM_HEADER + b"\0"))
+        paths = []
+
+        def registry(argv, **kwargs):
+            path = Path(argv[2])
+            paths.append(path)
+            is_wasm = path.name == WASM_NAME
+            kind = "mod" if is_wasm else "native-mod"
+            self.assertEqual(argv, ["registry-cli", "check", str(path), "--kind", kind, "--json"])
+            self.assertEqual(path.read_bytes(), self.files[path.name])
+            report = {"id": "lootr", "version": VERSION, "kind": kind, "wasm": is_wasm,
+                      "sha256": wasm if is_wasm else self.native, "size": len(self.files[path.name]),
+                      "game": None if is_wasm else "26.3"}
+            return subprocess.CompletedProcess(argv, 0, json.dumps({"ok": True, "report": report}))
+
+        with patch.object(checker.subprocess, "run", side_effect=registry):
+            result = checker.verify(VERSION, EXPECTED, self.native, wasm, self.read,
+                                    registry_cli=Path("registry-cli"))
+        self.assertEqual([path.name for path in paths], [NAME, WASM_NAME])
+        self.assertTrue(all(not path.exists() for path in paths))
+        self.assertEqual(result["native"]["registry"]["kind"], "native-mod")
+        self.assertIs(result["wasm"]["registry"]["wasm"], True)
+
+    def test_registry_rejection_or_wrong_digest_cannot_be_reported_as_verified(self):
+        report = {"id": "lootr", "version": VERSION, "game": "26.3", "kind": "native-mod",
+                  "wasm": False, "sha256": "0" * 64, "size": len(self.files[NAME])}
+        for code, payload, message in (
+            (1, {"ok": False, "error": "invalid package"}, "invalid package"),
+            (0, {"ok": True, "report": report}, "different package facts"),
+        ):
+            with self.subTest(message=message):
+                run = subprocess.CompletedProcess([], code, json.dumps(payload))
+                with patch.object(checker.subprocess, "run", return_value=run):
+                    with self.assertRaisesRegex(ValueError, message):
+                        checker.verify(VERSION, EXPECTED, self.native, None, self.read,
+                                       registry_cli=Path("registry-cli"))
+
+    def test_registry_never_reads_bytes_that_failed_sha256(self):
+        self.files[NAME] = b"replaced"
+        with patch.object(checker.subprocess, "run") as run:
+            with self.assertRaisesRegex(ValueError, "Package SHA-256 differs"):
+                checker.verify(VERSION, EXPECTED, self.native, None, self.read,
+                               registry_cli=Path("registry-cli"))
+        run.assert_not_called()
 
     def test_downloads_refuse_non_github_or_non_https_redirects(self):
         checker.check_download_url(checker.release_url(VERSION, NAME))

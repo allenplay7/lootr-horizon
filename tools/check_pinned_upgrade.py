@@ -11,7 +11,7 @@ import tomllib
 from uuid import UUID
 
 from sdk import REV, ROOT, install
-from java_save_fixture import FIXTURE_DIMENSIONS
+from java_save_fixture import FIXTURE_DIMENSIONS, opener_controls
 
 
 # The migration draft keeps its original source SDK for the NBT tool. The
@@ -125,10 +125,11 @@ def check(horizon, java_inputs, fixture_export=None, fixture_owners=None, fixtur
             ROOT, env=env,
         )
         if java_inputs is not None:
-            from java_save_fixture import OFFLINE_NAMES, OPENER_NAMES, default_owners, generate, offline_uuid
+            from java_save_fixture import OFFLINE_NAMES, default_owners, generate
 
             owners = fixture_owners or default_owners()
-            historic, visual = map(offline_uuid, OPENER_NAMES)
+            controls = opener_controls(owners)
+            historic, visual = controls.values()
             world, pos = generate(java_inputs, root / "java-game-test", owners, fixture_timers,
                                   fixture_container, fixture_table, dimension=fixture_dimension,
                                   with_unclaimed_entity=fixture_entity_refusal,
@@ -171,7 +172,7 @@ def check(horizon, java_inputs, fixture_export=None, fixture_owners=None, fixtur
                     "vanilla_chest": [x + (-1 if x & 15 == 15 else 1), y, z],
                     "owners": {"depleted": str(owners[0]), "pickaxe": str(owners[1])},
                     "offline_names": list(OFFLINE_NAMES) if fixture_owners is None else None,
-                    "opener_controls": {OPENER_NAMES[0]: str(historic), OPENER_NAMES[1]: str(visual)},
+                    "opener_controls": {name: str(uuid) for name, uuid in controls.items()},
                     "timers": timers,
                     "filled_map_slot": 26 if fixture_filled_map or fixture_treasure_map else None,
                     "buried_treasure_map": fixture_treasure_map,
@@ -230,6 +231,11 @@ if __name__ == "__main__":
         parser.error("the unsupported entity fixture must not be exported")
     if args.fixture_owners and (len(set(args.fixture_owners)) != 2 or any(not u.int for u in args.fixture_owners)):
         parser.error("fixture owners must be distinct non-nil UUIDs")
+    if args.fixture_owners:
+        try:
+            opener_controls(args.fixture_owners)
+        except ValueError as problem:
+            parser.error(str(problem))
     if args.export_fixture and (args.export_fixture.exists() or args.export_fixture.is_symlink()):
         parser.error("the fixture export directory already exists")
     check(args.horizon_source.resolve(strict=True), args.java_fixture_inputs,

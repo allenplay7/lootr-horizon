@@ -16,7 +16,7 @@ GAME = "server.jar"
 LOOTR = "lootr-fabric-1.21.1-1.11.38.127.jar"
 GAMETEST = "fabric-gametest-api-v1-2.0.5+1bb677a619.jar"
 OFFLINE_NAMES = ("LootrFixtureA", "LootrFixtureB")
-OPENER_NAMES = ("LootrFixtureHistory", "LootrFixtureVisual")
+OPENER_NAMES = ("LootrHistory", "LootrVisual")
 FIXTURE_DIMENSIONS = {"overworld": "minecraft:overworld", "nether": "minecraft:the_nether",
                       "end": "minecraft:the_end"}
 INPUTS = {
@@ -30,6 +30,8 @@ INPUTS = {
 
 
 def offline_uuid(name):
+    if not (1 <= len(name) <= 16 and all(32 < ord(c) < 127 for c in name)):
+        raise ValueError("Fixture profile must be a Horizon login name (1–16 printable ASCII characters)")
     # Matches Horizon's UUID.nameUUIDFromBytes("OfflinePlayer:" + name).
     return UUID(bytes=hashlib.md5(f"OfflinePlayer:{name}".encode(),
                                  usedforsecurity=False).digest(), version=3)
@@ -37,6 +39,13 @@ def offline_uuid(name):
 
 def default_owners():
     return tuple(map(offline_uuid, OFFLINE_NAMES))
+
+
+def opener_controls(owners):
+    controls = {name: offline_uuid(name) for name in OPENER_NAMES}
+    if len(set(controls.values())) != 2 or set(controls.values()).intersection(owners):
+        raise ValueError("The fixture's history and visual profiles must be distinct from the saved owners")
+    return controls
 
 
 def provision(inputs, root):
@@ -65,6 +74,7 @@ def fixture_receipt(output, expected_dimension):
 def generate(inputs, root, owners, with_timers=False, container="chest", table="simple_dungeon",
              *, dimension="overworld", with_unclaimed_entity=False, with_filled_map=False,
              with_treasure_map=False):
+    historic, visual = opener_controls(owners).values()
     provision(inputs, root)
     fixtures = ROOT / "tools/save-preflight/fixtures"
     java = ["java", "-Xmx2G"]
@@ -88,7 +98,6 @@ def generate(inputs, root, owners, with_timers=False, container="chest", table="
         for clazz in classes.rglob("*.class"):
             bundle.write(clazz, clazz.relative_to(classes))
     world = root / "lootr-generated"
-    historic, visual = map(offline_uuid, OPENER_NAMES)
     result = subprocess.run(
         [*java, "-Dfabric-api.gametest=true", f"-Dlootr.fixture.empty={owners[0]}",
          f"-Dlootr.fixture.stocked={owners[1]}", f"-Dlootr.fixture.timers={str(with_timers).lower()}",

@@ -4,7 +4,7 @@ from subprocess import CalledProcessError, CompletedProcess
 from unittest.mock import patch
 
 from check_pinned_upgrade import DECEMBER_HORIZON, REV, timer_evidence, verify_horizon_source
-from java_save_fixture import fixture_receipt
+from java_save_fixture import default_owners, fixture_receipt, offline_uuid, opener_controls
 
 
 class TimerEvidenceTest(unittest.TestCase):
@@ -35,6 +35,18 @@ class TimerEvidenceTest(unittest.TestCase):
 
 
 class FixtureReceiptTest(unittest.TestCase):
+    def test_opener_controls_are_joinable_and_do_not_overlap_saved_owners(self):
+        owners = default_owners()
+        controls = opener_controls(owners)
+        self.assertEqual(set(controls), {"LootrHistory", "LootrVisual"})
+        self.assertEqual(len(set(owners) | set(controls.values())), 4)
+        self.assertEqual(offline_uuid("1234567890123456").version, 3)
+        with self.assertRaisesRegex(ValueError, "distinct"):
+            opener_controls((owners[0], controls["LootrHistory"]))
+        for invalid in ("LootrFixtureHistory", "LootrFixtureVisual", "", "a b", "LootrΔ"):
+            with self.subTest(name=invalid), self.assertRaisesRegex(ValueError, "Horizon login name"):
+                offline_uuid(invalid)
+
     def test_requires_the_reported_dimension_for_signed_coordinates(self):
         receipt = "LOOTR_FIXTURE_POS=-273,82,291\nLOOTR_FIXTURE_DIMENSION=minecraft:the_end\n"
         self.assertEqual(fixture_receipt(receipt, "end"), ("-273,82,291", "minecraft:the_end"))

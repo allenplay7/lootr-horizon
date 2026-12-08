@@ -736,14 +736,18 @@ checks.
 To check first-open history, use another disposable untimed export and a
 package with the first-open advancements from PR #26. The fixture's
 opener controls are listed in the manifest. Join with the offline profile
-named LootrFixtureHistory. Java Lootr recorded a prior open for that UUID
+named `LootrHistory`. Java Lootr recorded a prior open for that UUID
 and refreshed its inventory before saving. Opening the migrated holder
 should give this profile its normal private roll without awarding
-first-open credit. Join separately as LootrFixtureVisual, which was
+first-open credit. Join separately as `LootrVisual`, which was
 recorded only in the visual-openers list. Its first successful open should
 give first-open credit once. Neither player should get the other owner's
 stock. Repeat after a full restart and verify that paid-out slots stay
 empty and that neither profile gains additional first-open credit.
+
+Regenerate a history fixture if its manifest names `LootrFixtureHistory`
+or `LootrFixtureVisual`. Those names exceed Horizon's 16-character login
+limit. Renaming the old clients would produce the wrong offline UUIDs.
 
 ### Verify refusal of a real unclaimed Lootr entity
 

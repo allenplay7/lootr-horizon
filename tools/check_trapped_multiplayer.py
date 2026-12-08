@@ -70,9 +70,14 @@ def windows_host_process(endpoint, *, expected_process="horizon-client"):
         raise FixtureError("Expected a pinned Horizon JSON loopback endpoint") from exc
     command = (
         "$ErrorActionPreference = 'Stop'; "
-        f"$listeners = @(Get-NetTCPConnection -LocalAddress '127.0.0.1' -LocalPort {port} -State Listen); "
-        "if ($listeners.Count -ne 1) { throw 'Expected one loopback listener' }; "
-        "$p = Get-Process -Id ($listeners[0].OwningProcess); "
+        # netstat can read the loopback listener table without access to the WMI provider.
+        f"$address = '127.0.0.1:{port}'; "
+        "$owners = @(netstat.exe -ano -p tcp | ForEach-Object { "
+        r"$row = $_.Trim() -split '\s+'; "
+        "if ($row.Count -eq 5 -and $row[0] -eq 'TCP' -and $row[1] -eq $address "
+        "-and $row[2] -eq '0.0.0.0:0') { [int]$row[4] } }); "
+        "if ($LASTEXITCODE -ne 0 -or $owners.Count -ne 1) { throw 'Expected one loopback listener' }; "
+        "$p = Get-Process -Id $owners[0]; "
         "@{name=$p.ProcessName; pid=$p.Id; created=$p.StartTime.ToUniversalTime().ToFileTimeUtc()} "
         "| ConvertTo-Json -Compress"
     )

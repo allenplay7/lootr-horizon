@@ -413,6 +413,7 @@ impl api::BlockEntityPart for TimerPart {
 
 #[derive(Default)]
 struct Lootr {
+    placement_writes: conversion_placement::Writes,
     ambient: Arc<ambient::Queue>,
     menus: MenuSessions,
     client_cues: Arc<claim_feedback::ClientCueSettings>,
@@ -547,6 +548,10 @@ impl Lootr {
 
 #[api::horizon_mod]
 impl Hooks for Lootr {
+    fn block_changed(&self, _: &dyn api::LevelHost, event: &mut api::BlockChangedEvent) {
+        self.placement_writes.observe(event);
+    }
+
     fn register(&self, registrar: &mut dyn Registrar, context: &RegistrationContext) {
         *self.recovery_items.lock().unwrap() =
             Some(RECOVERY_ITEMS.map(|id| registrar.item_key(id)));
@@ -705,7 +710,14 @@ impl Hooks for Lootr {
                             .block(host, pos)
                             .ok_or("The candidate block became unavailable.")?
                             .id(host);
-                        prepare_conversion(host, level, pos, &block, &settings)
+                        prepare_conversion(
+                            &self.placement_writes,
+                            host,
+                            level,
+                            pos,
+                            &block,
+                            &settings,
+                        )
                     })
                     .summary(&dimension, &report)
             };
@@ -723,7 +735,14 @@ impl Hooks for Lootr {
         let block = block.id(host);
         if action == "prepare" {
             let settings = self.settings.lock().unwrap().clone();
-            let message = match prepare_conversion(host, level, *pos, &block, &settings) {
+            let message = match prepare_conversion(
+                &self.placement_writes,
+                host,
+                level,
+                *pos,
+                &block,
+                &settings,
+            ) {
                 Ok(()) => format!(
                     "Prepared Lootr at {dimension} {} {} {}. No claim was created.",
                     pos[0], pos[1], pos[2]
@@ -932,7 +951,10 @@ impl Hooks for Lootr {
             _ => match replacement(&block) {
                 Some(target) => {
                     let settings = self.settings.lock().unwrap().clone();
-                    (convert(host, level, pos, target, &settings), true)
+                    (
+                        convert(&self.placement_writes, host, level, pos, target, &settings),
+                        true,
+                    )
                 }
                 None => (None, false),
             },
@@ -1260,6 +1282,7 @@ fn portable_conversion_data(data: &api::Compound, allow_literal_title: bool) -> 
 }
 
 fn prepare_conversion(
+    writes: &conversion_placement::Writes,
     host: &mut dyn ServerHost,
     level: LevelRef,
     pos: [i32; 3],
@@ -1272,7 +1295,7 @@ fn prepare_conversion(
     let target = check_prepare_candidate(host, level, pos, block, settings)?;
     // Reuse the existing pending-table conversion. No call to open or roll
     // loot, no pending menu, and no timer or owner claim is created here.
-    convert(host, level, pos, target, settings)
+    convert(writes, host, level, pos, target, settings)
         .map(|_| ())
         .ok_or("Lootr could not prepare the target block.")
 }
@@ -1493,6 +1516,7 @@ fn replacement_state(
 }
 
 fn convert(
+    writes: &conversion_placement::Writes,
     host: &mut dyn ServerHost,
     level: LevelRef,
     pos: [i32; 3],
@@ -1523,6 +1547,7 @@ fn convert(
     // The pinned host unpacks the old pending table while removing the old
     // entity, even with SKIP_BLOCK_ENTITY_SIDE_EFFECTS. Detach its metadata
     // before replacement, without consuming it through the loot engine.
+    let placement = writes.begin(level.dimension_id(), pos, previous_state, next_state)?;
     host.transaction(|host, _| {
         storage::replace(host, original, storage::without_pending_loot(&data))?;
         // Only the saved data is journaled. On refusal no block was replaced
@@ -1532,6 +1557,13 @@ fn convert(
             .ok_or(())
     })
     .ok()?;
+    let uncontested = placement.uncontested();
+    drop(placement);
+    if !uncontested {
+        // A changed-and-restored cell can look fresh again. Its current
+        // occupant is not attributable to this write, including for rollback.
+        return None;
+    }
     let placed = conversion_placement::inspect(host, level, pos, next_state, LOOTR_BLOCK_ENTITY);
     match placed {
         Placement::Fresh(entity)
@@ -1546,7 +1578,9 @@ fn convert(
     // the NBT transaction. Never blindly restore over a different occupant.
     if let Some(kind) = original_kind
         && placed == conversion_placement::inspect(host, level, pos, next_state, LOOTR_BLOCK_ENTITY)
+        && let Some(recovery) = writes.begin(level.dimension_id(), pos, next_state, previous_state)
         && level.set_block(host, pos, previous_state, flags).ok() == Some(true)
+        && recovery.uncontested()
         && let Placement::Fresh(restored) =
             conversion_placement::inspect(host, level, pos, previous_state, &kind)
     {

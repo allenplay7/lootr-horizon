@@ -4008,7 +4008,11 @@ fn upstream_java_gametest_then_lootr_overlay() {
     // Derive an independent mixed destination from the real offline-upgraded
     // chunk. Leave both the Java save and the valid upgrade untouched.
     let mixed = Scratch::new();
-    fs::copy(upgraded.0.join("level.dat"), mixed.0.join("level.dat")).unwrap();
+    for relative in ["level.dat", overlay::GENERATOR_PATH] {
+        let path = mixed.0.join(relative);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::copy(upgraded.0.join(relative), path).unwrap();
+    }
     copy_java_sidecars(&source, &mixed.0);
     // This control tests only the mixed holder. Keep map dependencies
     // unchanged so a missing side file cannot cause an earlier refusal.
@@ -4042,11 +4046,8 @@ fn upstream_java_gametest_then_lootr_overlay() {
     );
     let mixed_before = fs::read(&mixed_region).unwrap();
     let mixed_output = scratch.0.join("refused-mixed-destination");
-    assert!(
-        build_region_overlay(&source, &mixed.0, &mixed_output, io::sink())
-            .unwrap_err()
-            .contains("unverified Lootr block entity")
-    );
+    let reason = build_region_overlay(&source, &mixed.0, &mixed_output, io::sink()).unwrap_err();
+    assert!(reason.contains("unverified Lootr block entity"), "{reason}");
     assert!(!mixed_output.exists());
     assert_eq!(fs::read(mixed_region).unwrap(), mixed_before);
     println!("A separate upgraded chunk with a second unverified Lootr holder was refused.");

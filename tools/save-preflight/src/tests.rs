@@ -205,7 +205,10 @@ fn level_data() -> Tag {
         ("Time", Tag::Long(SOURCE_TIME)),
         (
             "WorldGenSettings",
-            Tag::compound([("seed", Tag::Long(FIXTURE_WORLD_SEED))]),
+            Tag::compound([
+                ("seed", Tag::Long(FIXTURE_WORLD_SEED)),
+                ("generate_features", Tag::Byte(1)),
+            ]),
         ),
     ])
 }
@@ -222,7 +225,7 @@ fn write_fixture_generator(world: &Path, seed: i64, structures: bool) {
                 "data",
                 Tag::compound([
                     ("seed", Tag::Long(seed)),
-                    ("generate_features", Tag::Byte(i8::from(structures))),
+                    ("generate_structures", Tag::Byte(i8::from(structures))),
                 ]),
             ),
         ]),
@@ -1333,6 +1336,15 @@ fn overlay_binds_the_upgraded_generator_even_when_claims_and_terrain_match() {
     assert!(!overlay.exists());
     assert_eq!(fs::read(&file).unwrap(), wrong);
 
+    write_fixture_generator(&base.0, FIXTURE_WORLD_SEED, false);
+    let wrong = fs::read(&file).unwrap();
+    assert_eq!(
+        build_region_overlay(&source.0, &base.0, &overlay, io::sink()),
+        Err("Java source and upgraded world disagree on structure generation".into()),
+    );
+    assert!(!overlay.exists());
+    assert_eq!(fs::read(&file).unwrap(), wrong);
+
     fs::write(&file, &original).unwrap();
     assert!(build_region_overlay(&source.0, &base.0, &overlay, io::sink()).unwrap());
     assert_eq!(overlay_manifest::verify(&base.0, &overlay), Ok(1));
@@ -1369,6 +1381,58 @@ fn overlay_binds_the_upgraded_generator_even_when_claims_and_terrain_match() {
         Err("rebuild the overlay with a bound generator before materializing".into())
     );
     assert!(!refused.exists());
+}
+
+#[test]
+fn overlay_accepts_structures_disabled_on_both_sides_and_refuses_ambiguous_settings() {
+    let holder = block("lootr:lootr_chest", ID, SEED);
+    let source = staging_world(vec![inventory(11, Some(vec![item(7)]))], holder.clone());
+    let base = upgraded_world(vec![holder], 1230);
+    copy_java_sidecars(&source.0, &base.0);
+    let output = Scratch::new();
+    let overlay = output.0.join("overlay");
+    let file = source.0.join("level.dat");
+    let world = source.0.canonicalize().unwrap();
+    let original = saved(&world, &file).unwrap();
+    write_fixture_generator(&base.0, FIXTURE_WORLD_SEED, false);
+
+    for (key, value) in [
+        ("generate_features", Tag::Byte(2)),
+        ("generate_features", Tag::String("false".into())),
+        ("generate_structures", Tag::Byte(0)),
+    ] {
+        let mut bad = original.clone();
+        let Some(Tag::Compound(settings)) =
+            bad.get_mut("Data").unwrap().get_mut("WorldGenSettings")
+        else {
+            panic!("missing synthetic Java generator settings");
+        };
+        settings.insert(key.into(), value);
+        gzip(&file, bad);
+        let unchanged = fs::read(&file).unwrap();
+        assert!(
+            build_region_overlay(&source.0, &base.0, &overlay, io::sink())
+                .unwrap_err()
+                .contains(key)
+        );
+        assert!(!overlay.exists());
+        assert_eq!(fs::read(&file).unwrap(), unchanged);
+    }
+    let mut original = original;
+    let setting = original
+        .get_mut("Data")
+        .unwrap()
+        .get_mut("WorldGenSettings")
+        .unwrap()
+        .get_mut("generate_features")
+        .unwrap();
+    *setting = Tag::Byte(0);
+    gzip(&file, original);
+    assert_eq!(
+        build_region_overlay(&source.0, &base.0, &overlay, io::sink()),
+        Ok(true)
+    );
+    assert_eq!(overlay_manifest::verify(&base.0, &overlay), Ok(1));
 }
 
 #[test]
@@ -3823,6 +3887,29 @@ fn upstream_java_gametest_then_lootr_overlay() {
     assert!(!wrong_overlay.exists() && !wrong_fixture.exists());
     assert_eq!(fs::read(&path).unwrap(), wrong);
     println!("Changing only the upgraded generator seed blocked both overlay paths.");
+    // A stopped clone with identical terrain and claims but a different
+    // structure switch must also be refused, even before it is fingerprinted.
+    fs::write(&path, &fixed[Path::new(overlay::GENERATOR_PATH)]).unwrap();
+    let mut changed = saved(&canonical, &path).unwrap();
+    let flag = changed
+        .get_mut("data")
+        .unwrap()
+        .get_mut("generate_structures")
+        .expect("pinned DataFixer must rename the genuine Java structure setting");
+    let Tag::Byte(flag @ (0 | 1)) = flag else {
+        panic!("expected a saved generator structure switch")
+    };
+    *flag = 1 - *flag;
+    gzip(&path, changed);
+    let unchanged = fs::read(&path).unwrap();
+    assert_eq!(
+        build_region_overlay(&source, &wrong_generator.0, &wrong_overlay, io::sink()),
+        Err("Java source and upgraded world disagree on structure generation".into()),
+    );
+    assert!(fixture_copy::create(&wrong_generator.0, &output, &wrong_fixture).is_err());
+    assert!(!wrong_overlay.exists() && !wrong_fixture.exists());
+    assert_eq!(fs::read(&path).unwrap(), unchanged);
+    println!("Changing only the upgraded structure switch blocked both overlay paths.");
     if table == "minecraft:chests/stronghold_library" && !with_map {
         let (_, _, manifest) = overlay_manifest::checked(&upgraded.0, &output).unwrap();
         assert!(

@@ -170,8 +170,11 @@ Horizon 26.3 DataVersion 5023. It does not perform the offline upgrade.
 The destination must still have the original Lootr block entities with
 their Java UUID, table and seed, plus explicit upgraded block-state
 properties. The world generator seed, which is separate from the Lootr seed,
-must match the Java world's signed seed in `level.dat`. Horizon 26.3 keeps
-that seed in `data/minecraft/world_gen_settings.dat`. Its Java `data/lootr`
+must match the Java world's signed seed in `level.dat`. The structure
+generation switch must match too. The pinned Horizon DataFixer renames
+`generate_features` to `generate_structures` when moving the settings to
+`data/minecraft/world_gen_settings.dat`. The writer refuses a same-seed
+destination with a different switch or a malformed saved switch. Its Java `data/lootr`
 files must also match the source byte for byte,
 including their relative paths. A world played after copying can have
 different private claims or timers even though the blocks still look the

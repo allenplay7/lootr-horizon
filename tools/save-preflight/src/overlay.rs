@@ -31,10 +31,13 @@ pub(super) fn write(
     if claim_tree(&destination)? != source_lootr {
         return Err("offline upgrade and Java source have different Lootr sidecars".into());
     }
-    let (source_seed, source_level) = snapshot_java_seed(&source)?;
-    let (upgraded_seed, base_generator) = snapshot_horizon_seed(&destination)?;
-    if source_seed != upgraded_seed {
+    let (source_generator, source_level) = snapshot_java_generator(&source)?;
+    let (upgraded_generator, base_generator) = snapshot_horizon_generator(&destination)?;
+    if source_generator.seed != upgraded_generator.seed {
         return Err("Java source and upgraded world have different generator seeds".into());
+    }
+    if source_generator.structures != upgraded_generator.structures {
+        return Err("Java source and upgraded world disagree on structure generation".into());
     }
     let map_refs = map_refs::references(&records)?;
     let maps = map_refs::verify_upgrade(&source, &destination, &map_refs)?;
@@ -106,7 +109,7 @@ pub(super) fn write(
         if claim_tree(&source)? != manifest.base_lootr {
             return Err("Java Lootr sidecars changed while preparing the overlay".into());
         }
-        if snapshot_java_seed(&source)?.1 != source_level {
+        if snapshot_java_generator(&source)?.1 != source_level {
             return Err("Java level.dat changed while preparing the overlay".into());
         }
         if map_refs::verify_upgrade(&source, &destination, &map_refs)? != manifest.maps {
@@ -136,27 +139,63 @@ fn snapshot_nbt(base: &Path, relative: &str) -> Result<(Tag, String)> {
     ))
 }
 
-fn snapshot_java_seed(source: &Path) -> Result<(i64, String)> {
-    let (level, hash) = snapshot_nbt(source, "level.dat")?;
-    let seed = level
-        .get("Data")
-        .and_then(|data| data.get("WorldGenSettings"))
-        .and_then(|generator| generator.get("seed"));
-    match seed {
-        Some(Tag::Long(seed)) => Ok((*seed, hash)),
-        _ => Err("Java world generator seed is unavailable".into()),
+struct GeneratorOptions {
+    seed: i64,
+    structures: bool,
+}
+
+fn structure_generation(settings: &Tag, key: &str, wrong_key: &str) -> Result<bool> {
+    if settings.get(wrong_key).is_some() {
+        return Err(format!(
+            "unexpected structure generation setting {wrong_key}"
+        ));
+    }
+    match settings.get(key) {
+        // Horizon's saved world generator defaults to enabling structures.
+        None | Some(Tag::Byte(1)) => Ok(true),
+        Some(Tag::Byte(0)) => Ok(false),
+        _ => Err(format!("invalid structure generation setting {key}")),
     }
 }
 
-fn snapshot_horizon_seed(base: &Path) -> Result<(i64, String)> {
-    let (settings, hash) = snapshot_nbt(base, GENERATOR_PATH)?;
-    if int(&settings, "DataVersion")? != HORIZON_DATA_VERSION {
+fn snapshot_java_generator(source: &Path) -> Result<(GeneratorOptions, String)> {
+    let (level, hash) = snapshot_nbt(source, "level.dat")?;
+    let settings = level
+        .get("Data")
+        .and_then(|data| data.get("WorldGenSettings"))
+        .ok_or("Java world generator seed is unavailable")?;
+    let Some(Tag::Long(seed)) = settings.get("seed") else {
+        return Err("Java world generator seed is unavailable".into());
+    };
+    let structures = structure_generation(settings, "generate_features", "generate_structures")?;
+    Ok((
+        GeneratorOptions {
+            seed: *seed,
+            structures,
+        },
+        hash,
+    ))
+}
+
+fn snapshot_horizon_generator(base: &Path) -> Result<(GeneratorOptions, String)> {
+    let (root, hash) = snapshot_nbt(base, GENERATOR_PATH)?;
+    if int(&root, "DataVersion")? != HORIZON_DATA_VERSION {
         return Err("destination generator settings have not been upgraded".into());
     }
-    match settings.get("data").and_then(|data| data.get("seed")) {
-        Some(Tag::Long(seed)) => Ok((*seed, hash)),
-        _ => Err("destination world generator seed is unavailable".into()),
-    }
+    let settings = root
+        .get("data")
+        .ok_or("destination world generator seed is unavailable")?;
+    let Some(Tag::Long(seed)) = settings.get("seed") else {
+        return Err("destination world generator seed is unavailable".into());
+    };
+    let structures = structure_generation(settings, "generate_structures", "generate_features")?;
+    Ok((
+        GeneratorOptions {
+            seed: *seed,
+            structures,
+        },
+        hash,
+    ))
 }
 
 pub(super) fn snapshot_clock(base: &Path) -> Result<(i64, String)> {

@@ -16,6 +16,8 @@ Ordinary storage and containers whose loot has already generated keep their vani
 
 Converted blocks expose zero shared item slots to hoppers and other automation. Personal loot is available only through its owner's menu. See the [feature and integration matrix](docs/PARITY.md) for tested behavior and remaining gaps.
 
+The native package includes the supplied Treasurework models and textures. Its default appearance uses the unclaimed designs. Claimed designs are included for resource-pack customization. The original [Treasurework resource pack](resourcepacks/Lootr-Treasurework-Horizon-26.3.zip) is available separately.
+
 ## Operator commands
 
 These commands require operator level 2. The position is in the command's execution dimension and must refer to a loaded, converted Lootr container. They work from chat, functions, and the server console.

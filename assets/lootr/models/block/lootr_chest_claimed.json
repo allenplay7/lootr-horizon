@@ -1,0 +1,82 @@
+{
+  "parent": "minecraft:block/block",
+  "textures": {
+    "front": "lootr:block/horizon_treasure/chest_claimed_front",
+    "back": "lootr:block/horizon_treasure/chest_claimed_back",
+    "left": "lootr:block/horizon_treasure/chest_claimed_left",
+    "right": "lootr:block/horizon_treasure/chest_claimed_right",
+    "top": "lootr:block/horizon_treasure/chest_claimed_top",
+    "bottom": "lootr:block/horizon_treasure/chest_claimed_bottom",
+    "particle": "lootr:block/horizon_treasure/chest_claimed_front"
+  },
+  "elements": [
+    {
+      "from": [
+        1,
+        0,
+        1
+      ],
+      "to": [
+        15,
+        14,
+        15
+      ],
+      "faces": {
+        "down": {
+          "texture": "#bottom",
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ]
+        },
+        "up": {
+          "texture": "#top",
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ]
+        },
+        "north": {
+          "texture": "#front",
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ]
+        },
+        "south": {
+          "texture": "#back",
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ]
+        },
+        "west": {
+          "texture": "#left",
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ]
+        },
+        "east": {
+          "texture": "#right",
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ]
+        }
+      }
+    }
+  ]
+}

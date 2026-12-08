@@ -1,0 +1,88 @@
+{
+  "parent": "minecraft:block/block",
+  "textures": {
+    "front": "lootr:block/horizon_treasure/shulker_unclaimed_front",
+    "back": "lootr:block/horizon_treasure/shulker_unclaimed_back",
+    "left": "lootr:block/horizon_treasure/shulker_unclaimed_left",
+    "right": "lootr:block/horizon_treasure/shulker_unclaimed_right",
+    "top": "lootr:block/horizon_treasure/shulker_unclaimed_top",
+    "bottom": "lootr:block/horizon_treasure/shulker_unclaimed_bottom",
+    "particle": "lootr:block/horizon_treasure/shulker_unclaimed_front"
+  },
+  "elements": [
+    {
+      "from": [
+        0,
+        0,
+        0
+      ],
+      "to": [
+        16,
+        16,
+        16
+      ],
+      "faces": {
+        "down": {
+          "texture": "#bottom",
+          "cullface": "down",
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ]
+        },
+        "up": {
+          "texture": "#top",
+          "cullface": "up",
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ]
+        },
+        "north": {
+          "texture": "#front",
+          "cullface": "north",
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ]
+        },
+        "south": {
+          "texture": "#back",
+          "cullface": "south",
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ]
+        },
+        "west": {
+          "texture": "#left",
+          "cullface": "west",
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ]
+        },
+        "east": {
+          "texture": "#right",
+          "cullface": "east",
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ]
+        }
+      }
+    }
+  ]
+}

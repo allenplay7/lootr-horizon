@@ -102,6 +102,9 @@ public final class JavaLootrFixture implements FabricGameTest {
             case "stronghold_library" -> new String[]{"book", "paper", "map", "compass",
                 "eye_armor_trim_smithing_template"};
             case "stronghold_corridor" -> new String[]{"ender_pearl", "eye_armor_trim_smithing_template"};
+            case "trial_chambers/corridor" -> new String[]{"iron_axe", "honeycomb", "stone_axe",
+                "stone_pickaxe", "ender_pearl", "bamboo_hanging_sign", "bamboo_planks",
+                "scaffolding", "torch", "tuff"};
             case "pillager_outpost" -> new String[]{"arrow", "crossbow", "dark_oak_log", "experience_bottle",
                 "goat_horn", "sentry_armor_trim_smithing_template", "tripwire_hook"};
             case "shipwreck_supply" -> new String[]{"bamboo", "carrot", "coast_armor_trim_smithing_template",
@@ -188,8 +191,9 @@ public final class JavaLootrFixture implements FabricGameTest {
                          "leather_leggings", "leather_boots", "potion", "suspicious_stew",
                          "stone_axe", "golden_helmet", "fishing_rod", "iron_boots",
                          "iron_chestplate", "iron_helmet", "iron_leggings", "crossbow", "goat_horn",
-                         "flint_and_steel", "golden_chestplate", "golden_sword" -> 1;
-                    case "ender_pearl" -> 16;
+                         "flint_and_steel", "golden_chestplate", "golden_sword", "iron_axe",
+                         "stone_pickaxe" -> 1;
+                    case "ender_pearl", "bamboo_hanging_sign" -> 16;
                     default -> 64;
                 };
                 var sample = extras[i].equals("potion")
@@ -197,6 +201,29 @@ public final class JavaLootrFixture implements FabricGameTest {
                     : new class_1799(item, count);
                 if (sample.method_7960() || sample.method_7914() != count) {
                     throw new IllegalStateException("unexpected source item or stack cap: " + id);
+                }
+                if (table.equals("trial_chambers/corridor")) {
+                    var damage = switch (extras[i]) {
+                        case "iron_axe" -> 124;
+                        case "stone_axe" -> 88;
+                        case "stone_pickaxe" -> 109;
+                        default -> 0;
+                    };
+                    if (damage != 0) {
+                        var expectedDurability = extras[i].equals("iron_axe") ? 250 : 131;
+                        if (sample.method_7936() != expectedDurability) {
+                            throw new IllegalStateException("unexpected source durability: " + id);
+                        }
+                        sample.method_7974(damage);
+                    }
+                    if (extras[i].equals("iron_axe")) {
+                        var sharpness = world.method_30349().method_46762(class_7924.field_41265)
+                            .method_46747(class_5321.method_29179(class_7924.field_41265,
+                                class_2960.method_60654("minecraft:sharpness")));
+                        var axe = new class_9304.class_9305(class_9304.field_49385);
+                        axe.method_57547(sharpness, 4);
+                        class_1890.method_57530(sample, axe.method_57549().method_58449(false));
+                    }
                 }
                 if (extras[i].equals("suspicious_stew")) {
                     sample.method_57379(class_9334.field_49652, new class_9298(List.of(

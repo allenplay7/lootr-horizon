@@ -17,13 +17,15 @@ const MAX_OPEN_HISTORY: usize = 4096;
 
 // Plain simple_dungeon, abandoned_mineshaft, desert_pyramid,
 // buried_treasure, shipwreck_supply, ocean ruin, village weaponsmith,
-// pillager outpost, Nether fortress, and stronghold drops plus fixture items.
+// pillager outpost, Nether fortress, stronghold and trial corridor drops plus fixture items.
 // The pinned DataFixer fixture checks that their saved IDs and counts do not change.
 pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:activator_rail", 64),
     ("minecraft:apple", 64),
     ("minecraft:arrow", 64),
     ("minecraft:bamboo", 64),
+    ("minecraft:bamboo_hanging_sign", 16),
+    ("minecraft:bamboo_planks", 64),
     ("minecraft:beetroot_seeds", 64),
     ("minecraft:bone", 64),
     ("minecraft:book", 64),
@@ -60,6 +62,8 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:golden_sword", 1),
     ("minecraft:gunpowder", 64),
     ("minecraft:heart_of_the_sea", 64),
+    ("minecraft:honeycomb", 64),
+    (IRON_AXE, 1),
     ("minecraft:iron_boots", 1),
     ("minecraft:iron_chestplate", 1),
     ("minecraft:iron_helmet", 1),
@@ -96,13 +100,16 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:rotten_flesh", 64),
     ("minecraft:saddle", 1),
     ("minecraft:sand", 64),
+    ("minecraft:scaffolding", 64),
     ("minecraft:sentry_armor_trim_smithing_template", 64),
     ("minecraft:spider_eye", 64),
-    ("minecraft:stone_axe", 1),
+    (STONE_AXE, 1),
+    (STONE_PICKAXE, 1),
     ("minecraft:string", 64),
     ("minecraft:tnt", 64),
     ("minecraft:torch", 64),
     ("minecraft:tripwire_hook", 64),
+    ("minecraft:tuff", 64),
     ("minecraft:wheat", 64),
 ];
 
@@ -115,6 +122,9 @@ const STORED_ENCHANTMENTS: &str = "minecraft:stored_enchantments";
 const CUSTOM_NAME: &str = "minecraft:custom_name";
 const DIAMOND_PICKAXE: &str = "minecraft:diamond_pickaxe";
 const IRON_PICKAXE: &str = "minecraft:iron_pickaxe";
+const IRON_AXE: &str = "minecraft:iron_axe";
+const STONE_AXE: &str = "minecraft:stone_axe";
+const STONE_PICKAXE: &str = "minecraft:stone_pickaxe";
 const FISHING_ROD: &str = "minecraft:fishing_rod";
 const GOAT_HORN: &str = "minecraft:goat_horn";
 const INSTRUMENT: &str = "minecraft:instrument";
@@ -483,6 +493,7 @@ pub(super) fn portable_stack(item: &Tag) -> Result<Tag> {
         SUSPICIOUS_STEW => migrate_shipwreck_stew(patch)?,
         DIAMOND_PICKAXE => migrate_pickaxe_components(&patch, 1561)?,
         IRON_PICKAXE => migrate_pickaxe_components(&patch, 250)?,
+        IRON_AXE | STONE_AXE | STONE_PICKAXE => migrate_trial_tool(&id, patch)?,
         FISHING_ROD
         | "minecraft:leather_boots"
         | "minecraft:leather_chestplate"
@@ -612,6 +623,15 @@ fn migrate_single_loot_enchantment(id: &str, patch: &Compound) -> Result<Compoun
             "vanishing_curse" | "mending" => 1,
             _ => return Err(unsupported.into()),
         }
+    } else if id == IRON_AXE {
+        // The 1.21.1 trial corridor rolls one compatible #on_random_loot
+        // enchantment on the iron axe. Allow only those built-in profiles.
+        match enchantment {
+            "bane_of_arthropods" | "efficiency" | "sharpness" | "smite" => 5,
+            "fortune" | "unbreaking" => 3,
+            "mending" | "silk_touch" | "vanishing_curse" => 1,
+            _ => return Err(unsupported.into()),
+        }
     } else {
         match enchantment {
             "protection" | "fire_protection" | "blast_protection" | "projectile_protection" => 4,
@@ -626,6 +646,28 @@ fn migrate_single_loot_enchantment(id: &str, patch: &Compound) -> Result<Compoun
         }
     };
     migrate_enchantments(applied, APPLIED_ENCHANTMENTS, &[(enchantment, max)])
+}
+
+fn migrate_trial_tool(id: &str, mut patch: Compound) -> Result<Compound> {
+    let damage = patch.remove(&"minecraft:damage".into());
+    let durability = if id == IRON_AXE { 250 } else { 131 };
+    if damage
+        .as_ref()
+        .is_some_and(|tag| !matches!(tag, Tag::Int(n) if (0..durability).contains(n)))
+    {
+        return Err("unsupported Java trial corridor tool damage".into());
+    }
+    let mut converted = if id == IRON_AXE {
+        migrate_single_loot_enchantment(id, &patch)?
+    } else if patch.is_empty() {
+        Compound::new()
+    } else {
+        return Err("unsupported Java stone tool components".into());
+    };
+    if let Some(damage) = damage {
+        converted.insert("minecraft:damage".into(), damage);
+    }
+    Ok(converted)
 }
 
 fn migrate_pickaxe_components(patch: &Compound, durability: i32) -> Result<Compound> {

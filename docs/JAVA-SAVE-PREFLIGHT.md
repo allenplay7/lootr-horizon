@@ -90,7 +90,7 @@ Staging accepts supported plain items from the 1.21.1 `simple_dungeon`,
 `abandoned_mineshaft`, `desert_pyramid`, `buried_treasure`,
 `shipwreck_supply`, `underwater_ruin_big`, `underwater_ruin_small`,
 `village/village_weaponsmith`, `pillager_outpost`, `nether_bridge`,
-`stronghold_library`, and `stronghold_corridor` loot tables, the standard Water Breathing potion from
+`stronghold_library`, `stronghold_corridor`, and `trial_chambers/corridor` loot tables, the standard Water Breathing potion from
 buried treasure, single-effect shipwreck stew, standard enchanted books, plain emeralds
 and diamonds, and iron and diamond pickaxes with optional damage and vanilla
 enchantments. Item-specific stack limits must agree with the Java 1.21.1 and
@@ -104,8 +104,9 @@ the 26.3 tooltip component. It refuses other book components,
 custom enchantments, or out-of-range levels. For iron and diamond pickaxes
 it keeps damage below each tool’s durability (250 and 1561), checks
 enchantment IDs and levels against the two vanilla registries, and preserves
-hidden applied enchantments separately from a book's stored enchantments. It refuses fortune with silk touch, other tool
-types, and additional pickaxe components such as repair cost.
+hidden applied enchantments separately from a book's stored enchantments. It refuses fortune with silk touch and additional
+pickaxe components such as repair cost. The trial corridor stone tools keep in-range damage only. Its iron axe can also keep
+one compatible built-in loot enchantment, including whether its enchantment tooltip was hidden.
 The potion must contain exactly the verified vanilla Water Breathing
 effect, with a count of one. Other potion variants, colors, custom effects,
 and unsupported stack patches still refuse the entire export. The buried
@@ -476,6 +477,19 @@ checks both owners, the exact slot counts, the signed seed, and the ordinary
 chest. This saves a sample through Java Lootr rather than generating a
 stronghold or rolling its tables. Lodestone-tracking compasses, a map ID
 on an empty map, and stored enchantments on a plain book remain unsupported.
+
+Use `--fixture-table trial_chambers/corridor --fixture-container barrel` for the
+ten corridor stacks. The stocked owner has a damage-124 iron axe with hidden
+Sharpness IV, damage-88 and damage-109 stone tools, both 16-stack supplies
+(ender pearls and bamboo hanging signs), and the remaining plain materials.
+The pinned DataFixer check compares the converted tool components, and the
+overlay fixture checks the two claims, signed seed, and ordinary chest.
+In an installed disposable export, the depleted player must see none of these
+items. Withdraw the tools with the stocked player and check their exact damage
+and enchantment, then restart and check they are in that player's inventory
+once, with empty private slots and the ordinary chest unchanged. This is
+saved data from a corridor loot table, not a trial chamber generation or
+vault loot fixture.
 
 Use `--fixture-table buried_treasure` to write the newly supported plain
 treasure stacks and the standard potion through the Lootr API. The fixture

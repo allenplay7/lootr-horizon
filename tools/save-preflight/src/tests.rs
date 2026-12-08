@@ -2392,6 +2392,81 @@ const STRONGHOLD_CORRIDOR_SAMPLE: &[(&str, i32)] = &[
     ("minecraft:ender_pearl", 16),
     ("minecraft:eye_armor_trim_smithing_template", 64),
 ];
+const TRIAL_CORRIDOR_SAMPLE: &[(&str, i32)] = &[
+    ("minecraft:iron_axe", 1),
+    ("minecraft:honeycomb", 64),
+    ("minecraft:stone_axe", 1),
+    ("minecraft:stone_pickaxe", 1),
+    ("minecraft:ender_pearl", 16),
+    ("minecraft:bamboo_hanging_sign", 16),
+    ("minecraft:bamboo_planks", 64),
+    ("minecraft:scaffolding", 64),
+    ("minecraft:torch", 64),
+    ("minecraft:tuff", 64),
+];
+
+fn trial_corridor_tool(id: &str, damage: Tag) -> Tag {
+    let mut item = if id == "minecraft:iron_axe" {
+        java_applied_enchant_stack(id, &[("minecraft:sharpness", 4)], true)
+    } else {
+        Tag::compound([
+            ("id", text(id)),
+            ("count", Tag::Int(1)),
+            ("components", Tag::compound([] as [(&str, Tag); 0])),
+        ])
+    };
+    let Some(Tag::Compound(patch)) = item.get_mut("components") else {
+        unreachable!()
+    };
+    patch.insert("minecraft:damage".into(), damage);
+    item
+}
+
+#[test]
+fn trial_corridor_keeps_stack_caps_durability_and_one_vanilla_axe_enchantment() {
+    for &(id, cap) in TRIAL_CORRIDOR_SAMPLE {
+        let plain = plain_stack(id, cap);
+        assert_eq!(stage::portable_stack(&plain), Ok(plain), "{id}");
+        assert!(stage::portable_stack(&plain_stack(id, cap + 1)).is_err());
+    }
+    for (id, limit) in [
+        ("minecraft:iron_axe", 250),
+        ("minecraft:stone_axe", 131),
+        ("minecraft:stone_pickaxe", 131),
+    ] {
+        let valid = trial_corridor_tool(id, Tag::Int(limit - 1));
+        let saved = stage::portable_stack(&valid).unwrap();
+        let patch = saved.get("components").unwrap();
+        assert_eq!(patch.get("minecraft:damage"), Some(&Tag::Int(limit - 1)));
+        if id == "minecraft:iron_axe" {
+            assert_eq!(
+                patch.get("minecraft:enchantments"),
+                Some(&Tag::compound([("minecraft:sharpness", Tag::Int(4))]))
+            );
+            assert!(patch.get("minecraft:tooltip_display").is_some());
+        } else {
+            assert_eq!(
+                patch,
+                &Tag::compound([("minecraft:damage", Tag::Int(limit - 1))])
+            );
+        }
+        for damage in [Tag::Int(-1), Tag::Int(limit), Tag::Short(1)] {
+            assert!(stage::portable_stack(&trial_corridor_tool(id, damage)).is_err());
+        }
+    }
+    for (id, enchants) in [
+        ("minecraft:iron_axe", vec![("minecraft:sharpness", 6)]),
+        ("minecraft:iron_axe", vec![("minecraft:lure", 1)]),
+        (
+            "minecraft:iron_axe",
+            vec![("minecraft:efficiency", 1), ("minecraft:smite", 1)],
+        ),
+        ("minecraft:stone_axe", vec![("minecraft:sharpness", 1)]),
+        ("minecraft:stone_pickaxe", vec![("minecraft:efficiency", 1)]),
+    ] {
+        assert!(stage::portable_stack(&java_applied_enchant_stack(id, &enchants, false)).is_err());
+    }
+}
 
 #[test]
 fn stronghold_supplies_preserve_plain_stacks_without_guessing_map_or_compass_data() {
@@ -3303,6 +3378,16 @@ fn pinned_offline_datafix_checks_portable_item_shapes() {
             java_applied_enchant_stack("minecraft:fishing_rod", &[(enchantment, level)], hidden),
         );
     }
+    for (id, damage) in [
+        ("minecraft:iron_axe", 124),
+        ("minecraft:stone_axe", 88),
+        ("minecraft:stone_pickaxe", 109),
+    ] {
+        samples.insert(
+            format!("trial_corridor_{id}").as_str().into(),
+            trial_corridor_tool(id, Tag::Int(damage)),
+        );
+    }
     samples.insert(
         "plain_filled_map".into(),
         stage::portable_stack(&plain_map(17)).unwrap(),
@@ -3707,6 +3792,10 @@ fn upstream_java_gametest_then_lootr_overlay() {
         Ok("stronghold_corridor") => (
             "minecraft:chests/stronghold_corridor",
             STRONGHOLD_CORRIDOR_SAMPLE,
+        ),
+        Ok("trial_chambers/corridor") => (
+            "minecraft:chests/trial_chambers/corridor",
+            TRIAL_CORRIDOR_SAMPLE,
         ),
         Ok("underwater_ruin_big") => ("minecraft:chests/underwater_ruin_big", RUIN_BIG_SAMPLE),
         Ok("underwater_ruin_small") => {
@@ -4339,6 +4428,32 @@ fn upstream_java_gametest_then_lootr_overlay() {
                 ]),
                 "saved iron pickaxe at mineshaft slot {slot}"
             );
+        } else if table == "minecraft:chests/trial_chambers/corridor"
+            && matches!(
+                id,
+                "minecraft:iron_axe" | "minecraft:stone_axe" | "minecraft:stone_pickaxe"
+            )
+        {
+            let mut expected = if id == "minecraft:iron_axe" {
+                horizon_single_enchant_stack(id, "minecraft:sharpness", 4, true)
+            } else {
+                Tag::compound([
+                    ("id", text(id)),
+                    ("count", Tag::Int(1)),
+                    ("components", Tag::Compound(Compound::new())),
+                ])
+            };
+            let Some(Tag::Compound(patch)) = expected.get_mut("components") else {
+                unreachable!()
+            };
+            let damage = match id {
+                "minecraft:iron_axe" => 124,
+                "minecraft:stone_axe" => 88,
+                "minecraft:stone_pickaxe" => 109,
+                _ => unreachable!(),
+            };
+            patch.insert("minecraft:damage".into(), Tag::Int(damage));
+            assert_eq!(stack, &expected, "saved trial corridor tool at slot {slot}");
         } else if id == "minecraft:potion" {
             assert_eq!(
                 stack,

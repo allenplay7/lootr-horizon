@@ -43,7 +43,7 @@ fn replacement(block: &str) -> Option<&'static str> {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct Container {
     entity: BlockEntityRef,
     level: LevelRef,

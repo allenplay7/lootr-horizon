@@ -397,7 +397,7 @@ record only the new `Lootr unopened cue` lines or the separate WASM
    channel must still receive its loot and ordinary shared storage.
 
 The port samples loaded holders roughly once per four seconds. Only holders
-within eight blocks of a nonspectator in the same level enter that level's
+within eight blocks of a nonspectator in the same level enter that viewer's
 64-candidate queue. The server checks range and holder identity again
 before selecting at most one target per viewer per sampled tick.
 It does not send another player's claim
@@ -425,6 +425,23 @@ The cue should stop for the guest after taking the loot. If active users
 occupy two dimensions, repeat with a separate converted holder and the
 same geometry in the other dimension. A loaded holder in one dimension
 does not consume the other dimension's candidate budget.
+
+### Keep a separate cue budget for another nearby player
+
+Repeat with two sites in the **same** dimension, more than 16 blocks apart.
+Put at least 65 sampled converted holders within eight blocks of the first
+player. Place and prepare just one holder of the same sample phase near
+the second player, after placing the crowd. Keep an ordinary stocked barrel
+near the second site. Compare only fresh local cue receipts over at least
+three full cycles. Both players should receive their own nearby cues. The
+crowd must not prevent the second player from getting a cue for their one
+holder or send a cue for that position to the first player.
+
+Keep the two areas loaded and restart the process. Repeat the same receipt
+checks with the original UUIDs. The second viewer can take one private
+emerald, after which their unopened hint stops. Clicking again pays nothing.
+The first viewer has no claim at the second site, the ordinary barrel still
+holds one diamond, and no loose items appear.
 
 
 ## Verify refresh and decay hints without exposing claims

@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 const COMMAND: &str = "lootr-structure-policy-probe";
 const TABLE: &str = "minecraft:chests/buried_treasure";
+const STRUCTURE: &str = "minecraft:buried_treasure";
 const OVERWORLD: &str = "minecraft:overworld";
 const CONTROL_Y: i32 = 150;
 const TREASURE_HEIGHT: std::ops::RangeInclusive<i32> = -64..=100;
@@ -24,7 +25,39 @@ fn may_probe(permission: u8, enabled: impl FnOnce() -> bool) -> bool {
     permission >= 2 && enabled()
 }
 
-fn report(host: &dyn api::ServerHost, event: &api::RunModCommandEvent<'_>) -> Option<&'static str> {
+#[derive(Debug, PartialEq, Eq)]
+enum Membership {
+    Unavailable,
+    Known { in_box: bool, in_piece: bool },
+}
+
+impl Membership {
+    fn read(result: Option<Vec<api::StructureAt>>) -> Self {
+        let Some(entries) = result else {
+            return Self::Unavailable;
+        };
+        // Keep the two signals independent. A settled piece can contain the
+        // target below its start's box. Other structures are irrelevant.
+        let (in_box, in_piece) = entries
+            .iter()
+            .filter(|entry| entry.structure == STRUCTURE)
+            .fold((false, false), |(in_box, in_piece), entry| {
+                (in_box || entry.in_box, in_piece || entry.in_piece)
+            });
+        Self::Known { in_box, in_piece }
+    }
+
+    fn evidence(&self) -> String {
+        match self {
+            Self::Unavailable => "membership=unavailable".into(),
+            Self::Known { in_box, in_piece } => {
+                format!("membership=known box={in_box} piece={in_piece}")
+            }
+        }
+    }
+}
+
+fn report(host: &dyn api::ServerHost, event: &api::RunModCommandEvent<'_>) -> Option<String> {
     let api::CommandArgumentValue::BlockPos(pos) = event.command.argument("pos")? else {
         return None;
     };
@@ -36,7 +69,8 @@ fn report(host: &dyn api::ServerHost, event: &api::RunModCommandEvent<'_>) -> Op
     {
         return None;
     }
-    Some("Lootr structure probe pending=true (table only).")
+    let evidence = Membership::read(level.structures_at(host, *pos)).evidence();
+    Some(format!("Lootr structure probe pending=true {evidence}."))
 }
 
 #[derive(Default)]
@@ -63,8 +97,9 @@ impl api::Hooks for StructurePolicyProbe {
         eprintln!("Lootr structure probe armed chunk=0 0 new={}", event.new);
         for pos in TREASURE_HEIGHT.map(|y| [9, y, 9]) {
             if pending(host, level, pos) {
+                let evidence = Membership::read(level.structures_at(host, pos)).evidence();
                 eprintln!(
-                    "Lootr structure probe chunk new={} pending=true pos=9 {} 9",
+                    "Lootr structure probe chunk new={} pending=true pos=9 {} 9 {evidence}",
                     event.new, pos[1]
                 );
                 break;
@@ -128,9 +163,10 @@ impl api::Hooks for StructurePolicyProbe {
         let message = if may_probe(event.source.permission().level(), || {
             host.game_tests_enabled()
         }) {
-            report(host, event).unwrap_or("Lootr structure probe fixture is unavailable.")
+            report(host, event)
+                .unwrap_or_else(|| "Lootr structure probe fixture is unavailable.".into())
         } else {
-            "Lootr structure probe requires operator level 2 and --game-tests."
+            "Lootr structure probe requires operator level 2 and --game-tests.".into()
         };
         let _ = host.commands().feedback(api::Text::literal(message));
         api::Flow::Cancel
@@ -167,5 +203,40 @@ mod tests {
         }
         assert!(!may_probe(2, || false));
         assert!(may_probe(2, || true));
+    }
+
+    #[test]
+    fn membership_separates_missing_reads_from_known_nonmembers() {
+        assert_eq!(Membership::read(None).evidence(), "membership=unavailable");
+        for entries in [
+            vec![],
+            vec![api::StructureAt::new(
+                "minecraft:mineshaft".into(),
+                true,
+                true,
+            )],
+        ] {
+            assert_eq!(
+                Membership::read(Some(entries)).evidence(),
+                "membership=known box=false piece=false"
+            );
+        }
+    }
+
+    #[test]
+    fn membership_does_not_confuse_the_start_box_with_a_placed_piece() {
+        for (in_box, in_piece) in [(true, false), (false, true), (true, true)] {
+            let target = api::StructureAt::new(STRUCTURE.into(), in_box, in_piece);
+            assert_eq!(
+                Membership::read(Some(vec![target])),
+                Membership::Known { in_box, in_piece }
+            );
+        }
+        let box_only = api::StructureAt::new(STRUCTURE.into(), true, false);
+        let piece_only = api::StructureAt::new(STRUCTURE.into(), false, true);
+        assert_eq!(
+            Membership::read(Some(vec![box_only, piece_only])).evidence(),
+            "membership=known box=true piece=true"
+        );
     }
 }

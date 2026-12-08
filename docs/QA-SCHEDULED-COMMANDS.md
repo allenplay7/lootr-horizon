@@ -156,7 +156,11 @@ read back unchanged after the overdue tick and process restart. The guest
 must keep their spent claim and receive no completion notice. The ordinary
 diamond stays shared. Restore only the original ID in this disposable save,
 without moving the deadline, and verify both claims refresh once with no
-loose items or repeated refill. A Rust regression additionally models
+loose items or repeated refill. As a selector control, restart with
+`refresh_all = false` and all refresh selectors empty while the invalid ID
+and overdue deadline are still present. The old deadline must survive that
+restart and expire after repair. A later open must not arm a new automatic
+refresh on the excluded holder. A Rust regression additionally models
 restoring the item's registry entry at process start without editing the
 saved slot. It also covers a registered item whose damage component cannot
 be decoded.

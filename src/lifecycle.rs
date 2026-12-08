@@ -537,14 +537,24 @@ mod tests {
             Some(stack)
         );
 
-        // A new thread gives the pinned FakeHost a fresh immutable registry,
-        // modeling a restart with the item's mod restored and the same NBT.
+        // The narrower settings apply to new schedules, not the saved deadline.
+        let narrowed = Settings::parse(
+            "refresh_ticks=20\nstart_refresh_while_ticking=true\nrefresh_all=false",
+        )
+        .unwrap();
+        assert!(matches!(
+            narrowed.visit_tick(&host, &mut data, 122, world),
+            Visit::Ready
+        ));
+        assert_eq!(data, original);
+
+        // A fresh immutable registry models restoring the item's mod on restart.
         std::thread::spawn(move || {
             let mut host = FakeHost::new();
             host.registries.resolve_items([emerald, absent]).unwrap();
             assert!(storage::read_inventory(&host, &data, 2).unwrap()[0].is_some());
             assert!(matches!(
-                settings.visit_tick(&host, &mut data, 122, world),
+                narrowed.visit_tick(&host, &mut data, 123, world),
                 Visit::Changed
             ));
             assert_eq!(deadlines(&data), (None, None));
@@ -552,6 +562,12 @@ mod tests {
             assert_eq!(data.get(&"lootr_table_seed".into()), Some(&Tag::Long(-555)));
             assert!(!storage::has_inventory(&data, 1));
             assert!(!storage::has_inventory(&data, 2));
+            let refreshed = data.clone();
+            assert!(matches!(
+                narrowed.visit_tick(&host, &mut data, 145, world),
+                Visit::Ready
+            ));
+            assert_eq!(data, refreshed);
         })
         .join()
         .unwrap();

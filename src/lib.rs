@@ -2217,6 +2217,11 @@ fn timed_decay_does_not_discard_unrecognized_holder_metadata() {
             Tag::compound([("version", Tag::Int(1))]),
         ),
         ("lootr_future_data", Tag::Int(1)),
+        ("lootr_refresh_at", Tag::String("fixture-unknown".into())),
+        ("lootr_generation", Tag::Int(8)),
+        ("lootr_table", Tag::Int(1)),
+        ("lootr_table_seed", Tag::Int(-555)),
+        ("lootr_title", Tag::compound([("text", Tag::Int(1))])),
         (
             "lootr_opened_00000000000000000000000000000001",
             Tag::Byte(2),

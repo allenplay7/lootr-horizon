@@ -191,6 +191,16 @@ This protects unfamiliar saved fields exposed to the two decay paths,
 not data the host keeps outside those snapshots. Explicit operator decay
 is still intentional removal and is not a substitute for this check.
 
+Repeat with an unreadable value in a recognized field instead of adding a
+new field. For example, write `lootr_refresh_at: "fixture-unknown"` while
+refresh is disabled and decay has a valid deadline. The overdue decay must
+leave both claims and both raw timer fields intact on tick and on player
+interaction. Also check an NBT Int instead of Long for the saved generation or
+seed, or a compound instead of a string for the loot table or title. To
+recover on the disposable copy, restore only the affected field. Do not
+change the original decay deadline. Normal expiry should then finish without
+paying out or dropping private items.
+
 ## Start an eligible refresh from a loaded tick
 
 Run this on the pinned Horizon build with the [fixture data pack](../tests/fixtures/custom-loot-pack)

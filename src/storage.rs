@@ -459,9 +459,13 @@ pub(crate) fn decay_metadata_is_known(data: &Compound) -> bool {
             return false;
         };
         match key.as_str() {
-            TABLE | TABLE_SEED | TITLE | "Items" => true,
+            TABLE | TITLE => matches!(value, Tag::String(_)),
+            TABLE_SEED => matches!(value, Tag::Long(_)),
+            "Items" => true,
             "components" => matches!(value, Tag::Compound(patch) if patch.is_empty()),
-            name if crate::lifecycle::owns_timer_field(name) || name.starts_with(PLAYER_PREFIX) => {
+            name if crate::lifecycle::known_decay_timer_field(name, value)
+                || name.starts_with(PLAYER_PREFIX) =>
+            {
                 true
             }
             name => name.strip_prefix(OPENED_PREFIX).is_some_and(|id| {

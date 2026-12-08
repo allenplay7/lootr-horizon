@@ -45,8 +45,13 @@ const DECAY_AT: &str = "lootr_decay_at";
 const GENERATION: &str = "lootr_generation";
 const COMPARATOR_POWER: &str = "lootr_comparator_power";
 
-pub(crate) fn owns_timer_field(name: &str) -> bool {
-    matches!(name, REFRESH_AT | DECAY_AT | GENERATION | COMPARATOR_POWER)
+pub(crate) fn known_decay_timer_field(name: &str, value: &Tag) -> bool {
+    match name {
+        REFRESH_AT | DECAY_AT | GENERATION => matches!(value, Tag::Long(_)),
+        // The comparator flag is a derived cache, reconciled from settings.
+        COMPARATOR_POWER => true,
+        _ => false,
+    }
 }
 
 #[derive(Clone)]

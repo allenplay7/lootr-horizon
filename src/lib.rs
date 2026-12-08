@@ -402,9 +402,9 @@ fn take_closing_sessions(
     pos: [i32; 3],
     selected: Option<u128>,
     current_entity: Option<BlockEntityRef>,
-) -> (Vec<u128>, Option<Container>) {
+) -> (Vec<(u128, i32)>, Option<Container>) {
     let mut menus = sessions.lock().unwrap();
-    let mut players = Vec::new();
+    let mut windows = Vec::new();
     let mut closing_current = None;
     menus.retain(|uuid, session| {
         let container = session.container;
@@ -412,7 +412,7 @@ fn take_closing_sessions(
             && container.level == level
             && container.pos == pos;
         if close {
-            players.push(*uuid);
+            windows.push((*uuid, session.window));
             if Some(container.entity) == current_entity {
                 closing_current = Some(container);
             }
@@ -420,7 +420,7 @@ fn take_closing_sessions(
         !close
     });
     let emptied = closing_current.filter(|&container| !occupied(&menus, container));
-    (players, emptied)
+    (windows, emptied)
 }
 
 fn close_menus_at(
@@ -434,9 +434,14 @@ fn close_menus_at(
     // The regular lookup cannot see an entity taken out of the world for its
     // own tick. The identity lookup keeps its generation without reading it.
     let current_entity = host.block_entity_identity(level, pos);
-    let (players, emptied) = take_closing_sessions(sessions, level, pos, selected, current_entity);
-    for player in players {
-        host.close_menu(player);
+    let (windows, emptied) = take_closing_sessions(sessions, level, pos, selected, current_entity);
+    for (player, window) in windows {
+        // A close callback can replace another player's window. Check the
+        // exact native window immediately before closing, without holding
+        // the session lock across the host callback.
+        if host.menu(player, window).is_some() {
+            host.close_menu(player);
+        }
     }
     notify_trapped_change(host, level, pos);
     if let Some(container) =
@@ -3049,7 +3054,7 @@ mod viewer_tests {
         insert_session(&sessions, 22, menu(container, 3));
         assert_eq!(power(), 2);
 
-        assert_eq!(take(Some(22)), (vec![22], None));
+        assert_eq!(take(Some(22)), (vec![(22, 3)], None));
         assert_eq!(power(), 1);
         assert_eq!(
             insert_session(&sessions, 22, menu(container, 4)),
@@ -3060,12 +3065,88 @@ mod viewer_tests {
 
         let (mut players, emptied) = take(None);
         players.sort_unstable();
-        assert_eq!(players, [11, 22]);
+        assert_eq!(players, [(11, 1), (22, 4)]);
         assert_eq!(emptied, Some(container));
         assert_eq!(power(), 0);
         assert_eq!(remove_session(&sessions, 11, Some(1)), None);
         assert_eq!(remove_session(&sessions, 22, Some(4)), None);
         assert_eq!(take(None), (vec![], None));
+    }
+
+    #[test]
+    fn a_close_callback_cannot_make_the_batch_close_a_newer_menu() {
+        struct MenuHost {
+            fake: FakeHost,
+            container: Container,
+            windows: HashMap<u128, i32>,
+            closed: Vec<u128>,
+        }
+        impl api::Host for MenuHost {
+            fn backend(&self) -> Option<api::BackendRef<'_>> {
+                self.fake.backend()
+            }
+        }
+        api::impl_host_areas!(MenuHost, except(block_entities));
+        impl api::prelude::BlockEntitiesHost for MenuHost {
+            fn block_entity_identity(
+                &self,
+                level: LevelRef,
+                pos: [i32; 3],
+            ) -> Option<BlockEntityRef> {
+                (self.container.level == level && self.container.pos == pos)
+                    .then_some(self.container.entity)
+            }
+        }
+        impl api::ServerHost for MenuHost {}
+        api::impl_server_host_areas!(MenuHost, except(menus));
+        impl api::prelude::MenusServerHost for MenuHost {
+            fn menu(&self, uuid: u128, window: i32) -> Option<api::MenuRef> {
+                (self.windows.get(&uuid) == Some(&window)).then(|| {
+                    let entity = api::EntityRef::new(self.container.level.epoch(), uuid as u32);
+                    let player = api::__private::game::player_ref(entity, uuid);
+                    api::__private::game::menu_ref(player, window, 1)
+                })
+            }
+            fn close_menu(&mut self, uuid: u128) {
+                self.closed.push(uuid);
+                self.windows.remove(&uuid);
+                if self.closed.len() == 1 {
+                    // The first close synchronously replaces the other player's
+                    // old window, regardless of the HashMap iteration order.
+                    let other = if uuid == 11 { 22 } else { 11 };
+                    self.windows.insert(other, 44);
+                }
+            }
+        }
+
+        let mut fake = FakeHost::new();
+        let container = fixture(&mut fake, [0, 65, 0]);
+        let neighbor = fixture(&mut fake, [1, 65, 0]);
+        let mut host = MenuHost {
+            fake,
+            container,
+            windows: HashMap::from([(11, 1), (22, 3), (33, 7)]),
+            closed: Vec::new(),
+        };
+        let sessions = MenuSessions::default();
+        insert_session(&sessions, 11, menu(container, 1));
+        insert_session(&sessions, 22, menu(container, 3));
+        insert_session(&sessions, 33, menu(neighbor, 7));
+        close_menus_at(
+            &mut host,
+            &sessions,
+            &container_sounds::Queue::default(),
+            container.level,
+            container.pos,
+            None,
+        );
+        assert_eq!(host.closed.len(), 1, "the later close hit a newer window");
+        let other = if host.closed[0] == 11 { 22 } else { 11 };
+        assert_eq!(host.windows, HashMap::from([(other, 44), (33, 7)]));
+        assert_eq!(
+            *sessions.lock().unwrap(),
+            HashMap::from([(33, menu(neighbor, 7))])
+        );
     }
 
     #[test]
@@ -3078,7 +3159,7 @@ mod viewer_tests {
             insert_session(&sessions, 11, menu(container, 1));
             assert_eq!(
                 take_closing_sessions(&sessions, container.level, container.pos, None, identity),
-                (vec![11], None)
+                (vec![(11, 1)], None)
             );
         }
     }

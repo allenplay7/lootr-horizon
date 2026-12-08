@@ -178,6 +178,28 @@ neighboring Lootr trap as a second control. That viewer stays open and keeps
 their signal and loot. These controls require the instrumented timing, not
 two commands typed on different ticks.
 
+## Keep newer windows when one forced close triggers another menu
+
+Use a new disposable two-client fixture and the
+[storage probe](QA-AUTOMATION-PROBE.md), with `--game-tests` on the host.
+Have both players open the same Lootr trap without taking anything and
+verify the wire reads 2. Arm `lootr-menu-close-race-probe <first> <second>`
+as an operator, then run `lootr reset-all 0 100 0` from the host console.
+The first forced close lets the probe open an unrelated empty window for
+the other player. The receiver gets a private `PASS` message and keeps
+that window. The first player returns to the world. Which client receives
+the control is immaterial.
+
+The wire must reach 0, both old claims must be gone and neither player
+must gain an item from the reset or the empty window. Close the control and
+explicitly reopen the trap for each player. After one player withdraws their
+emerald, the other player's saved emerald must stay stocked. Exercise closing
+one viewer and disconnecting the other, then let the reconnected viewer take
+their own emerald. Reopen both spent claims after a full host stop/start and
+check for no further items, the original seed, and no loose drops. Separately
+withdraw the ordinary chest's shared diamond once and verify it stays vanilla
+and empty for both players. Never install the probe in a regular world.
+
 ## Verify one half of a paired chest with the conversion fix
 
 Use this draft with the [pending-table fix in PR #35](https://github.com/allenplay7/lootr-horizon/pull/35). Take a new disposable normal-terrain seed-42 world with the [rearming observer and pack from PR #34](https://github.com/allenplay7/lootr-horizon/pull/34). Keep separate host logs for a fresh launch and a restart. The ordinary generated chest at `9 27 9` is the observer's positive control. Let a hopper beneath it fill, and verify exactly one ordinary roll and one emerald. Do not alter this generated chest otherwise.

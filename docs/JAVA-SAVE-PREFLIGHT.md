@@ -717,7 +717,7 @@ The signed December Linux dedicated server and two real headless Horizon
 clients loaded the same unpublished v0.4.4 WebAssembly package from
 [draft #44](https://github.com/allenplay7/lootr-horizon/pull/44) at
 `b2241e0aee48c8055cfe3e019aa447e054228d43`. Its SHA-256 was
-`cf30a70d5b350e8e431ec590919439a1f95b3276ea7a1ab707aed66851dfe`.
+`cf30a70d5b350e8e431ec590919439a1f95b3276ea6be7a1ab707aed66851dfe`.
 The two offline client UUIDs matched the exported owners. Both opened the
 migrated barrel before and after a real server restart on the same copy.
 The barrel started closed, opened with viewers, and closed again on both
@@ -744,6 +744,19 @@ recorded only in the visual-openers list. Its first successful open should
 give first-open credit once. Neither player should get the other owner's
 stock. Repeat after a full restart and verify that paid-out slots stay
 empty and that neither profile gains additional first-open credit.
+
+This server-side portion also passed on a separate untimed December
+barrel export. Use `--fixture-container barrel` with
+`--fixture-table abandoned_mineshaft` and omit `--fixture-timers` for
+this variant. On the signed Linux host, both profiles generated different
+seven-slot mineshaft rolls in their own records. Both records were
+identical on the second boot after reopening. After each clean stop, the
+players' `players/stats/<uuid>.json` files showed `lootr:looted_stat`
+absent for `LootrHistory` and `1` for `LootrVisual` under
+`stats.minecraft:custom`. Neither profile gained an inventory item on
+open. The two originally migrated claims and the ordinary chest stayed
+unchanged, and neither boot produced a nearby item entity. This checks
+the first-open statistic and saved claims, not toasts or withdrawals.
 
 Regenerate a history fixture if its manifest names `LootrFixtureHistory`
 or `LootrFixtureVisual`. Those names exceed Horizon's 16-character login

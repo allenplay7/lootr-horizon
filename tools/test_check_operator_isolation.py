@@ -25,6 +25,8 @@ class LanModel:
         self.guest_commands = []
         self.permission_override = None
         self.silent_denial = False
+        self.argument_denial = False
+        self.wrong_context = False
         self.refill_on_reopen = False
         self.keep_guest_diamond = False
         self.lan_rows = [{"name": self.name, "placed": True}]
@@ -82,6 +84,10 @@ class LanModel:
                 if (self.permission_override and self.permission_override[0] in line
                     and (len(self.permission_override) == 2 or self.permission_override[2] == self.level)):
                     self.feedback(player, self.permission_override[1])
+                elif self.argument_denial:
+                    self.feedback(player, "Incorrect argument for command")
+                    context = 'wire-mark' if self.wrong_context else line
+                    self.feedback(player, context + '<--[HERE]')
                 elif not self.silent_denial:
                     self.feedback(player, "Unknown or incomplete command. See below for error")
                 return {"ok": True}
@@ -198,6 +204,24 @@ class OperatorDriverTests(unittest.TestCase):
 
     def test_stale_unknown_command_is_not_permission_evidence(self):
         self.model.feedback(1, "Unknown or incomplete command")
+        self.model.silent_denial = True
+        with self.assertRaisesRegex(qa.FixtureError, "Timed out waiting for inspect-claim permission refusal"):
+            self.run_case()
+
+    def test_contextual_argument_error_from_filtered_command_tree_is_denied(self):
+        self.model.argument_denial = True
+        self.assertEqual(self.run_case()['denials'], 8)
+
+    def test_an_argument_error_for_a_different_command_does_not_prove_denial(self):
+        self.model.argument_denial = True
+        self.model.wrong_context = True
+        with self.assertRaisesRegex(qa.FixtureError, "Timed out waiting for inspect-claim permission refusal"):
+            self.run_case()
+
+    def test_matching_but_stale_argument_error_context_does_not_prove_denial(self):
+        line = f'lootr inspect-claim 0 100 0 {self.model.owner}'
+        self.model.feedback(1, 'Incorrect argument for command')
+        self.model.feedback(1, line + '<--[HERE]')
         self.model.silent_denial = True
         with self.assertRaisesRegex(qa.FixtureError, "Timed out waiting for inspect-claim permission refusal"):
             self.run_case()

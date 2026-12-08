@@ -57,7 +57,7 @@ def wait_for(label, read, accepts, timeout=12):
         time.sleep(0.15)
 
 
-def command(client, line, label, expected, rejected=None):
+def command(client, line, label, expected, rejected=None, *, expected_batch=None):
     cursor = client("events", "--limit", 1).get("last")
     if type(cursor) is not int or cursor < 0:
         raise FixtureError("No event cursor before the command")
@@ -73,7 +73,18 @@ def command(client, line, label, expected, rejected=None):
             raise FixtureError(f"Unexpected successful feedback for {label}: {lines}")
         return lines
 
-    return wait_for(label, response, lambda lines: any(expected(s) for s in lines))
+    return wait_for(label, response, lambda lines: any(expected(s) for s in lines)
+                    or (expected_batch is not None and expected_batch(lines)))
+
+
+def denied_command(client, line, label, rejected):
+    # December's filtered command tree can retain the root but hide its operator
+    # subcommand. The parser then reports a generic argument error. Require the
+    # same request in a fresh context receipt, not just any argument error.
+    context = line.removeprefix('/') + '<--[HERE]'
+    return command(client, line, label, DENIED.search, rejected,
+                   expected_batch=lambda lines: 'Incorrect argument for command' in lines
+                   and any(s.removeprefix('/') == context for s in lines))
 
 
 def uuid_in(line):
@@ -220,9 +231,9 @@ def run_case(host, guest, world, previous=None):
             for level in DENIAL_LEVELS:
                 set_guest_level(level)
                 for line in commands:
-                    command(guest, line, line.split()[1] + f" permission refusal at level {level}",
-                            DENIED.search, lambda text: text in (PRESENT, ABSENT)
-                            or text.startswith(("Reset that player's", "Reset all personal loot")))
+                    denied_command(guest, line, line.split()[1] + f" permission refusal at level {level}",
+                                   lambda text: text in (PRESENT, ABSENT) or text.startswith(
+                                       ("Reset that player's", "Reset all personal loot")))
         finally:
             set_guest_level(0)
         inspect(owner, True)

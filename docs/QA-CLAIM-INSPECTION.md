@@ -68,7 +68,11 @@ python tools/check_operator_isolation.py --ctl C:\Horizon\horizon-ctl.exe --host
 
 The driver checks the two UUIDs, the host's existing depleted claim, the
 guest's absent claim, and the original seed. It requires eight fresh denials
-by running the four guest commands at permission levels 0 and 1. It changes
+by running the four guest commands at permission levels 0 and 1. If the host
+keeps the `lootr` root but hides the operator subcommand, it replies with an
+argument error. In that case the driver also requires a fresh error context
+echoing the exact command it sent. An old or unrelated error does not count.
+The driver changes
 only the disposable guest using the pinned host's `lan op` control and restores
 level 0 before opening menus, even if a refusal check fails. It then verifies the host
 still gets no item and the guest gets exactly one independent emerald.

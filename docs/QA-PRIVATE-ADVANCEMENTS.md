@@ -426,6 +426,67 @@ The world name, original identities, east facing, signed seed and exact
 item counts must agree with earlier checkpoints. Check the rendered barrel
 front on both clients in the open and closed phases.
 
+### Verify a newer vehicle menu supersedes the queued chest
+
+Repeat in a new copy of the setup, before either player has used the emerald
+chest. At the second target, use a stationary vanilla chest minecart instead
+of a chest. Put it on a supported rail with a diamond in slot zero and no
+pending table. Confirm the remote guest can reach both targets unobstructed.
+
+With the cart centered on the rail at `12.5 150 9.5`, aim above that rail
+into the cart. First check that these aim coordinates open the cart with a
+normal right click, then close it without taking the diamond. Adjust the
+coordinates if it has moved. The tick script uses the pinned game's raw
+`look-at` and mouse commands, not the external `interact-entity` helper.
+Capture the guest's screen after the script reaches its `.done` marker.
+
+```json
+{"name":"chest-then-cart","ticks":12,"steps":{"1":["interact 9 150 9"],"2":["stop","look-at 12.5 150.45 9.5","mouse right click"]}}
+```
+
+The cart's menu must open and stay on screen with its diamond. Neither player
+has gained an item. The first block is now Lootr and keeps its pending table
+and signed seed, but the guest has no saved claim or first-open credit. If the
+cart never opened, the test did not exercise the menu handoff. A provider
+already denied by another hook is not accepted as the cart control.
+
+Close the cart, explicitly open Lootr and take the guest's one emerald. Have
+the host open the same chest and leave their own emerald untouched. Fully
+restart the host and reconnect. The same two claims must remain spent and
+stocked respectively. Check that the ordinary cart still has its single shared
+diamond by taking it on the host and opening the cart on the guest. The cart
+must stay vanilla, the guest must see an empty slot, and there must be no extra
+emeralds, diamonds, or loose items. This checks menu ordering, not personal
+loot for vehicles.
+
+### Verify another mod's committed menu supersedes the queued chest
+
+Repeat the same disposable two-player setup with the standalone
+[storage probe](QA-AUTOMATION-PROBE.md) installed alongside Lootr and
+`--game-tests` enabled on the host. Temporarily give the guest operator
+level 2 in this fixture. Run `/lootr-menu-handoff-probe` as that guest
+without touching either chest to confirm it opens a one-row empty window
+titled **Lootr handoff control**, then close it. This command opens a
+native SDK menu for its caller. It grants no items and writes no blocks
+or claim data.
+
+Arm a fresh guest tick script before the first open of the emerald chest.
+The second step sends the fixture command without opening chat or clicking
+another block.
+
+```json
+{"name":"chest-then-mod-menu","ticks":12,"steps":{"1":["interact 9 150 9"],"2":["command lootr-menu-handoff-probe"]}}
+```
+
+The guest must receive the probe's `PASS` message and still see its empty
+control window after the script completes. The Lootr block is converted,
+but the guest has no claim or first-open credit and neither player has
+gained an item. After closing the probe, rerun the explicit Lootr open,
+withdrawal and restart checks from the cart fixture with an ordinary
+stocked chest as the separate vanilla storage control.
+Do not ship or keep the probe in a normal installation.
+
+
 ## Verify owner-only unopened hints
 
 Install both candidate formats in turn in a new disposable Horizon 26.3

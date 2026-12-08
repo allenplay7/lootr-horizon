@@ -210,6 +210,7 @@ impl Hooks for Fixture {
             Command::op("lootr-storage-probe <pos:block_pos>", 2),
             Command::op("lootr-storage-rollback <pos:block_pos>", 2),
             Command::op("lootr-packet-pulse <pos:block_pos>", 2),
+            Command::op("lootr-menu-handoff-probe", 2),
         ]);
     }
 
@@ -274,6 +275,26 @@ impl Hooks for Fixture {
         host: &mut dyn ServerHost,
         event: &mut RunModCommandEvent<'_>,
     ) -> Flow {
+        if event.command.literals == ["lootr-menu-handoff-probe"] {
+            let line = if event.source.permission().level() < 2 || !host.game_tests_enabled() {
+                "FAIL: the menu probe requires operator level 2 and --game-tests."
+            } else if let api::CommandSource::Player { player, .. } = event.source {
+                match host.open_menu(
+                    player.uuid(),
+                    1,
+                    Text::literal("Lootr handoff control"),
+                    Vec::new(),
+                    api::MenuReplace::CloseFirst,
+                ) {
+                    Ok(Some(_)) => "PASS: the empty native control menu opened.",
+                    _ => "FAIL: the native control menu did not open.",
+                }
+            } else {
+                "FAIL: run the menu probe as the disposable fixture player."
+            };
+            let _ = host.commands().feedback(Text::literal(line));
+            return Flow::Cancel;
+        }
         let pulse = event.command.literals == ["lootr-packet-pulse"];
         let rollback = event.command.literals == ["lootr-storage-rollback"];
         if !pulse && !rollback && event.command.literals != ["lootr-storage-probe"] {

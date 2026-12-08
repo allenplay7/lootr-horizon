@@ -167,7 +167,7 @@ fn probe_exports(
 }
 
 #[derive(Default)]
-struct Fixture(packets::Shared);
+struct Fixture(packets::Shared, std::sync::Mutex<Option<[u128; 2]>>);
 
 fn remote_level(host: &dyn ClientHost) -> Option<LevelRef> {
     let session = host.client_session().client_server()?;
@@ -211,7 +211,46 @@ impl Hooks for Fixture {
             Command::op("lootr-storage-rollback <pos:block_pos>", 2),
             Command::op("lootr-packet-pulse <pos:block_pos>", 2),
             Command::op("lootr-menu-handoff-probe", 2),
+            Command::op("lootr-menu-race-probe <first:player> <second:player>", 2),
         ]);
+    }
+
+    fn player_container_open(
+        &self,
+        host: &mut dyn ServerHost,
+        event: &mut api::PlayerContainerOpenEvent<'_>,
+    ) {
+        if event.menu != "minecraft:generic_9x3" || event.pos.is_some() {
+            return;
+        }
+        let other = {
+            let mut race = self.1.lock().unwrap();
+            match *race {
+                Some([a, b]) if event.player == a || event.player == b => {
+                    *race = None;
+                    if event.player == a { b } else { a }
+                }
+                _ => return,
+            }
+        };
+        let opened = matches!(
+            host.open_menu(
+                other,
+                1,
+                Text::literal("Lootr cross-player control"),
+                Vec::new(),
+                api::MenuReplace::CloseFirst,
+            ),
+            Ok(Some(_))
+        );
+        if let Some(recipient) = host.player(other) {
+            let line = if opened {
+                "PASS: the newer control menu opened during the first player's open callback."
+            } else {
+                "FAIL: the callback could not open the newer control menu."
+            };
+            let _ = recipient.tell(host, Text::literal(line));
+        }
     }
 
     fn register_client_commands(
@@ -275,6 +314,25 @@ impl Hooks for Fixture {
         host: &mut dyn ServerHost,
         event: &mut RunModCommandEvent<'_>,
     ) -> Flow {
+        if event.command.literals == ["lootr-menu-race-probe"] {
+            let line = if event.source.permission().level() < 2 || !host.game_tests_enabled() {
+                "FAIL: the menu race probe requires operator level 2 and --game-tests."
+            } else if let (
+                Some(CommandArgumentValue::Player(a)),
+                Some(CommandArgumentValue::Player(b)),
+            ) = (
+                event.command.argument("first"),
+                event.command.argument("second"),
+            ) && a.uuid() != b.uuid()
+            {
+                *self.1.lock().unwrap() = Some([a.uuid(), b.uuid()]);
+                "PASS: armed the disposable cross-player menu probe."
+            } else {
+                "FAIL: expected two distinct online fixture players."
+            };
+            let _ = host.commands().feedback(Text::literal(line));
+            return Flow::Cancel;
+        }
         if event.command.literals == ["lootr-menu-handoff-probe"] {
             let line = if event.source.permission().level() < 2 || !host.game_tests_enabled() {
                 "FAIL: the menu probe requires operator level 2 and --game-tests."

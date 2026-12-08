@@ -416,6 +416,25 @@ withdrawal and restart checks from the cart fixture with an ordinary
 stocked chest as the separate vanilla storage control.
 Do not ship or keep the probe in a normal installation.
 
+### Keep a newer menu opened for a second player during the first callback
+
+In another disposable fixture, install the storage probe and enable
+`--game-tests` on the host. Use two pending sample-table chests at separate
+positions and keep one stocked vanilla barrel nearby. Before either click,
+freeze game time and run `/lootr-menu-race-probe <first> <second>` as an
+operator. With time frozen, each player right-clicks their own chest. Both
+must convert and preserve their seeds without giving out a claim or opening
+a window yet. Confirm the two clicks landed at the same game time.
+
+Step the host forward through the shared deadline. In the first Lootr
+window's committed-open callback, the one-shot probe opens a newer empty
+window for the other player. The receiver must get the probe's `PASS`
+message, keep that newer window and have no private claim yet. Which player
+opens first is immaterial. After closing the windows, both players may
+explicitly open their respective converted chests and take one emerald each.
+Restart the same disposable world and reopen both claims. Neither can refill
+or drop items, and the ordinary barrel must keep its original stock.
+
 ### Check the occupied barrel appearance
 
 Use two distinct players in a disposable LAN world. Set an east-facing vanilla

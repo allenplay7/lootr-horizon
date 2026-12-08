@@ -858,6 +858,34 @@ impl Lootr {
         }
     }
 
+    fn open_due(&self, level: LevelRef, tick: i64, mut open: impl FnMut(u128, Container)) {
+        // Opening one window synchronously runs host and mod callbacks. Keep
+        // other due requests in the queue until their turn so a newer menu
+        // installed by a callback can still supersede one of those requests.
+        let due: Vec<_> = self
+            .pending
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, (container, at))| container.level == level && *at <= tick)
+            .map(|(&player, &request)| (player, request))
+            .collect();
+        for (uuid, request) in due {
+            let claimed = {
+                let mut queue = self.pending.lock().unwrap();
+                if queue.get(&uuid) == Some(&request) {
+                    queue.remove(&uuid);
+                    true
+                } else {
+                    false
+                }
+            };
+            if claimed {
+                open(uuid, request.0);
+            }
+        }
+    }
+
     fn close_container_menus(
         &self,
         host: &mut dyn ServerHost,
@@ -1462,20 +1490,13 @@ impl Hooks for Lootr {
         let Some(tick) = level.game_time(host) else {
             return;
         };
-        let due: Vec<_> = self
-            .pending
-            .lock()
-            .unwrap()
-            .extract_if(|_, (container, at)| container.level == level && *at <= tick)
-            .map(|(player, (container, _))| (player, container))
-            .collect();
-        for (uuid, container) in due {
+        self.open_due(level, tick, |uuid, container| {
             if let Some(player) = host.player(uuid)
                 && container.still_reachable(host, player)
             {
                 self.open_for(host, player, container);
             }
-        }
+        });
         self.flush_barrel_visuals(host, level);
         let ambient_policy = self.settings.lock().unwrap().ambient_policy();
         self.ambient.flush(host, level, tick, ambient_policy);
@@ -3978,6 +3999,43 @@ mod trapped_redstone_tests {
                 *lootr.pending.lock().unwrap(),
                 HashMap::from([(2, (chest, 43))])
             );
+        }
+    }
+
+    #[test]
+    fn a_committed_menu_during_one_open_can_retire_another_due_open() {
+        let mut host = FakeHost::new();
+        let chest = container(&mut host, POS);
+        let lootr = Lootr::default();
+        for replace in [false, true] {
+            *lootr.pending.lock().unwrap() = HashMap::from([(1, (chest, 42)), (2, (chest, 42))]);
+            let mut opened = Vec::new();
+            lootr.open_due(chest.level, 42, |uuid, _| {
+                opened.push(uuid);
+                if opened.len() != 1 {
+                    return;
+                }
+                let other = if uuid == 1 { 2 } else { 1 };
+                lootr.player_container_open(
+                    &mut host,
+                    &mut api::PlayerContainerOpenEvent {
+                        player: other,
+                        name: "OtherViewer",
+                        dimension: chest.level.dimension_id(),
+                        menu: "minecraft:generic_9x1",
+                        pos: None,
+                    },
+                );
+                if replace {
+                    lootr.pending.lock().unwrap().insert(other, (chest, 44));
+                }
+            });
+            assert_eq!(opened.len(), 1, "the older open replaced a newer menu");
+            let other = if opened[0] == 1 { 2 } else { 1 };
+            lootr.open_due(chest.level, 43, |_, _| panic!("opened before its deadline"));
+            let mut later = Vec::new();
+            lootr.open_due(chest.level, 44, |uuid, _| later.push(uuid));
+            assert_eq!(later, if replace { vec![other] } else { vec![] });
         }
     }
 

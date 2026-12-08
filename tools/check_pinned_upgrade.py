@@ -14,6 +14,12 @@ from sdk import REV, ROOT, install
 from java_save_fixture import FIXTURE_DIMENSIONS
 
 
+# The migration draft keeps its original source SDK for the NBT tool. The
+# December gameplay candidate needs a separate check of its exact DataFixer.
+DECEMBER_HORIZON = "11cd4438f756aa5ed1fb90802dfde0cf7a9e38be"
+VALIDATION_REVISIONS = (REV, DECEMBER_HORIZON)
+
+
 def run(command, cwd, **kwargs):
     return subprocess.run(command, cwd=cwd, check=True, **kwargs)
 
@@ -59,13 +65,20 @@ def timer_evidence(output, timed):
             "destination_game_time": clock, "refresh_at": refresh, "decay_at": decay}
 
 
+def verify_horizon_source(horizon, revision):
+    if revision not in VALIDATION_REVISIONS:
+        raise SystemExit("The selected revision is not a supported migration validation host")
+    actual = run(["git", "rev-parse", "HEAD"], horizon, capture_output=True, text=True)
+    if actual.stdout.strip() != revision:
+        raise SystemExit(f"Horizon source must be at the selected revision {revision}")
+    run(["git", "diff", "--quiet", "HEAD", "--"], horizon)
+
+
 def check(horizon, java_inputs, fixture_export=None, fixture_owners=None, fixture_timers=False,
           fixture_container="chest", fixture_table="simple_dungeon", fixture_entity_refusal=False,
-          fixture_filled_map=False, fixture_treasure_map=False, fixture_dimension="overworld"):
-    actual = run(["git", "rev-parse", "HEAD"], horizon, capture_output=True, text=True)
-    if actual.stdout.strip() != REV:
-        raise SystemExit("Horizon source must be at the repository's pinned revision")
-    run(["git", "diff", "--quiet", "HEAD", "--"], horizon)
+          fixture_filled_map=False, fixture_treasure_map=False, fixture_dimension="overworld",
+          *, horizon_revision=REV):
+    verify_horizon_source(horizon, horizon_revision)
     install()
     preflight = ROOT / "tools/save-preflight/Cargo.toml"
     source = ROOT / "tools/save-preflight/fixtures/offline_upgrader.rs"
@@ -144,10 +157,11 @@ def check(horizon, java_inputs, fixture_export=None, fixture_owners=None, fixtur
                 return
             timers = timer_evidence(verified.stdout, fixture_timers)
             if fixture_export is not None:
+                verify_horizon_source(horizon, horizon_revision)
                 x, y, z = map(int, pos.split(","))
                 manifest = {
                     "disposable_fixture": True,
-                    "horizon_revision": REV,
+                    "horizon_revision": horizon_revision,
                     "horizon_data_version": 5023,
                     "source": "Minecraft Java 1.21.1 with Lootr Fabric 1.11.38.127",
                     "dimension": FIXTURE_DIMENSIONS[fixture_dimension],
@@ -174,6 +188,8 @@ def check(horizon, java_inputs, fixture_export=None, fixture_owners=None, fixtur
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("horizon_source", type=Path, help="a clean checkout of the pinned Horizon source")
+    parser.add_argument("--horizon-revision", choices=VALIDATION_REVISIONS, default=REV,
+                        help="check the original SDK host or explicitly select the December 26.3 host")
     parser.add_argument("--java-fixture-inputs", type=Path,
                         help="directory of the six documented Java fixture JARs, never a save")
     parser.add_argument("--export-fixture", type=Path,
@@ -219,4 +235,4 @@ if __name__ == "__main__":
     check(args.horizon_source.resolve(strict=True), args.java_fixture_inputs,
           args.export_fixture, args.fixture_owners, args.fixture_timers, args.fixture_container,
           args.fixture_table, args.fixture_entity_refusal, args.fixture_filled_map,
-          args.fixture_treasure_map, args.fixture_dimension)
+          args.fixture_treasure_map, args.fixture_dimension, horizon_revision=args.horizon_revision)

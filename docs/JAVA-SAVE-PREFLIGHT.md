@@ -323,8 +323,10 @@ audit instead of letting it silently skip that region. The command does not
 classify team-owned UUIDs or establish that the destination can load
 every component or table. Block-state planning
 preserves facing and chest waterlogging. It refuses joined chest halves
-and leaves out the Java barrel's transient `open` property, which has
-no destination equivalent. No block changes are applied.
+and leaves out the Java barrel's transient `open` value. On candidates
+with a public barrel-open animation, the installed host uses the closed
+default until a live viewer opens it. No block changes are applied by the
+preflight.
 
 Java can leave a zero-byte entity region behind when no entities were saved
 there. Preflight treats that file as empty, but refuses nonempty files with
@@ -371,6 +373,15 @@ The offline executable reports whether Horizon's resource tables were
 available. Set `HORIZON_RESOURCES` to the pinned prepared resources directory,
 including `datafix-tables.json`, to repeat with Horizon's exported tables.
 These offline tests do not resolve all item types or load a world in the host.
+
+For the December v0.4.4 gameplay candidate, use a clean checkout at
+`11cd4438f756aa5ed1fb90802dfde0cf7a9e38be` and explicitly pass
+`--horizon-revision 11cd4438f756aa5ed1fb90802dfde0cf7a9e38be`. This selects
+that exact checkout's DataFixer and locked dependencies. It does not
+retarget the standalone migration tool's source SDK. The default remains
+the original November revision. Use the selected revision's prepared
+resources, and do not take an export as proof of compatibility with any
+other host. The export records the selected validation revision.
 
 ### Reproduce with an upstream Java save
 
@@ -597,9 +608,13 @@ through upstream Lootr; the exporter does not reassign claims after the
 save. Use a local isolated test instance for offline play.
 
 Use a fresh Horizon instance and install Lootr before importing a copy of
-`test-world`. The fixture uses the gameplay format in
-[Lootr v0.4.3](https://github.com/allenplay7/lootr-horizon/releases/tag/v0.4.3)
-on the pinned host revision. Start with refresh and decay disabled. Read
+`test-world`. Match the host to `horizon_revision` from `fixture.json`.
+For the November revision use the gameplay format in
+[Lootr v0.4.3](https://github.com/allenplay7/lootr-horizon/releases/tag/v0.4.3).
+For the December revision use a matching candidate from the
+[December gameplay draft](https://github.com/allenplay7/lootr-horizon/pull/44).
+Do not use the old native package on the December host. Start with refresh
+and decay disabled. Read
 `dimension`, `lootr_container`, `lootr_kind`, `loot_table`, `vanilla_chest`,
 and the assigned owners from `fixture.json`. Bring both players to the
 recorded dimension before teleporting nearby. In the Nether or End, use
@@ -689,6 +704,34 @@ must differ and the migrated map must still show its original data.
 
 The export and these expected results do not substitute for running those
 checks on two installed Horizon clients.
+
+### December Linux server verification of the barrel export
+
+For the run on December 8, 2026, combine the December revision selector
+with `--fixture-container barrel --fixture-table abandoned_mineshaft` and
+`--export-fixture`. The exact Horizon DataFixer reported 3955 → 5023 with
+prepared resource tables. The disposable world came from the published
+Java Lootr 1.11.38.127 GameTest, not a handcrafted region or a real save.
+
+The signed December Linux dedicated server and two real headless Horizon
+clients loaded the same unpublished v0.4.4 WebAssembly package from
+[draft #44](https://github.com/allenplay7/lootr-horizon/pull/44) at
+`b2241e0aee48c8055cfe3e019aa447e054228d43`. Its SHA-256 was
+`cf30a70d5b350e8e431ec590919439a1f95b3276ea7a1ab707aed66851dfe`.
+The two offline client UUIDs matched the exported owners. Both opened the
+migrated barrel before and after a real server restart on the same copy.
+The barrel started closed, opened with viewers, and closed again on both
+processes. Stopped region inspection found the empty claim and all 11
+stocked slots unchanged, including the damage and hidden enchantments.
+The signed seed, literal title, and adjacent ordinary chest with two
+ingots were unchanged. Neither owner gained a pickaxe or buckets from
+reopening, and no nearby loose item entities were saved.
+
+This checks live registry decoding, two-owner separation at the server,
+barrel state, and restart. The headless clients did not verify rendered
+slots, tooltips, or private withdrawals. The Windows native run, full
+withdrawal and second restart, and other world variants remain separate
+checks.
 
 To check first-open history, use another disposable untimed export and a
 package with the first-open advancements from PR #26. The fixture's

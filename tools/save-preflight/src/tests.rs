@@ -824,6 +824,22 @@ fn barrel_rewrite_rejects_corrupt_neighbor_indices_without_mutating_the_section(
 }
 
 #[test]
+fn barrel_rewrite_does_not_accept_a_missing_or_non_boolean_java_open_state() {
+    for value in [None, Some("yes"), Some("False")] {
+        let mut chunk = chunk_tag(vec![]);
+        *chunk.get_mut("sections").unwrap() =
+            Tag::List(vec![section(vec![upgraded_barrel("down", value)], None)]);
+        let original = chunk.clone();
+        let problem = block_state::normalize_barrel(&mut chunk, POS).unwrap_err();
+        assert!(
+            problem.contains("barrel block-state properties")
+                || problem.contains("invalid block-state open")
+        );
+        assert_eq!(chunk, original);
+    }
+}
+
+#[test]
 fn region_overlay_migrates_a_barrel_with_its_facing_and_private_claims() {
     let holder = block("lootr:lootr_barrel", ID, SEED);
     let owners = vec![inventory(11, None), inventory(22, Some(vec![item(5)]))];

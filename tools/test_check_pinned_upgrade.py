@@ -1,6 +1,9 @@
 import unittest
+from pathlib import Path
+from subprocess import CalledProcessError, CompletedProcess
+from unittest.mock import patch
 
-from check_pinned_upgrade import timer_evidence
+from check_pinned_upgrade import DECEMBER_HORIZON, REV, timer_evidence, verify_horizon_source
 from java_save_fixture import fixture_receipt
 
 
@@ -39,6 +42,31 @@ class FixtureReceiptTest(unittest.TestCase):
                                   (receipt.splitlines()[0], "end")]:
             with self.subTest(output=output, dimension=dimension), self.assertRaises(ValueError):
                 fixture_receipt(output, dimension)
+
+
+class HostPinTest(unittest.TestCase):
+    @patch("check_pinned_upgrade.run")
+    def test_selecting_december_requires_exact_clean_source(self, run):
+        checkout = Path("disposable-source")
+        run.side_effect = [CompletedProcess([], 0, DECEMBER_HORIZON + "\n"),
+                           CompletedProcess([], 0)]
+        verify_horizon_source(checkout, DECEMBER_HORIZON)
+        self.assertEqual(run.call_args.args, (["git", "diff", "--quiet", "HEAD", "--"], checkout))
+        run.reset_mock(side_effect=True)
+        run.return_value = CompletedProcess([], 0, REV + "\n")
+        with self.assertRaisesRegex(SystemExit, "selected revision"):
+            verify_horizon_source(checkout, DECEMBER_HORIZON)
+        self.assertEqual(run.call_count, 1)
+
+    @patch("check_pinned_upgrade.run")
+    def test_refuses_unapproved_or_dirty_checkout(self, run):
+        with self.assertRaisesRegex(SystemExit, "not a supported"):
+            verify_horizon_source(Path("source"), "f" * 40)
+        run.assert_not_called()
+        run.side_effect = [CompletedProcess([], 0, DECEMBER_HORIZON + "\n"),
+                           CalledProcessError(1, ["git", "diff"])]
+        with self.assertRaises(CalledProcessError):
+            verify_horizon_source(Path("source"), DECEMBER_HORIZON)
 
 
 if __name__ == "__main__":

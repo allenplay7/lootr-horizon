@@ -253,8 +253,9 @@ fn destination_fields(state: &Tag, kind: &str, id: &str, properties: &str) -> Re
             if !(horizontal || matches!(facing.as_str(), "up" | "down")) || properties.len() != 2 {
                 return Err("unsupported barrel block-state properties".into());
             }
-            // Horizon's barrel has no open property. No menu session survives
-            // a stopped save, so only the durable facing is carried over.
+            // No menu session survives a stopped save. Keep only the
+            // durable facing. A newer host that supports `open` should
+            // initialize it from its closed default, not Java's old value.
             boolean("open")?;
             Ok(format!("{kind}[facing={facing}]"))
         }

@@ -1,5 +1,86 @@
 //! Revalidate the world after a conversion or recovery block write.
 use crate::api::{self, BlockEntityRef, LevelRef, Tag};
+use std::collections::{HashMap, hash_map::Entry};
+use std::sync::Mutex;
+
+type Site = (&'static str, [i32; 3]);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Witness {
+    Waiting,
+    Exact,
+    Contested,
+}
+
+struct Write {
+    old: api::BlockState,
+    new: api::BlockState,
+    witness: Witness,
+}
+
+#[derive(Default)]
+pub(crate) struct Writes(Mutex<HashMap<Site, Write>>);
+
+impl Writes {
+    pub(crate) fn begin(
+        &self,
+        dimension: &'static str,
+        pos: [i32; 3],
+        old: api::BlockState,
+        new: api::BlockState,
+    ) -> Option<WriteGuard<'_>> {
+        let site = (dimension, pos);
+        let mut writes = self.0.lock().unwrap();
+        let Entry::Vacant(entry) = writes.entry(site) else {
+            return None;
+        };
+        entry.insert(Write {
+            old,
+            new,
+            witness: Witness::Waiting,
+        });
+        Some(WriteGuard { writes: self, site })
+    }
+
+    pub(crate) fn observe(&self, event: &api::BlockChangedEvent) {
+        let site = (
+            event.dimension.key().id(),
+            [event.pos.x, event.pos.y, event.pos.z],
+        );
+        if let Some(write) = self.0.lock().unwrap().get_mut(&site) {
+            write.witness = if write.witness == Witness::Waiting
+                && event.old == write.old
+                && event.new == write.new
+            {
+                Witness::Exact
+            } else {
+                Witness::Contested
+            };
+        }
+    }
+}
+
+pub(crate) struct WriteGuard<'a> {
+    writes: &'a Writes,
+    site: Site,
+}
+
+impl WriteGuard<'_> {
+    pub(crate) fn uncontested(&self) -> bool {
+        self.writes
+            .0
+            .lock()
+            .unwrap()
+            .get(&self.site)
+            .is_some_and(|write| write.witness != Witness::Contested)
+    }
+}
+
+impl Drop for WriteGuard<'_> {
+    fn drop(&mut self) {
+        self.writes.0.lock().unwrap().remove(&self.site);
+    }
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Placement<E> {
@@ -147,4 +228,71 @@ fn conversion_handoff_refuses_superseded_state_and_nonpristine_holders() {
             Placement::Superseded
         );
     }
+}
+
+#[cfg(test)]
+#[test]
+fn the_same_state_and_empty_data_do_not_hide_an_observed_intervening_write() {
+    fn state(slot: u32) -> api::BlockState {
+        api::BlockState::from(api::BlockStateRecord::new(
+            api::__private::parts_installation::block_key(slot),
+            0,
+        ))
+    }
+    let [vanilla, lootr, intervening] = [state(1), state(2), state(3)];
+    let world = api::LevelDimension::Overworld;
+    let nether = api::LevelDimension::Nether;
+    let pos = [3, 64, 9];
+    let neighbor = [4, 64, 9];
+    let writes = Writes::default();
+    let event = |dimension, [x, y, z]: [i32; 3], old, new| {
+        writes.observe(&api::BlockChangedEvent {
+            dimension,
+            pos: api::BlockPos::new(x, y, z),
+            old,
+            new,
+        });
+    };
+    let write = writes.begin(world.key().id(), pos, vanilla, lootr).unwrap();
+    assert!(
+        writes
+            .begin(world.key().id(), pos, vanilla, lootr)
+            .is_none()
+    );
+    event(world, pos, vanilla, lootr);
+    event(world, neighbor, lootr, intervening);
+    event(nether, pos, lootr, intervening);
+    assert!(write.uncontested());
+    event(world, pos, lootr, intervening);
+    event(world, pos, intervening, lootr);
+    let data = api::Compound::new();
+    assert_eq!(
+        classify_placement(
+            true,
+            "lootr:personal_loot",
+            Some((77, Some("lootr:personal_loot"), Some(&data)))
+        ),
+        Placement::Fresh(77),
+        "the final state and factory-empty data alone cannot detect the replacement"
+    );
+    assert!(!write.uncontested());
+    drop(write);
+
+    let recovery = writes.begin(world.key().id(), pos, lootr, vanilla).unwrap();
+    assert!(
+        recovery.uncontested(),
+        "no observation preserves the pinned occupant check"
+    );
+    event(world, pos, lootr, vanilla);
+    assert!(
+        recovery.uncontested(),
+        "the clean recovery writes exactly once"
+    );
+    event(world, pos, vanilla, intervening);
+    event(world, pos, intervening, vanilla);
+    assert!(!recovery.uncontested());
+    drop(recovery);
+    let wrong_first = writes.begin(world.key().id(), pos, vanilla, lootr).unwrap();
+    event(world, pos, intervening, lootr);
+    assert!(!wrong_first.uncontested());
 }

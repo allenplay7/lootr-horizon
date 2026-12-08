@@ -521,6 +521,7 @@ impl api::BlockEntityPart for TimerPart {
 #[derive(Default)]
 struct Lootr {
     barrel_visuals: BarrelVisuals,
+    placement_writes: conversion_placement::Writes,
     ambient: Arc<ambient::Queue>,
     menus: MenuSessions,
     client_cues: Arc<claim_feedback::ClientCueSettings>,
@@ -686,6 +687,10 @@ impl Lootr {
 
 #[api::horizon_mod]
 impl Hooks for Lootr {
+    fn block_changed(&self, _: &dyn api::LevelHost, event: &mut api::BlockChangedEvent) {
+        self.placement_writes.observe(event);
+    }
+
     fn register(&self, registrar: &mut dyn Registrar, context: &RegistrationContext) {
         *self.recovery_items.lock().unwrap() =
             Some(RECOVERY_ITEMS.map(|id| registrar.item_key(id)));
@@ -845,7 +850,14 @@ impl Hooks for Lootr {
                             .block(host, pos)
                             .ok_or("The candidate block became unavailable.")?
                             .id(host);
-                        prepare_conversion(host, level, pos, &block, &settings)
+                        prepare_conversion(
+                            &self.placement_writes,
+                            host,
+                            level,
+                            pos,
+                            &block,
+                            &settings,
+                        )
                     })
                     .summary(&dimension, &report)
             };
@@ -863,7 +875,14 @@ impl Hooks for Lootr {
         let block = block.id(host);
         if action == "prepare" {
             let settings = self.settings.lock().unwrap().clone();
-            let message = match prepare_conversion(host, level, *pos, &block, &settings) {
+            let message = match prepare_conversion(
+                &self.placement_writes,
+                host,
+                level,
+                *pos,
+                &block,
+                &settings,
+            ) {
                 Ok(()) => format!(
                     "Prepared Lootr at {dimension} {} {} {}. No claim was created.",
                     pos[0], pos[1], pos[2]
@@ -1073,7 +1092,10 @@ impl Hooks for Lootr {
                 Some(SHULKER) if !shulker_lid_clear(host, level, pos) => return Flow::Continue,
                 Some(target) => {
                     let settings = self.settings.lock().unwrap().clone();
-                    (convert(host, level, pos, target, &settings), true)
+                    (
+                        convert(&self.placement_writes, host, level, pos, target, &settings),
+                        true,
+                    )
                 }
                 None => (None, false),
             },
@@ -1099,6 +1121,17 @@ impl Hooks for Lootr {
             self.open_for(host, player, container);
         }
         Flow::Cancel
+    }
+
+    fn player_container_open(
+        &self,
+        _: &mut dyn ServerHost,
+        event: &mut api::PlayerContainerOpenEvent<'_>,
+    ) {
+        // Only retire the deferred click after the host actually installs
+        // the newer menu. That can be a positionless vanilla or native
+        // mod menu, and a refused provider never reaches this hook.
+        self.pending.lock().unwrap().remove(&event.player);
     }
 
     fn level_tick_post(&self, host: HostSide<'_>, event: &mut api::LevelTickPostEvent) {
@@ -1392,6 +1425,7 @@ fn portable_conversion_data(data: &api::Compound) -> bool {
 }
 
 fn prepare_conversion(
+    writes: &conversion_placement::Writes,
     host: &mut dyn ServerHost,
     level: LevelRef,
     pos: [i32; 3],
@@ -1404,7 +1438,7 @@ fn prepare_conversion(
     let target = check_prepare_candidate(host, level, pos, block, settings)?;
     // Reuse the existing pending-table conversion. No call to open or roll
     // loot, no pending menu, and no timer or owner claim is created here.
-    convert(host, level, pos, target, settings)
+    convert(writes, host, level, pos, target, settings)
         .map(|_| ())
         .ok_or("Lootr could not prepare the target block.")
 }
@@ -1625,6 +1659,7 @@ fn replacement_state(
 }
 
 fn convert(
+    writes: &conversion_placement::Writes,
     host: &mut dyn ServerHost,
     level: LevelRef,
     pos: [i32; 3],
@@ -1655,6 +1690,7 @@ fn convert(
     // The pinned host unpacks the old pending table while removing the old
     // entity, even with SKIP_BLOCK_ENTITY_SIDE_EFFECTS. Detach its metadata
     // before replacement, without consuming it through the loot engine.
+    let placement = writes.begin(level.dimension_id(), pos, previous_state, next_state)?;
     host.transaction(|host, _| {
         storage::replace(host, original, storage::without_pending_loot(&data))?;
         // Only the saved data is journaled. On refusal no block was replaced
@@ -1664,6 +1700,13 @@ fn convert(
             .ok_or(())
     })
     .ok()?;
+    let uncontested = placement.uncontested();
+    drop(placement);
+    if !uncontested {
+        // A changed-and-restored cell can look fresh again. Its current
+        // occupant is not attributable to this write, including for rollback.
+        return None;
+    }
     let placed = conversion_placement::inspect(host, level, pos, next_state, LOOTR_BLOCK_ENTITY);
     match placed {
         Placement::Fresh(entity)
@@ -1678,7 +1721,9 @@ fn convert(
     // the NBT transaction. Never blindly restore over a different occupant.
     if let Some(kind) = original_kind
         && placed == conversion_placement::inspect(host, level, pos, next_state, LOOTR_BLOCK_ENTITY)
+        && let Some(recovery) = writes.begin(level.dimension_id(), pos, next_state, previous_state)
         && level.set_block(host, pos, previous_state, flags).ok() == Some(true)
+        && recovery.uncontested()
         && let Placement::Fresh(restored) =
             conversion_placement::inspect(host, level, pos, previous_state, &kind)
     {
@@ -2674,6 +2719,53 @@ mod trapped_redstone_tests {
         // Equal coordinates in a different dimension are not the same target.
         lootr.supersede_pending_open(2, nether_chest.level, POS);
         assert!(lootr.pending.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn only_a_successfully_opened_menu_supersedes_that_players_deferred_open() {
+        let mut host = FakeHost::new();
+        let chest = container(&mut host, POS);
+        let lootr = Lootr::default();
+        let both = HashMap::from([(1, (chest, 42)), (2, (chest, 43))]);
+        *lootr.pending.lock().unwrap() = both.clone();
+
+        // The earlier provider check is not an open, even if another hook
+        // has yet to cancel it or the host later fails construction.
+        for cancelled in [true, false] {
+            let mut attempt = api::ContainerOpenedEvent {
+                player: 1,
+                name: "CartViewer",
+                kind: "minecraft:generic_9x3",
+                pos: None,
+                cancelled,
+            };
+            assert!(matches!(
+                lootr.container_opened(&mut host, &mut attempt),
+                Flow::Continue
+            ));
+            assert_eq!(attempt.cancelled, cancelled);
+            assert_eq!(*lootr.pending.lock().unwrap(), both);
+        }
+
+        // Neither a vehicle nor a menu opened by another mod needs a block
+        // position. Their committed open must not cancel the other player.
+        for menu in ["minecraft:generic_9x3", "lootr_qa:custom_menu"] {
+            *lootr.pending.lock().unwrap() = both.clone();
+            lootr.player_container_open(
+                &mut host,
+                &mut api::PlayerContainerOpenEvent {
+                    player: 1,
+                    name: "NewViewer",
+                    dimension: chest.level.dimension_id(),
+                    menu,
+                    pos: None,
+                },
+            );
+            assert_eq!(
+                *lootr.pending.lock().unwrap(),
+                HashMap::from([(2, (chest, 43))])
+            );
+        }
     }
 
     #[test]

@@ -100,4 +100,14 @@ Use a fresh download for post-publication evidence, not files from
 `dist`. This verifies published bytes but does not install a package or
 replace the live Windows fixture.
 
+For a [Horizon registry submission](https://gitlab.com/horizon-rust/horizon-mods),
+build `cargo-horizon-mod` from the registry's current
+[`.github/horizon-rev`](https://gitlab.com/horizon-rust/horizon-mods/-/blob/main/.github/horizon-rev)
+and add `--registry-cli PATH`. The verifier runs that check on the same
+SHA-256-verified bytes and retains the registry report in the output. Run it
+against the built assets before upload with `--directory dist`, then against
+the fresh GitHub download with `--download`. The registry checker and the
+SDK used to build Lootr have separate pins. A successful package check does
+not prove a native build, an installation, or gameplay compatibility.
+
 [License and notices](NOTICE.md)

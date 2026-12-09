@@ -1,0 +1,32 @@
+{
+  "type": "minecraft:chest",
+  "pools": [
+    {
+      "rolls": 1,
+      "entries": [
+        {
+          "type": "minecraft:alternatives",
+          "children": [
+            {
+              "type": "minecraft:item",
+              "name": "minecraft:diamond",
+              "condition": {
+                "type": "minecraft:entity_properties",
+                "entity": "this",
+                "predicate": {
+                  "minecraft:slots": {
+                    "weapon.mainhand": {"items": "minecraft:golden_sword"}
+                  }
+                }
+              }
+            },
+            {
+              "type": "minecraft:item",
+              "name": "minecraft:emerald"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -75,8 +75,9 @@ Use an Overworld disposable fixture with the same one-emerald table and
 `--game-tests`. Force-load the test area and place lime wool at `0 100 0`.
 Build a solid floor at y=99 and keep the three vehicle sites apart.
 All pending vehicles use `LootTable:"lootr_qa:chests/sample"` and
-`LootTableSeed:-802L`. Read the host log, not a player chat window, for the
-fill receipts below. The probe reads the rolled list without changing it
+`LootTableSeed:-802L`. Read the bounded, process-local receipts with the operator command
+`/lootr-vehicle-fill-receipts`. Check that it reports `armed=true` and
+`count=0` before starting. The probe reads the rolled list without changing it
 and reports no entity or player ID.
 
 | Test vehicle and site | What to do | Expected receipt |
@@ -91,7 +92,9 @@ personal emerald untouched and B takes theirs. Keep a separate ordinary chest
 with one diamond. Save, stop the process and restart the same fixture with
 both original identities. The hopper, ticked cart, ordinary chest and A's
 private claim still retain their items, the two spent inventories stay spent,
-and the probe produces no new vehicle fill receipt. Do not infer pre-fill
+and the probe produces no new vehicle fill receipt. Confirm it is still
+armed by spawning a separate new pending hopper cart at `2.5 100 4.5` after
+checking the old save. The new cart must produce one positive tick receipt. Do not infer pre-fill
 access from any of these receipts. They happen after the engine consumed the
 pending metadata and rolled the table. Do not infer that an item spilled
 below the world was collectable merely from the roll or vehicle removal.

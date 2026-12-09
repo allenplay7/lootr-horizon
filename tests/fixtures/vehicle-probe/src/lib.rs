@@ -1,12 +1,17 @@
 #![forbid(unsafe_code)]
 
 use mod_api as api;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::{
+    Mutex,
+    atomic::{AtomicBool, Ordering::Relaxed},
+};
 
 const TARGET_TAG: &str = "lootr_vehicle_probe";
 const OVERWORLD: &str = "minecraft:overworld";
 const FILL_TABLE: &str = "lootr_qa:chests/sample";
 const FILL_MARKER: [i32; 3] = [0, 100, 0];
+const RECEIPTS: &str = "lootr-vehicle-fill-receipts";
+const MAX_RECEIPTS: usize = 16;
 const BOAT_WOODS: &[&str] = &[
     "acacia", "birch", "cherry", "dark_oak", "jungle", "mangrove", "oak", "pale_oak", "spruce",
 ];
@@ -82,6 +87,7 @@ fn fill_site(
 #[derive(Default)]
 struct VehicleProbe {
     observe_fills: AtomicBool,
+    fills: Mutex<Vec<String>>,
 }
 
 #[api::horizon_mod]
@@ -94,6 +100,47 @@ impl api::Hooks for VehicleProbe {
 
     fn server_stopped(&self, _: &mut dyn api::ServerHost, _: &mut api::ServerStoppedEvent) {
         self.observe_fills.store(false, Relaxed);
+        self.fills.lock().unwrap().clear();
+    }
+
+    fn register_commands(
+        &self,
+        _: &mut dyn api::ServerHost,
+        event: &mut api::RegisterCommandsEvent<'_>,
+    ) {
+        event.commands.push(api::Command::op(RECEIPTS, 2));
+    }
+
+    fn run_mod_command(
+        &self,
+        host: &mut dyn api::ServerHost,
+        event: &mut api::RunModCommandEvent<'_>,
+    ) -> api::Flow {
+        if event.command.literals != [RECEIPTS] {
+            return api::Flow::Continue;
+        }
+        if event.source.permission().level() < 2
+            || !host.game_tests_enabled()
+            || host
+                .level(OVERWORLD)
+                .and_then(|level| level.block(host, FILL_MARKER))
+                .is_none_or(|block| block.id(host).as_str() != "minecraft:lime_wool")
+        {
+            let _ = host.commands().feedback(api::Text::literal(
+                "Lootr vehicle fill fixture is unavailable.",
+            ));
+            return api::Flow::Cancel;
+        }
+        let fills = self.fills.lock().unwrap().clone();
+        let _ = host.commands().feedback(api::Text::literal(format!(
+            "Lootr vehicle fills armed={} count={}",
+            self.observe_fills.load(Relaxed),
+            fills.len()
+        )));
+        for fill in fills {
+            let _ = host.commands().feedback(api::Text::literal(fill));
+        }
+        api::Flow::Cancel
     }
 
     fn container_loot_filled(
@@ -123,10 +170,15 @@ impl api::Hooks for VehicleProbe {
             [one] => one.count(),
             _ => 0,
         };
-        eprintln!(
-            "Lootr vehicle fill site={site} opener={} single_count={count}",
-            context.opener.is_some()
-        );
+        // Guest stdio can be suppressed. Keep a bounded process-local witness
+        // for the operator command, with no IDs and no persisted state.
+        let mut fills = self.fills.lock().unwrap();
+        if fills.len() < MAX_RECEIPTS {
+            fills.push(format!(
+                "Lootr vehicle fill site={site} opener={} single_count={count}",
+                context.opener.is_some()
+            ));
+        }
         // Keep the host's list exactly as rolled. No item or identity is logged.
     }
 

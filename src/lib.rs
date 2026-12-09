@@ -265,6 +265,7 @@ impl api::BlockEntityPart for TimerPart {
 #[derive(Default)]
 struct Lootr {
     menus: MenuSessions,
+    opening_awards: Mutex<HashMap<(LevelRef, u128), (Container, i32)>>,
     pending: Mutex<HashMap<u128, (Container, i64)>>,
     settings: Arc<Mutex<Settings>>,
     chunk_recheck: chunk_conversion::Recheck,
@@ -318,13 +319,13 @@ impl Lootr {
                     notify_trapped_change(host, previous.container.level, previous.container.pos);
                 }
                 notify_trapped_change(host, container.level, container.pos);
-                if host.menu(player.uuid(), window).is_some()
-                    && host.block_entity(container.level, container.pos) == Some(container.entity)
-                    && let Some(block) = container.level.block(host, container.pos)
-                {
-                    let kind = block.id(host);
-                    advancements::opened(host, player, &kind);
-                }
+                // Newly converted holders already open from the level tick.
+                // Wait for that same server context when use opens an existing
+                // holder during a remote player's action.
+                self.opening_awards
+                    .lock()
+                    .unwrap()
+                    .insert((container.level, player.uuid()), (container, window));
             }
             Ok(None) => {}
             Err(()) => {
@@ -480,10 +481,6 @@ impl Hooks for Lootr {
             api::Config::new("lootr", api::ConfigKind::Server, lifecycle::DEFAULT_CONFIG)
                 .file(lifecycle::CONFIG_FILE),
         );
-    }
-
-    fn data_pack_files(&self, _: &mut dyn ServerHost, event: &mut api::DataPackFilesEvent<'_>) {
-        advancements::contribute(event);
     }
 
     fn register_commands(
@@ -953,6 +950,34 @@ impl Hooks for Lootr {
                 self.open_for(host, player, container);
             }
         }
+        let earned: Vec<_> = self
+            .opening_awards
+            .lock()
+            .unwrap()
+            .extract_if(|(candidate, _), _| *candidate == level)
+            .collect();
+        for ((_, uuid), (holder, window)) in earned {
+            let matching_session = self
+                .menus
+                .lock()
+                .unwrap()
+                .get(&uuid)
+                .is_some_and(|session| {
+                    session.container == holder && session.window == window && session.redstone_live
+                });
+            if !matching_session {
+                continue;
+            }
+            if let Some(player) = host.player(uuid)
+                && player.level(host) == Some(level)
+                && host.menu(uuid, window).is_some()
+                && host.block_entity(level, holder.pos) == Some(holder.entity)
+                && let Some(block) = level.block(host, holder.pos)
+            {
+                let kind = block.id(host);
+                advancements::opened(host, player, &kind);
+            }
+        }
         self.appearance.flush(host, level);
     }
 
@@ -1050,6 +1075,10 @@ impl Hooks for Lootr {
         self.appearance.player_left(event.player);
         let closed = self.menus.lock().unwrap().remove(&event.player);
         self.pending.lock().unwrap().remove(&event.player);
+        self.opening_awards
+            .lock()
+            .unwrap()
+            .retain(|(_, owner), _| *owner != event.player);
         if let Some(closed) = closed {
             notify_trapped_change(host, closed.container.level, closed.container.pos);
         }
@@ -1066,6 +1095,10 @@ impl Hooks for Lootr {
             .lock()
             .unwrap()
             .retain(|_, (container, _)| container.level.dimension_id() != event.dimension);
+        self.opening_awards
+            .lock()
+            .unwrap()
+            .retain(|(level, _), _| level.dimension_id() != event.dimension);
     }
 }
 

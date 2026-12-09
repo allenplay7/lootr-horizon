@@ -6,7 +6,8 @@ player profiles and the deterministic custom loot table. Do not use
 
 1. Have both players open a shared diamond-stocked vanilla container.
    The diamond should remain shared. Neither player should have any
-   `lootr:` criterion yet.
+   `lootr:` criterion yet. Use operator preparation on the barrel and
+   shulker without opening them. That must not earn any advancement.
 2. Have one player open a private chest and barrel. Have the other open
    only a private trapped chest and shulker. Each should earn the root
    and only their own two container advancements. Inspect their separate
@@ -24,4 +25,6 @@ The supported criterion IDs are `lootr:chest_opened`,
 `lootr:trapped_chest`, `lootr:barrel_opened` and
 `lootr:shulker_opened`. They fire after the owner's private menu opens,
 not on conversion, command preparation, or ordinary container use.
+The server delivers the criterion at the end of the level tick, when
+it can verify that the same window still belongs to the owner and holder.
 The host stores and deduplicates progress through its advancement system.

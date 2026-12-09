@@ -2,6 +2,8 @@
 
 An unofficial native Rust port of Lootr's personal structure loot for Horizon's Minecraft 26.3 build. Each player gets their own copy of a converted container's loot, and a world restart preserves what each player left behind. [Lootr upstream](https://github.com/LootrMinecraft/Lootr)
 
+Chunk preparation and per-player appearances are in development for v0.4.5. The published v0.4.4 prerelease uses first-open conversion and static unclaimed artwork; its release notes describe the released behavior.
+
 ## Install and play
 
 Download the `.hmod` from Releases, add it to a Horizon instance, and build its native mods. Use Horizon revision `11cd4438f756aa5ed1fb90802dfde0cf7a9e38be` and mod API 0.2. Multiplayer clients and servers need the same mod and Horizon build. Back up an existing world before enabling the mod because converted containers use this mod's block and block-entity IDs. [Horizon mod guide](https://playhorizon.dev/docs/make-a-mod) · [Pinned SDK inputs](reference/horizon-sdk/README.md)

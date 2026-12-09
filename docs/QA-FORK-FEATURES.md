@@ -11,6 +11,7 @@ This adapts the MIT-licensed [Craftorio fork](https://github.com/craftorio/horiz
 - All four Treasurework models select claimed/unclaimed artwork independently for the local viewer. A depleted claim stays claimed. Reset and refresh remove that claim and restore the unclaimed look. New holders cannot inherit a removed holder's claim flag.
 - Shared update tags expose only `lootr_look_token`, an opaque holder identity. The appearance payload contains only the recipient's claimed positions and their holder tokens, with no other claimant UUIDs, private items, table IDs or seeds. It does not transmit a list of everyone who looted the container.
 - Item resource definitions use the existing unclaimed artwork for inventory and overlay icons. No supplied texture or model is recolored or replaced.
+- Appearance snapshots are bounded to 131,072 claimed holders per chunk and split into frames no larger than 32 KiB. At most eight frames per recipient/chunk and 128 frames overall are attempted per flush. Continuously changing chunks with more than 16,384 claimed holders can postpone completion of their visual snapshot; this changes no claim inventory or item ownership.
 
 ## Disposable verification
 

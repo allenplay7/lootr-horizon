@@ -825,6 +825,35 @@ Regenerate a history fixture if its manifest names `LootrFixtureHistory`
 or `LootrFixtureVisual`. Those names exceed Horizon's 16-character login
 limit. Renaming the old clients would produce the wrong offline UUIDs.
 
+### Verify refusal of a real Java reference inventory
+
+Run the pinned harness with `--fixture-reference-refusal` and no
+`--export-fixture`:
+
+```powershell
+python tools/check_pinned_upgrade.py "C:\Fixtures\Pinned Horizon Source" --java-fixture-inputs "C:\Fixtures\Java Fixture Jars" --fixture-reference-refusal
+```
+
+The Java GameTest calls upstream's actual `custom-chest` implementation
+against a stocked vanilla chest beside a supported table-backed Lootr
+holder. The custom chest retains its two ingots as a **reference
+template**, not as a pending table or a shared inventory. The test also
+saves a spent owner's claim separately. Its sidecar still says
+`newType: "lootr:chest"`, so the type ID alone cannot distinguish it from
+a normal claim. Either reference marker is enough to refuse a mixed or
+partial record. The pinned DataFixer must retain
+that holder and the matched Java sidecar on a disposable clone. The Rust
+audit diagnoses the reference type, without printing template contents,
+and both staging and region-overlay generation refuse the whole mixed
+export. Both inputs remain unchanged. There is nothing to install or
+play in this negative case.
+
+A complete custom-holder importer must represent the template separately
+from saved owner records. Stripping the reference, importing it as shared
+items, or substituting a loot table can delete the template or incorrectly
+pay a spent owner. The live Java conversion commands are a separate path
+tracked by [#17](https://github.com/allenplay7/lootr-horizon/issues/17).
+
 ### Verify refusal of a real unclaimed Lootr entity
 
 Run the Java fixture command with `--fixture-entity-refusal` in place of

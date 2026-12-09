@@ -39,6 +39,7 @@ import noobanidus.mods.lootr.common.api.data.NewTickingData;
 import noobanidus.mods.lootr.common.api.data.blockentity.ILootrBlockEntity;
 import noobanidus.mods.lootr.common.api.registry.LootrRegistry;
 import noobanidus.mods.lootr.common.entity.LootrChestMinecartEntity;
+import noobanidus.mods.lootr.common.command.CommandLootr;
 
 /**
  * Compiled against Fabric's 1.21.1 intermediary names, so no Gradle workspace
@@ -344,6 +345,28 @@ public final class JavaLootrFixture implements FabricGameTest {
         }
         var ordinary = (class_2595)world.method_8321(neighbor);
         ordinary.method_5447(3, new class_1799(class_1802.field_8620, 2));
+        if (Boolean.getBoolean("lootr.fixture.reference_inventory")) {
+            // Use the real custom-chest implementation on stocked vanilla
+            // storage. Keep the table-backed holder beside it as a control.
+            if (!CommandLootr.convertToCustom(neighbor, world, System.out::println,
+                    world.method_30349())) {
+                throw new IllegalStateException("Java custom-chest did not convert fixture");
+            }
+            var reference = (ILootrBlockEntity)world.method_8321(neighbor);
+            if (!reference.isInfoReferenceInventory()
+                || reference.getInfoReferenceInventory().get(3).method_7947() != 2
+                || reference.getInfoUUID().equals(holder.getInfoUUID())) {
+                throw new IllegalStateException("Java custom-chest did not preserve the reference");
+            }
+            LootrAPI.getData(reference).markChanged();
+            // Exercise one spent owner's Java claim without changing the
+            // source template. Refusing must not depend on every claim being absent.
+            var claim = LootrAPI.getData(reference).createInventory(reference, emptyOwner,
+                (container, player, inventory) ->
+                    inventory.method_5447(3, new class_1799(class_1802.field_8620, 2)));
+            claim.method_5434(3, 2);
+        }
+
         if (Boolean.getBoolean("lootr.fixture.timers")) {
             // Write the real upstream bucket format against the Overworld clock.
             // A zero delay is a due record, not the -1 cleared-timer marker.

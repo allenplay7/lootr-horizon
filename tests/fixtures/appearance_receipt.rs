@@ -1,8 +1,6 @@
 //! Independent receive-side assertion for a one-holder disposable chunk.
 //! Retain only receipt flags and ordering, never payload bytes or holder tokens.
-use mod_api::Identifier;
-
-pub(crate) const CHANNEL: &str = "lootr:appearance_v1";
+use std::io::{self, BufRead, Write};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Snapshot {
@@ -24,7 +22,13 @@ fn scoped_frame(
         return Err(());
     }
     let name = std::str::from_utf8(bytes.get(24..24 + dim_len).ok_or(())?).map_err(|_| ())?;
-    if !name.contains(':') || !Identifier::parse(name).is_ok_and(|id| id.to_string() == name) {
+    let (namespace, path) = name.split_once(':').ok_or(())?;
+    let basic = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_.-".contains(&b);
+    if namespace.is_empty()
+        || path.is_empty()
+        || !namespace.bytes().all(basic)
+        || !path.bytes().all(|b| basic(b) || b == b'/')
+    {
         return Err(());
     }
     if name != dimension || (cx, cz) != (x.div_euclid(16), z.div_euclid(16)) {
@@ -95,6 +99,33 @@ impl Receipts {
             Some(Snapshot::Target) => "PASS: appearance target only",
         }
     }
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    let [dimension, x, y, z] = args.as_slice() else {
+        return Err("expected dimension, x, y, z".into());
+    };
+    let target = [x.parse()?, y.parse()?, z.parse()?];
+    let mut latest = Receipts::default();
+    let mut out = io::stdout().lock();
+    for line in io::stdin().lock().lines() {
+        let line = line?;
+        if line == "reset" {
+            latest = Receipts::default();
+        } else if line.len() <= 2 * 32_768 && line.is_ascii() && line.len() % 2 == 0 {
+            let bytes = (0..line.len())
+                .step_by(2)
+                .map(|i| u8::from_str_radix(&line[i..i + 2], 16))
+                .collect::<Result<Vec<_>, _>>()?;
+            latest.observe(&bytes, dimension, target);
+        } else {
+            return Err("invalid appearance input".into());
+        }
+        writeln!(out, "{}", latest.report())?;
+        out.flush()?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

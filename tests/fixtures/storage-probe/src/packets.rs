@@ -100,25 +100,9 @@ pub(crate) struct Evidence {
     target_chunk_token: bool,
     unexpected_lootr_tag: bool,
     malformed_control: bool,
-    appearance: super::appearance::Receipts,
 }
 
 impl Evidence {
-    pub(crate) fn observe_appearance(&mut self, level: LevelRef, bytes: &[u8]) {
-        if let Some(scope) = self.scope.filter(|scope| scope.level == level) {
-            self.appearance
-                .observe(bytes, level.dimension_id(), scope.target);
-        }
-    }
-
-    pub(crate) fn appearance_report(self, level: Option<LevelRef>) -> &'static str {
-        if self.scope.is_some_and(|scope| Some(scope.level) == level) {
-            self.appearance.report()
-        } else {
-            "INCONCLUSIVE: arm the appearance probe in the current remote level first"
-        }
-    }
-
     pub(crate) fn armed(scope: Scope) -> Self {
         Self {
             scope: Some(scope),

@@ -1,0 +1,138 @@
+//! Public viewer occupancy only. The claim-specific models are selected at draw time.
+use crate::{BARREL, Container, MenuSessions, api};
+use api::{BlockUpdateFlags, HostBlockStates, LevelRef, ServerHost};
+use std::collections::HashMap;
+use std::sync::Mutex;
+
+#[derive(Default)]
+pub(crate) struct BarrelView(Mutex<HashMap<LevelRef, Vec<Container>>>);
+
+fn changed(open: &str, viewed: bool) -> Option<&'static str> {
+    match (open, viewed) {
+        ("false", true) => Some("true"),
+        ("true", false) => Some("false"),
+        _ => None,
+    }
+}
+
+fn desired(host: &dyn ServerHost, menus: &MenuSessions, barrel: Container) -> Option<&'static str> {
+    let open = barrel.level.block_property(host, barrel.pos, "open")?;
+    let viewers: Vec<_> = menus
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(_, session)| session.redstone_live && session.container == barrel)
+        .map(|(&uuid, session)| (uuid, session.window))
+        .collect();
+    changed(
+        &open,
+        viewers
+            .into_iter()
+            .any(|(uuid, window)| host.menu(uuid, window).is_some()),
+    )
+}
+
+impl BarrelView {
+    pub(crate) fn observe(
+        &self,
+        host: &dyn ServerHost,
+        menus: &MenuSessions,
+        level: LevelRef,
+        pos: [i32; 3],
+    ) {
+        if level.block(host, pos).is_none_or(|b| b.id(host) != BARREL) {
+            return;
+        }
+        // The host is temporarily ticking the entity out of the level map.
+        let Some(entity) = host.block_entity_identity(level, pos) else {
+            return;
+        };
+        let barrel = Container { entity, level, pos };
+        if desired(host, menus, barrel).is_some() {
+            self.0
+                .lock()
+                .unwrap()
+                .entry(level)
+                .or_default()
+                .push(barrel);
+        }
+    }
+
+    pub(crate) fn flush(&self, host: &mut dyn ServerHost, menus: &MenuSessions, level: LevelRef) {
+        let ready = self.0.lock().unwrap().remove(&level).unwrap_or_default();
+        for barrel in ready {
+            // A decay, menu close, or replacement can occur before the post tick.
+            if host.block_entity_identity(level, barrel.pos) != Some(barrel.entity)
+                || level
+                    .block(host, barrel.pos)
+                    .is_none_or(|b| b.id(host) != BARREL)
+            {
+                continue;
+            }
+            if let Some(open) = desired(host, menus, barrel)
+                && let Some(state) = level.block_state(host, barrel.pos)
+                && let Ok(state) = state.with(&host.block_states(), "open", open)
+            {
+                let _ = level.set_block(host, barrel.pos, state, BlockUpdateFlags::CLIENTS);
+            }
+        }
+    }
+
+    pub(crate) fn level_unload(&self, dimension: &str) {
+        self.0
+            .lock()
+            .unwrap()
+            .retain(|level, _| level.dimension_id() != dimension);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::changed;
+    use serde_json::{Value, from_str};
+
+    #[test]
+    fn only_occupancy_edges_change_known_states() {
+        assert_eq!(changed("false", true), Some("true"));
+        assert_eq!(changed("true", true), None); // second viewer or first of two closes
+        assert_eq!(changed("true", false), Some("false")); // last closes or loaded stale
+        assert_eq!(changed("false", false), None);
+        assert_eq!(changed("unknown", true), None);
+    }
+
+    #[test]
+    fn old_facing_only_states_default_closed_and_never_bake_private_geometry() {
+        let block: Value = from_str(include_str!(
+            "../data/lootr/horizon/block/lootr_barrel.json"
+        ))
+        .unwrap();
+        assert_eq!(block["default_state"]["open"], "false");
+        assert_eq!(block["state_properties"]["open"]["type"], "boolean");
+        let world: Value = from_str(include_str!(
+            "../assets/lootr/models/block/lootr_barrel_world.json"
+        ))
+        .unwrap();
+        assert!(world.get("elements").is_none());
+        let asset: Value = from_str(include_str!(
+            "../assets/lootr/blockstates/lootr_barrel.json"
+        ))
+        .unwrap();
+        let variants = asset["variants"].as_object().unwrap();
+        assert_eq!(variants.len(), 12);
+        for (facing, x, y) in [
+            ("north", 0, 0),
+            ("east", 0, 90),
+            ("south", 0, 180),
+            ("west", 0, 270),
+            ("up", 270, 0),
+            ("down", 90, 0),
+        ] {
+            let closed = &variants[&format!("facing={facing},open=false")];
+            let open = &variants[&format!("facing={facing},open=true")];
+            assert_eq!(closed, open);
+            assert_eq!(closed["model"], "lootr:block/lootr_barrel_world");
+            assert_eq!(closed["x"].as_i64().unwrap_or(0), x);
+            assert_eq!(closed["y"].as_i64().unwrap_or(0), y);
+        }
+    }
+}

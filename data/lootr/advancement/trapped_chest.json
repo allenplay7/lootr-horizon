@@ -1,0 +1,22 @@
+{
+  "parent": "lootr:root",
+  "display": {
+    "icon": {
+      "id": "minecraft:trapped_chest",
+      "count": 1
+    },
+    "title": {
+      "translate": "lootr.advancements.trapped_chest.title"
+    },
+    "description": {
+      "translate": "lootr.advancements.trapped_chest.description"
+    },
+    "show_toast": true,
+    "announce_to_chat": false
+  },
+  "criteria": {
+    "opened": {
+      "trigger": "lootr:trapped_chest"
+    }
+  }
+}

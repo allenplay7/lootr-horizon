@@ -850,27 +850,37 @@ of the **stopped** timed export, with the same two fixture identities. Set
 the world-specific Lootr settings before either copy is opened. Use
 `/time query gametime` and compare the refresh copy's
 `/data get block <pos> lootr_refresh_at` with the recorded deadline before
-any open. Do not schedule a replacement timer. For a deterministic pickup
-check, a test data pack can replace `minecraft:chests/simple_dungeon` with a
-single emerald in each disposable copy. The old saved stacks must still be
-present before refresh and must never reappear as the new reward.
+any open. Do not schedule a replacement timer. Generate the Overworld
+barrel fixture with the default `simple_dungeon` table and both test
+identities. Copy [the deterministic timer data pack](../tests/fixtures/migrated-timer-pack)
+into `datapacks` on each disposable Horizon copy. It replaces only the
+fixture's table with one amethyst shard, distinct from the original
+saved inventory. It is not part of the mod. Disable normal conversion
+for both copies and keep the stocked vanilla control next to the barrel.
 
-1. With refresh enabled and decay disabled, record the migrated refresh
-   deadline. Before it is due, the depleted claim stays empty and the other
-   owner still sees their saved items. Wait to the existing deadline without
-   rescheduling it. Both owners can then roll a new private claim once.
-   The previous stocked items must not appear in anybody else's claim or
-   as drops. Save, restart, and check that each newly depleted claim stays
-   empty before the next refresh deadline.
-2. With decay enabled and refresh disabled, load the chest's chunk and let
-   it tick. The saved decay is already due, so the chest should disappear
-   without spilling either player's items. Save and restart. The chest must
-   remain absent and the neighboring vanilla chest still contains both
-   iron ingots.
+1. With `refresh_ticks = 12000` and `decay_ticks = 0`, record the migrated
+   refresh deadline. Before it is due, the depleted claim stays empty
+   and the other owner still sees their saved items. Close both menus,
+   save, and stop the host before the deadline. Restart and verify the
+   same absolute deadline and unmodified claims before it comes due.
+   Wait for that deadline with the barrel loaded and both menus closed.
+   Both old claims must be removed without paying either player or
+   dropping a stack. Both owners can then take their own single amethyst
+   shard. The other owner must not get a claim or any items when only the
+   first owner takes theirs. Save and restart again, before the **new**
+   deadline. Each spent claim remains empty and reopening cannot pay
+   another shard. The signed seed and ordinary chest remain unchanged.
+2. In the other copy, use `refresh_ticks = 0` and `decay_ticks = 12000`.
+   Load the barrel's chunk without opening the barrel. The saved decay
+   is already due, so the barrel should disappear without spilling
+   either player's items. Save and restart. The barrel stays absent,
+   both inventories stay empty, and the vanilla chest still contains
+   its two iron ingots.
 
-The Rust exporter validates the stopped checkpoint but cannot prove that
-Horizon applied it. Record the actual host tick, both distinct owners'
-inventories, and the state of ordinary storage before and after restarting.
+The Rust exporter also checks that an absolute deadline which would
+overflow refuses the entire overlay without mutating or publishing any
+regions. Record the actual host tick, both distinct owners' inventories,
+and the state of the ordinary storage before and after restarting.
 
 ### Remaining live validation
 

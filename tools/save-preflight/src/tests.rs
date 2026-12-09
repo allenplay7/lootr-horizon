@@ -931,6 +931,50 @@ fn region_overlay_migrates_a_barrel_with_its_facing_and_private_claims() {
 }
 
 #[test]
+fn region_overlay_refuses_absolute_timer_overflow_without_publishing_partial_regions() {
+    for (directory, absolute) in [("refresh", SOURCE_TIME + 1), ("decay", SOURCE_TIME + 1)] {
+        let holder = block("lootr:lootr_chest", ID, SEED);
+        let source = staging_world(
+            vec![inventory(11, None), inventory(22, Some(vec![item(7)]))],
+            holder.clone(),
+        );
+        let dest = upgraded_world(vec![holder], i64::MAX);
+        let timer = source
+            .0
+            .join(format!("data/lootr/ticking/{directory}/f0.dat"));
+        gzip(
+            &timer,
+            timer_file(Some("f0"), vec![timer_row(ID, Tag::Long(absolute))]),
+        );
+        // A legitimate due timer of the other kind must not publish an
+        // incomplete payload while this future deadline is unrepresentable.
+        let due = if directory == "decay" {
+            "refresh"
+        } else {
+            "decay"
+        };
+        gzip(
+            &source.0.join(format!("data/lootr/ticking/{due}/f0.dat")),
+            timer_file(Some("f0"), vec![timer_row(ID, Tag::Long(SOURCE_TIME))]),
+        );
+        copy_java_sidecars(&source.0, &dest.0);
+        let (relative, _) = region::upgraded_address("minecraft:overworld", POS).unwrap();
+        let destination_region = dest.0.join(relative);
+        let before_clock = fs::read(dest.0.join("level.dat")).unwrap();
+        let before_region = fs::read(&destination_region).unwrap();
+        let before_timer = fs::read(&timer).unwrap();
+        let output = Scratch::new();
+        let overlay = output.0.join("overflow");
+        let err = build_region_overlay(&source.0, &dest.0, &overlay, io::sink()).unwrap_err();
+        assert!(err.contains("destination timer would overflow"), "{err}");
+        assert!(!overlay.exists());
+        assert_eq!(fs::read(dest.0.join("level.dat")).unwrap(), before_clock);
+        assert_eq!(fs::read(destination_region).unwrap(), before_region);
+        assert_eq!(fs::read(timer).unwrap(), before_timer);
+    }
+}
+
+#[test]
 fn region_overlay_rebases_deadlines_and_leaves_vanilla_and_both_inputs_unchanged() {
     let holder = block("lootr:lootr_chest", ID, SEED);
     let source = staging_world(

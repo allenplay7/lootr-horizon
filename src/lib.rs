@@ -15,6 +15,7 @@ mod chunk_conversion;
 mod drop_table_tests;
 mod lifecycle;
 mod private_transfer;
+mod shulker;
 mod storage;
 
 use lifecycle::{Settings, Timer, Visit};
@@ -904,6 +905,9 @@ fn convert(
         return None;
     }
     let facing = level.block_property(host, pos, "facing")?;
+    if target == SHULKER && !shulker::clear(host, level, pos, &facing) {
+        return None;
+    }
     let previous_state = level.block_state(host, pos)?;
     // Lootr turns each eligible half into a single chest. Neighbor shape updates
     // separate the other half without replacing its pending table or inventory.
@@ -972,6 +976,17 @@ fn open(
     player: u128,
     settings: &Settings,
 ) -> Result<Option<(i32, i64)>, ()> {
+    let Some(block) = container.level.block(host, container.pos) else {
+        return Ok(None);
+    };
+    if block.id(host) == SHULKER
+        && !container
+            .level
+            .block_property(host, container.pos, "facing")
+            .is_some_and(|facing| shulker::clear(host, container.level, container.pos, &facing))
+    {
+        return Ok(None);
+    }
     let Some((mut data, changed)) = active_data(host, container, settings, true)? else {
         return Ok(None);
     };

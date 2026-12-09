@@ -126,6 +126,52 @@ active instead of assuming silence means isolation.
    each Lootr block type. Disconnecting or explicitly resetting the probe
    clears any previous evidence.
 
+## Per-viewer appearance receipts
+
+Use two distinct TCP clients on a disposable offline-mode Horizon 26.3 server
+bound to loopback. The pinned host's `client_packet` hook does not see negotiated
+mod payloads, which are consumed by the raw dispatcher before that hook. The
+separate test relay observes just `lootr:appearance_v1` on the exact installed
+packages. It binds and connects only to IPv4 loopback and forwards the original
+bytes without changes. It writes one summary per connection, never a capture,
+holder token, UUID, or item. Use the shared-tag check above independently.
+
+Create the same control and single Lootr holder in one fixture chunk. Before
+starting the relays, let A claim the holder and withdraw its loot without B
+opening the holder. Leave both players outside the chunk and disconnect them.
+From the repository, compile the standalone decoder:
+
+```powershell
+rustc +1.99.1 --edition 2024 tests/fixtures/appearance_receipt.rs -o C:\Fixtures\appearance-receipt.exe
+```
+
+Run the following in two terminals, one relay per client. Use different
+`--listen-port` and `--report` values for the second. Change the server port
+and target coordinates to match the disposable fixture.
+
+```powershell
+python tools/appearance_wire_probe.py --server-port 25565 --listen-port 25566 --target 137 100 4 --decoder C:\Fixtures\appearance-receipt.exe --report C:\Fixtures\appearance-a.txt
+```
+
+1. Connect each client to its own relay and approach from opposite sides.
+   A must report a target snapshot and B must report `appearance empty only`.
+   `INCONCLUSIVE` is not a pass. If B also saw the target, an empty snapshot
+   arriving later cannot hide it.
+2. Let B open their own claim. Both latest snapshots must now contain the
+   target. Verify the ordinary storage control, withdraw independently and
+   check that depleted claims still receive a target snapshot.
+3. Save and fully stop the server, then restart it with the same fixture.
+   Start fresh relays with fresh reports, rejoin outside the chunk, and
+   check that both still receive the target. Verify that reopening does not
+   duplicate items, then reset A's claim. A must receive an empty snapshot
+   while B must still report `appearance target only` for this connection.
+
+An unexpected scoped row, a second row, extra bytes or a paginated frame fails
+the one-holder fixture. Unrelated well-headed snapshots do not count. This
+is not a validator for large paginated snapshots, rendered artwork, or
+unrelated channels. Use the relay only for this local offline test, not for a
+real save, an authenticated server, or an Internet-facing connection.
+
 ## Verified scope
 
 The installed disposable Linux LAN fixture on Horizon 26.3 at `0b14f8a`

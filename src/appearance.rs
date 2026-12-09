@@ -562,6 +562,10 @@ impl Appearance {
         };
         let state = host.block_state_string(event.state).unwrap_or_default();
         let (x, y) = turns(property(&state, "facing").unwrap_or("north"));
+        if let Some(level) = host.local_player().and_then(|player| player.level(host)) {
+            let light = crate::appearance_light::sample(host, level, event.pos, event.draw.light());
+            event.draw.set_light(light);
+        }
         event.draw.push();
         event.draw.rotate_about([0.0, 1.0, 0.0], y, [0.5; 3]);
         event.draw.rotate_about([1.0, 0.0, 0.0], x, [0.5; 3]);

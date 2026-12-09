@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 mod appearance;
+mod appearance_light;
 mod chunk_conversion;
 #[cfg(test)]
 mod drop_table_tests;

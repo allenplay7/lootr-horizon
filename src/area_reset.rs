@@ -20,7 +20,7 @@ impl Area {
         Some(Self { min, max })
     }
 
-    fn positions(&self) -> impl Iterator<Item = [i32; 3]> + '_ {
+    pub(super) fn positions(&self) -> impl Iterator<Item = [i32; 3]> + '_ {
         (self.min[0]..=self.max[0]).flat_map(move |x| {
             (self.min[1]..=self.max[1])
                 .flat_map(move |y| (self.min[2]..=self.max[2]).map(move |z| [x, y, z]))

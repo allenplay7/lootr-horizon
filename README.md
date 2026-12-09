@@ -37,6 +37,9 @@ These commands require operator level 2. The position is in the command's execut
 /lootr reset-uuid <pos> <player-uuid>
 /lootr preview-reset-area <from> <to> <player-uuid>
 /lootr reset-area-uuid <from> <to> <player-uuid>
+/lootr prepare <pos>
+/lootr inspect-area <from> <to>
+/lootr prepare-area <from> <to>
 /lootr schedule-refresh <pos>
 /lootr schedule-decay <pos>
 /lootr decay <pos>
@@ -47,6 +50,8 @@ These commands require operator level 2. The position is in the command's execut
 `status` reports the number of players who claimed loot and the saved timer deadlines in game ticks. `reset-all` clears all personal inventories; `reset-player` clears one online player's claim; `reset-uuid` accepts a canonical or 32-digit hex UUID so an offline player's claim can be cleared. A successful reset closes only the affected menus. A targeted reset refuses an unreadable or ambiguous saved claim without deleting it or closing its menu. See the [disposable targeted-reset check](docs/QA-TARGETED-RESET.md). Reset commands keep the container's loot table and existing timer deadlines. The next open rolls fresh loot. `decay` removes the block without dropping its private inventories; a waterlogged chest leaves water behind.
 
 Use `preview-reset-area` from operator chat or the server console to count one player's resettable claims in the current dimension. The two corners are inclusive and may be given in either order. `reset-area-uuid` removes those claims together. Both commands refuse areas larger than 4,096 positions or containing more than 32 matching claims, an unloaded position, or an unreadable or ambiguous claim for that UUID. The preview changes nothing. The reset leaves ordinary containers, other players’ claims, stored loot tables and deadlines alone. It does not drop or grant items. Only the selected player's affected menu closes, and new loot rolls on their next open. See the [disposable area reset check](docs/QA-CLAIM-INSPECTION.md#bounded-area-reset).
+
+Use `prepare` to convert a supported loaded vanilla container that still has its pending loot table. It preserves the signed seed, facing, supported state and any literal custom title without rolling loot or creating a claim. Stocked, locked, paired, styled-name and otherwise unsupported containers stay vanilla. `inspect-area` lists up to eight candidates without changing anything. `prepare-area` rechecks and converts up to 32 eligible blocks across at most 4,096 loaded positions. An unexpected write failure stops the batch and reports any earlier conversions. The host does not roll back earlier block swaps. [Disposable preparation fixture](docs/QA-CLAIM-INSPECTION.md#prepare-pending-vanilla-storage).
 
 `schedule-refresh` and `schedule-decay` save or replace just the selected deadline using the current `refresh_ticks` or `decay_ticks` duration. The command is refused when that duration is zero. Scheduling does not change any loot or close any menus before the deadline. The existing `decay` command remains immediate.
 

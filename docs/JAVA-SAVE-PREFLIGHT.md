@@ -338,11 +338,10 @@ there. Preflight treats that file as empty, but refuses nonempty files with
 an incomplete header or invalid chunk records.
 
 The fixture writer does not resolve the proposed state or items in a live
-registry. Applying the full Java item data upgrades, handling unsupported
-containers or owner keys, verifying holder preservation on an actual
-Java-generated world beyond the narrow fixture below, and checking settings
-and timers in game are outstanding. [#4](https://github.com/allenplay7/lootr-horizon/issues/4)
-stays open until the full path and real game verification exist.
+registry. Full Java item upgrades, unsupported containers and owner keys,
+and verification outside the bounded fixtures remain outstanding.
+[#4](https://github.com/allenplay7/lootr-horizon/issues/4) tracks general
+migration.
 
 ## Disposable verification fixture
 
@@ -881,6 +880,19 @@ The Rust exporter also checks that an absolute deadline which would
 overflow refuses the entire overlay without mutating or publishing any
 regions. Record the actual host tick, both distinct owners' inventories,
 and the state of the ordinary storage before and after restarting.
+
+On the pinned Horizon 26.3 Linux host, the Java 1.21.1 barrel fixture
+exported at game time 55 with refresh due at 1255 and decay already due
+at 55. The two private records matched before the first stop and again
+at tick 639 after restart. By tick 1258, with both menus closed, refresh
+had removed both prior claims. One owner taking a shard left the other
+claim absent until that owner opened it. Both players retained exactly
+one shard and both spent records survived a second restart. In the
+separate decay copy, the barrel was gone by the first inspection at
+tick 348 and remained gone at tick 563 after restart. The neighboring
+vanilla chest still held two ingots in both copies. No private loot
+dropped and all 31 input export files stayed byte-identical. This
+was a loopback two-client Wasm run, not Windows native validation.
 
 ### Remaining live validation
 

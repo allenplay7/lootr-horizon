@@ -41,6 +41,16 @@ fn replacement(block: &str) -> Option<&'static str> {
     }
 }
 
+fn vanilla_entity_kind(target: &str) -> Option<&'static str> {
+    match target {
+        CHEST => Some("minecraft:chest"),
+        TRAPPED_CHEST => Some("minecraft:trapped_chest"),
+        BARREL => Some("minecraft:barrel"),
+        SHULKER => Some("minecraft:shulker_box"),
+        _ => None,
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Container {
     entity: BlockEntityRef,
@@ -898,12 +908,8 @@ fn convert(
     if !settings.allows_conversion(level.dimension_id(), &table) {
         return None;
     }
-    if data.contains_key(&"lock".into())
-        || data.contains_key(&"Lock".into())
-        || matches!(data.get(&"Items".into()), Some(Tag::List(items)) if !items.is_empty())
-    {
-        return None;
-    }
+    let kind = vanilla_entity_kind(target)?;
+    let title = storage::portable_conversion_title(&data, kind, pos, true).ok()?;
     let facing = level.block_property(host, pos, "facing")?;
     if target == SHULKER && !shulker::clear(host, level, pos, &facing) {
         return None;
@@ -920,7 +926,6 @@ fn convert(
         String::new()
     };
     let next_state = host.block_state_id(&format!("{target}[facing={facing}{waterlogged}]"))?;
-    let title = original.name(host);
     let flags = BlockUpdateFlags::CLIENTS
         | BlockUpdateFlags::NEIGHBORS
         | BlockUpdateFlags::SKIP_BLOCK_ENTITY_SIDE_EFFECTS;

@@ -15,6 +15,37 @@ pub fn table(data: &Compound, field: &str) -> Option<String> {
     Some(id.to_string())
 }
 
+/// Permit only metadata that remains meaningful after swapping the block
+/// type. The new entity gets the pending table, typed seed and optional plain
+/// title; it does not inherit vanilla or mod-specific payload fields.
+pub(super) fn portable_conversion_title(
+    data: &Compound,
+    expected_kind: &str,
+    pos: [i32; 3],
+    allow_literal_title: bool,
+) -> Result<Option<String>, ()> {
+    let mut title = None;
+    for (key, value) in data {
+        match (key.to_string().map_err(|_| ())?.as_str(), value) {
+            ("LootTable", Tag::String(_)) | ("LootTableSeed", Tag::Long(_)) => {}
+            ("Items", Tag::List(items)) if items.is_empty() => {}
+            ("id", Tag::String(id)) if id.0.iter().copied().eq(expected_kind.encode_utf16()) => {}
+            ("x", Tag::Int(x)) if *x == pos[0] => {}
+            ("y", Tag::Int(y)) if *y == pos[1] => {}
+            ("z", Tag::Int(z)) if *z == pos[2] => {}
+            ("keepPacked", Tag::Byte(0)) => {}
+            ("components", Tag::Compound(components)) if components.is_empty() => {}
+            // A string is the lossless literal representation. The host's
+            // display-name accessor would also flatten styled or translatable text.
+            ("CustomName", Tag::String(name)) if allow_literal_title => {
+                title = Some(name.to_string().map_err(|_| ())?);
+            }
+            _ => return Err(()),
+        }
+    }
+    Ok(title)
+}
+
 pub fn initialize(
     host: &mut dyn ServerHost,
     entity: BlockEntityRef,
@@ -263,6 +294,81 @@ pub fn replace(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn converting_a_literal_title_never_uses_a_lossy_name_projection() {
+        let mut data = Compound::from([
+            (
+                "LootTable".into(),
+                Tag::String("lootr_qa:chests/sample".into()),
+            ),
+            ("LootTableSeed".into(), Tag::Long(-367)),
+            ("id".into(), Tag::String("minecraft:chest".into())),
+            ("x".into(), Tag::Int(7)),
+            ("y".into(), Tag::Int(64)),
+            ("z".into(), Tag::Int(-10)),
+            ("CustomName".into(), Tag::String("Enchanted 📦".into())),
+        ]);
+        let pos = [7, 64, -10];
+        assert_eq!(
+            portable_conversion_title(&data, "minecraft:chest", pos, true),
+            Ok(Some("Enchanted 📦".into()))
+        );
+        assert_eq!(
+            portable_conversion_title(&data, "minecraft:chest", pos, false),
+            Err(())
+        );
+        let Tag::String(name) = data.get_mut(&"CustomName".into()).unwrap() else {
+            unreachable!();
+        };
+        name.0 = vec![0xd800];
+        assert_eq!(
+            portable_conversion_title(&data, "minecraft:chest", pos, true),
+            Err(())
+        );
+    }
+
+    #[test]
+    fn manual_conversion_refuses_unhandled_or_inconsistent_saved_metadata() {
+        let pos = [7, 64, -10];
+        let pending = Compound::from([(
+            "LootTable".into(),
+            Tag::String("lootr_qa:chests/sample".into()),
+        )]);
+        for (field, value) in [
+            (
+                "CustomName",
+                Tag::Compound(Compound::from([
+                    ("text".into(), Tag::String("Styled".into())),
+                    ("color".into(), Tag::String("aqua".into())),
+                ])),
+            ),
+            ("LootTableSeed", Tag::Int(-1)),
+            ("Items", Tag::List(vec![Tag::Compound(Compound::new())])),
+            ("Items", Tag::Byte(0)),
+            ("lock", Tag::String("key".into())),
+            (
+                "components",
+                Tag::Compound(Compound::from([("example:tag".into(), Tag::Int(1))])),
+            ),
+            ("keepPacked", Tag::Byte(1)),
+            ("y", Tag::Int(65)),
+            ("id", Tag::String("minecraft:barrel".into())),
+            ("example:save_data", Tag::String("untouched".into())),
+        ] {
+            let mut data = pending.clone();
+            data.insert(field.into(), value);
+            assert_eq!(
+                portable_conversion_title(&data, "minecraft:chest", pos, true),
+                Err(()),
+                "{field}"
+            );
+        }
+        assert_eq!(
+            portable_conversion_title(&pending, "minecraft:chest", pos, true),
+            Ok(None)
+        );
+    }
     use crate::api::{prelude::ItemsHost, testing::FakeHost};
 
     #[test]

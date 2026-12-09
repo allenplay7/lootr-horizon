@@ -1,7 +1,7 @@
 //! Loaded-chunk conversion, adapted from craftorio/horizon-lootr-public-fork's
 //! MIT-licensed src/convert.rs (af7e0ff). World writes wait for the next level
 //! pre-tick, as the pinned host's chunk-load contract requires.
-use crate::api::{Compound, LevelRef, ServerHost, Tag};
+use crate::api::{Compound, LevelRef, ServerHost};
 use crate::{Settings, storage};
 use std::collections::HashSet;
 use std::sync::Mutex;
@@ -14,37 +14,14 @@ fn eligible(
     dimension: &str,
     settings: &Settings,
 ) -> bool {
-    let expected = match kind {
-        "minecraft:chest" => crate::CHEST,
-        "minecraft:trapped_chest" => crate::TRAPPED_CHEST,
-        "minecraft:barrel" => crate::BARREL,
-        "minecraft:shulker_box" => crate::SHULKER,
-        _ => return false,
-    };
-    if crate::replacement(block) != Some(expected) {
+    if crate::replacement(block).and_then(crate::vanilla_entity_kind) != Some(kind) {
         return false;
     }
     let Some(table) = storage::table(data, "LootTable") else {
         return false;
     };
     settings.allows_conversion(dimension, &table)
-        && data.iter().all(|(key, value)| {
-            match (key.to_string_lossy().as_str(), value) {
-                ("LootTable", Tag::String(_)) | ("LootTableSeed", Tag::Long(_)) => true,
-                ("Items", Tag::List(items)) => items.is_empty(),
-                ("id", Tag::String(id)) => id.to_string_lossy() == kind,
-                ("x", Tag::Int(x)) => *x == pos[0],
-                ("y", Tag::Int(y)) => *y == pos[1],
-                ("z", Tag::Int(z)) => *z == pos[2],
-                ("keepPacked", Tag::Byte(0)) => true,
-                // The pinned vanilla serializer emits this empty component map
-                // even when the container has no custom component semantics.
-                ("components", Tag::Compound(components)) => components.is_empty(),
-                // Locks, names, components and unknown fields can carry semantics that the
-                // automatic conversion would lose. Leave their existing manual path intact.
-                _ => false,
-            }
-        })
+        && storage::portable_conversion_title(data, kind, pos, false).is_ok()
 }
 
 fn partner_offset(facing: &str, half: &str) -> Option<[i32; 2]> {
@@ -209,6 +186,7 @@ impl Recheck {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::Tag;
 
     const POS: [i32; 3] = [9, 27, 9];
     const TABLE: &str = "minecraft:chests/buried_treasure";

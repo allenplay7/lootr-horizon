@@ -30,7 +30,8 @@ def package(cli):
         with zipfile.ZipFile(archive) as contents:
             for name in (
                 "horizon-mod.toml", "src/lib.rs", "src/storage.rs", "src/lifecycle.rs",
-                "src/advancements.rs", "Cargo.lock", "LICENSE", "LICENSE-Lootr", "NOTICE.md",
+                "src/advancements.rs", "src/ambient.rs", "src/claim_feedback.rs",
+                "Cargo.lock", "LICENSE", "LICENSE-Lootr", "NOTICE.md",
                 "data/lootr/horizon/block/lootr_chest.json", "assets/lootr/lang/en_us.json",
                 *(f"data/lootr/advancement/{name}.json"
                   for name in ("root", "1chest", "trapped_chest", "1barrel", "1shulker")),

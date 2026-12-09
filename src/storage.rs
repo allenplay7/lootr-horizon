@@ -199,6 +199,12 @@ pub(super) fn claim_page(data: &Compound, after: Option<u128>) -> ClaimPage {
     }
 }
 
+/// An ambiguous or unreadable owner record is not evidence of an unopened claim.
+pub(crate) fn unclaimed_for_cue(data: &Compound, player: u128) -> bool {
+    let key = player_key(player);
+    !data.contains_key(&key.as_str().into()) && !has_owner_alias(data, &key)
+}
+
 fn has_owner_alias(data: &Compound, key: &str) -> bool {
     if !key.as_bytes()[PLAYER_PREFIX.len()..]
         .iter()

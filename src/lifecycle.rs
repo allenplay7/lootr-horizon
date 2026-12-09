@@ -18,6 +18,9 @@ decay_loot_tables =
 decay_modids =
 # Upstream Lootr powers a comparator on a private container by default.
 power_comparators = true
+# Opt-in nearby hints sent only to each intended viewer.
+ambient_unopened_particles = false
+ambient_timer_particles = false
 # Comma-separated namespaced IDs or namespace names. Empty means no restriction.
 disable_conversion = false
 # Convert eligible pending containers after their chunk loads.
@@ -41,6 +44,8 @@ pub struct Settings {
     refresh_ticks: i64,
     decay_ticks: i64,
     power_comparators: bool,
+    ambient_unopened_particles: bool,
+    ambient_timer_particles: bool,
     conversion_enabled: bool,
     convert_on_chunk_load: bool,
     conversion: Arc<ConversionPolicy>,
@@ -108,6 +113,8 @@ impl Default for Settings {
             refresh_ticks: 0,
             decay_ticks: 0,
             power_comparators: true,
+            ambient_unopened_particles: false,
+            ambient_timer_particles: false,
             conversion_enabled: true,
             convert_on_chunk_load: true,
             conversion: Arc::new(ConversionPolicy::default()),
@@ -161,6 +168,12 @@ impl Settings {
                         _ => return None,
                     };
                 }
+                "ambient_unopened_particles" => {
+                    settings.ambient_unopened_particles = value.parse().ok()?;
+                }
+                "ambient_timer_particles" => {
+                    settings.ambient_timer_particles = value.parse().ok()?;
+                }
                 "disable_conversion" => {
                     settings.conversion_enabled = match value {
                         "true" => false,
@@ -213,6 +226,15 @@ impl Settings {
             }
         }
         Some(settings)
+    }
+
+    pub(crate) fn ambient_policy(&self) -> crate::ambient::Policy {
+        crate::ambient::Policy {
+            unopened: self.ambient_unopened_particles,
+            timers: self.ambient_timer_particles,
+            refresh_enabled: self.refresh_ticks > 0,
+            decay_enabled: self.decay_ticks > 0,
+        }
     }
 
     pub fn power_comparators(&self) -> bool {
@@ -343,10 +365,12 @@ pub fn generation(data: &Compound) -> i64 {
     read_tick(data, GENERATION).unwrap_or_default()
 }
 
+pub(crate) fn generation_is_readable(data: &Compound) -> bool {
+    matches!(data.get(&GENERATION.into()), None | Some(Tag::Long(_)))
+}
+
 pub(super) fn try_reset_claims(host: &dyn Host, data: &mut Compound) -> bool {
-    if !matches!(data.get(&GENERATION.into()), None | Some(Tag::Long(_)))
-        || !crate::storage::claims_are_readable(host, data)
-    {
+    if !generation_is_readable(data) || !crate::storage::claims_are_readable(host, data) {
         return false;
     }
     crate::storage::clear_inventories(data);

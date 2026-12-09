@@ -1,0 +1,62 @@
+# Verify private nearby hints
+
+These optional visuals target Horizon revision `11cd4438f756aa5ed1fb90802dfde0cf7a9e38be`,
+Minecraft 26.3 and mod API 0.2. They do not change the contents, identifiers or
+timers saved by Lootr. Do not run this fixture on a real save.
+
+Set `ambient_unopened_particles = true` in the server's `lootr-server.conf` to
+show a pulse to a viewer without a saved claim at that holder. Set
+`ambient_timer_particles = true` to show pending, enabled refresh and decay
+hints. Both options default to false. A spent claim still counts as a claim.
+If an opener's saved record is ambiguous or unreadable, it does not qualify
+as either unopened or a refresh candidate. Decay is a holder-wide timer and
+can be shown to both nearby viewers. The earliest qualifying timer wins and
+decay wins a tie. A malformed present generation suppresses the refresh
+hint without rewriting the generation, deadline or claims. An absent
+legacy generation is valid.
+
+A matching Horizon client can mute any cue in its `lootr-client.conf` using
+`unopened_particles = false`, `refresh_particles = false` or
+`decay_particles = false`. This only controls local rendering. Clients that
+decline the optional channels still play without the cues. They are not sent
+a fallback broadcast. Each cue contains only the dimension and holder position.
+There is no player ID, loot, time or shared block-entity tag in the cue.
+Spectators and players outside eight blocks do not receive it. The client
+drops a delayed cue when the local block is no longer an eligible kind.
+
+## Disposable two-client check
+
+1. Start with the [single-emerald fixture table](../tests/fixtures/custom-loot-pack)
+   and disable automatic chunk conversion. Keep a stocked ordinary barrel in
+   the same room. Prepare a pending fixture barrel with `lootr prepare`.
+   Stand two different players within eight blocks. With unopened hints enabled,
+   both should get the cue without any claim being created.
+2. Have A take their one emerald and close the barrel. Leave B without a claim.
+   Enable refresh timers and explicitly `lootr schedule-refresh` for the
+   test barrel. A should receive a refresh hint, B an unopened hint. Repeat
+   with A farther than eight blocks or in Spectator and check that A no longer
+   receives cues while B still sees their own unopened hint.
+3. For a synthetic corruption check, run `data merge block <pos>
+   {lootr_generation:"fixture-invalid"}` while the deadline is well in the
+   future. A should no longer get refresh hints, and B's unopened cue
+   should continue. Allow at least two 80-tick sampling cycles. Have B
+   open without taking their emerald. Save and stop the server, restart the
+   same world, and check that neither owner receives refresh hints for
+   the unreadable generation.
+4. Repair only that value with `data merge block <pos> {lootr_generation:42L}`.
+   Both owners should get the refresh hint. The deadline and signed table
+   seed should remain exactly as saved. Schedule an earlier future decay and
+   verify that both viewers then get decay instead. Check an ordinary barrel
+   never sends a Lootr cue. Verify the spent claim does not pay again and the
+   stocked owner can take their single emerald once. The ordinary diamond and
+   the absence of loose items must still hold. Repeat with a stopped
+   v0.4.4 fixture save. Watch the server close and restart as separate processes.
+5. For rendered verification, mute one cue on one client and confirm it can
+   still see other cue types. A headless check can use the pinned Horizon
+   decoder to read play-state custom payloads on separate connections. Packet
+   delivery does not verify client rendering.
+
+The implementation staggers candidates over four groups and processes only
+loaded holders, with a bounded candidate set per viewer. Rust tests cover
+private and malformed claims, saved generation, timer selection, payload
+shape, client preferences and the independent per-viewer budgets.

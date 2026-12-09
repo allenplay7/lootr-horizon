@@ -33,6 +33,8 @@ Player claims are saved in the Lootr block entity under player-specific keys. Th
 
 An ordinary vanilla container is unaffected until it converts on a player's first eligible open. A container that has already unpacked its loot table remains vanilla and retains its normal automation behavior. Breaking a converted block discards its private contents. The published v0.4.3 drop tables use an older condition format and can yield no container on 26.3. The [break fixture](QA-TRAPPED-MULTIPLAYER.md#restart-and-check-for-duplication) checks the corrected tables for exactly one empty vanilla container and no private loot.
 
+Both conversion paths refuse stored items, locks, malformed fields and metadata the port cannot represent. First-open conversion preserves a raw literal custom title, while queued preparation still leaves named chests alone. Styled, composite or translated titles remain vanilla. This protects saved components without claiming full title-component parity. [Named-container fixture](QA-CUSTOM-LOOT.md#check-vanilla-metadata-before-conversion).
+
 Shulker conversion and private opens check the block collisions in the half-block lid sweep on the saved facing. An obstructed shulker keeps its pending table and seed, and an obstructed private shulker does not open or grant a claim. The check also refuses a sweep into an unloaded adjacent chunk. It does not query entity collisions or add lid animation. [Clearance fixture](QA-CUSTOM-LOOT.md#check-shulker-lid-clearance).
 
 ## Integration checks

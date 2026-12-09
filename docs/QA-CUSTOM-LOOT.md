@@ -34,3 +34,18 @@ restart. Remove the obstacle and let only the second player take their item.
 After a second restart their claim must still be empty, the first player's
 original stock must remain, and an ordinary stocked vanilla container must
 remain shared. No private items should exist as drops.
+
+### Check vanilla metadata before conversion
+
+Place a pending vanilla chest in a disposable LAN world using the custom table,
+a signed seed, and a `CustomName` compound with text, an aqua color and a bold
+sibling. Confirm the raw title with `data get block`. Have two players open it
+and check that it stays vanilla. The first withdrawal should deplete the same
+shared stack for both players. Save and restart. Check that the title still
+contains the same fields and that neither player can obtain a refill.
+
+Use another pending chest with a plain `CustomName` string. With the same world
+settings it should convert when opened and retain its literal title and seed.
+Let one player take an emerald and leave the second claim stocked. After
+restart, only the spent claim should be empty. Check that a separate ordinary
+container with an inserted diamond stays ordinary, with no loose private items.

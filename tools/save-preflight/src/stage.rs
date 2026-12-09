@@ -16,7 +16,7 @@ const MAX_STACKS: usize = 16384;
 const MAX_OPEN_HISTORY: usize = 4096;
 
 // Plain simple_dungeon, abandoned_mineshaft, desert_pyramid,
-// buried_treasure, shipwreck_supply, ocean ruin, village weaponsmith,
+// buried_treasure, shipwreck supply and map, ocean ruin, village weaponsmith,
 // pillager outpost, Nether fortress, stronghold and trial corridor drops plus fixture items.
 // The pinned DataFixer fixture checks that their saved IDs and counts do not change.
 pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
@@ -35,6 +35,7 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:bread", 64),
     ("minecraft:bucket", 16),
     ("minecraft:carrot", 64),
+    ("minecraft:clock", 64),
     ("minecraft:coal", 64),
     ("minecraft:coast_armor_trim_smithing_template", 64),
     ("minecraft:compass", 64),
@@ -47,6 +48,7 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:diamond_horse_armor", 1),
     ("minecraft:diamond_pickaxe", 1),
     ("minecraft:dune_armor_trim_smithing_template", 64),
+    ("minecraft:feather", 64),
     (FISHING_ROD, 1),
     ("minecraft:flint_and_steel", 1),
     ("minecraft:emerald", 64),

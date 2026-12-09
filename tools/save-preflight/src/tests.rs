@@ -2313,6 +2313,16 @@ const BURIED_TREASURE_SAMPLE: &[(&str, i32)] = &[
     ("minecraft:prismarine_crystals", 64),
     ("minecraft:tnt", 64),
 ];
+const SHIPWRECK_MAP_SAMPLE: &[(&str, i32)] = &[
+    ("minecraft:compass", 64),
+    ("minecraft:map", 64),
+    ("minecraft:clock", 64),
+    ("minecraft:paper", 64),
+    ("minecraft:feather", 64),
+    ("minecraft:book", 64),
+    ("minecraft:coast_armor_trim_smithing_template", 64),
+];
+
 const SHIPWRECK_SUPPLY_SAMPLE: &[(&str, i32)] = &[
     ("minecraft:bamboo", 64),
     ("minecraft:carrot", 64),
@@ -3093,6 +3103,28 @@ fn stew(count: i32, effects: Vec<Tag>) -> Tag {
 
 fn stew_effect(id: &str, duration: i32) -> Tag {
     Tag::compound([("id", text(id)), ("duration", Tag::Int(duration))])
+}
+
+#[test]
+fn shipwreck_map_items_keep_plain_stacks_without_inventing_world_references() {
+    for &(id, max) in SHIPWRECK_MAP_SAMPLE {
+        let stack = plain_stack(id, max);
+        assert_eq!(stage::portable_stack(&stack), Ok(stack), "{id}");
+        assert!(
+            stage::portable_stack(&plain_stack(id, max + 1)).is_err(),
+            "{id}"
+        );
+
+        let phantom_map = Tag::compound([
+            ("id", text(id)),
+            ("count", Tag::Int(1)),
+            (
+                "components",
+                Tag::compound([("minecraft:map_id", Tag::Int(17))]),
+            ),
+        ]);
+        assert!(stage::portable_stack(&phantom_map).is_err(), "{id}");
+    }
 }
 
 #[test]
@@ -3966,6 +3998,7 @@ fn upstream_java_gametest_then_lootr_overlay() {
         Ok("desert_pyramid") => ("minecraft:chests/desert_pyramid", DESERT_PYRAMID_SAMPLE),
         Ok("buried_treasure") => ("minecraft:chests/buried_treasure", BURIED_TREASURE_SAMPLE),
         Ok("shipwreck_supply") => ("minecraft:chests/shipwreck_supply", SHIPWRECK_SUPPLY_SAMPLE),
+        Ok("shipwreck_map") => ("minecraft:chests/shipwreck_map", SHIPWRECK_MAP_SAMPLE),
         Ok("pillager_outpost") => ("minecraft:chests/pillager_outpost", OUTPOST_SAMPLE),
         Ok("nether_bridge") => ("minecraft:chests/nether_bridge", FORTRESS_SAMPLE),
         Ok("stronghold_library") => (

@@ -754,17 +754,20 @@ slots, tooltips, or private withdrawals. The Windows native run, full
 withdrawal and second restart, and other world variants remain separate
 checks.
 
-To check first-open history, use another disposable untimed export and a
-package with the first-open advancements from PR #26. The fixture's
-opener controls are listed in the manifest. Join with the offline profile
-named `LootrHistory`. Java Lootr recorded a prior open for that UUID
-and refreshed its inventory before saving. Opening the migrated holder
-should give this profile its normal private roll without awarding
-first-open credit. Join separately as `LootrVisual`, which was
-recorded only in the visual-openers list. Its first successful open should
-give first-open credit once. Neither player should get the other owner's
-stock. Repeat after a full restart and verify that paid-out slots stay
-empty and that neither profile gains additional first-open credit.
+The first-open history statistic below was checked only on the earlier
+candidate that included that statistic. Current `main` instead awards
+the per-type criterion when the owner's private menu opens. It does not
+offer the older candidate's first-open statistic, so this is historical
+evidence for the saved history flags, not a current statistics claim.
+
+To repeat the historical statistic check with that earlier candidate,
+create a separate untimed export. Its manifest names two controls. Java
+Lootr recorded a prior open for `LootrHistory` and refreshed the claim
+before saving. That profile should get a normal private roll without
+first-open statistic credit. Java recorded `LootrVisual` only in the
+visual-openers list, so the candidate should give that profile first-open
+statistic credit once. Neither should get the other owner's stock. Repeat
+on the same copy after fully restarting the host.
 
 This server-side portion also passed on a separate untimed December
 barrel export. Use `--fixture-container barrel` with

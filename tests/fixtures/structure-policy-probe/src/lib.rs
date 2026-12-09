@@ -1,10 +1,14 @@
 #![forbid(unsafe_code)]
 
 use mod_api as api;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 const COMMAND: &str = "lootr-structure-policy-probe";
+const RECEIPTS: &str = "lootr-structure-policy-receipts";
+const MAX_RECEIPTS: usize = 32;
 const TABLE: &str = "minecraft:chests/buried_treasure";
+const STRUCTURE: &str = "minecraft:buried_treasure";
 const OVERWORLD: &str = "minecraft:overworld";
 const CONTROL_Y: i32 = 150;
 const TREASURE_HEIGHT: std::ops::RangeInclusive<i32> = -64..=100;
@@ -24,7 +28,39 @@ fn may_probe(permission: u8, enabled: impl FnOnce() -> bool) -> bool {
     permission >= 2 && enabled()
 }
 
-fn report(host: &dyn api::ServerHost, event: &api::RunModCommandEvent<'_>) -> Option<&'static str> {
+#[derive(Debug, PartialEq, Eq)]
+enum Membership {
+    Unavailable,
+    Known { in_box: bool, in_piece: bool },
+}
+
+impl Membership {
+    fn read(result: Option<Vec<api::StructureAt>>) -> Self {
+        let Some(entries) = result else {
+            return Self::Unavailable;
+        };
+        // Keep the two signals independent. A settled piece can contain the
+        // target below its start's box. Other structures are irrelevant.
+        let (in_box, in_piece) = entries
+            .iter()
+            .filter(|entry| entry.structure == STRUCTURE)
+            .fold((false, false), |(in_box, in_piece), entry| {
+                (in_box || entry.in_box, in_piece || entry.in_piece)
+            });
+        Self::Known { in_box, in_piece }
+    }
+
+    fn evidence(&self) -> String {
+        match self {
+            Self::Unavailable => "membership=unavailable".into(),
+            Self::Known { in_box, in_piece } => {
+                format!("membership=known box={in_box} piece={in_piece}")
+            }
+        }
+    }
+}
+
+fn report(host: &dyn api::ServerHost, event: &api::RunModCommandEvent<'_>) -> Option<String> {
     let api::CommandArgumentValue::BlockPos(pos) = event.command.argument("pos")? else {
         return None;
     };
@@ -36,12 +72,49 @@ fn report(host: &dyn api::ServerHost, event: &api::RunModCommandEvent<'_>) -> Op
     {
         return None;
     }
-    Some("Lootr structure probe pending=true (table only).")
+    let evidence = Membership::read(level.structures_at(host, *pos)).evidence();
+    Some(format!("Lootr structure probe pending=true {evidence}."))
+}
+
+#[derive(Default)]
+struct ReceiptLog {
+    entries: Vec<String>,
+    overflow: bool,
+}
+
+impl ReceiptLog {
+    fn push(&mut self, entry: String) {
+        if self.entries.len() == MAX_RECEIPTS {
+            self.overflow = true;
+        } else {
+            self.entries.push(entry);
+        }
+    }
 }
 
 #[derive(Default)]
 struct StructurePolicyProbe {
     observe_fixture: AtomicBool,
+    receipts: Mutex<ReceiptLog>,
+}
+
+impl StructurePolicyProbe {
+    fn record(&self, receipt: String) {
+        eprintln!("{receipt}");
+        self.receipts.lock().unwrap().push(receipt);
+    }
+
+    fn receipt_messages(&self) -> Vec<String> {
+        let log = self.receipts.lock().unwrap();
+        let mut messages = Vec::with_capacity(log.entries.len() + 1);
+        messages.push(format!(
+            "Lootr structure probe receipts count={} overflow={}",
+            log.entries.len(),
+            log.overflow
+        ));
+        messages.extend(log.entries.iter().cloned());
+        messages
+    }
 }
 
 #[api::horizon_mod]
@@ -60,20 +133,34 @@ impl api::Hooks for StructurePolicyProbe {
         // chest. A quiet restart log is only evidence if the listener was
         // active, and the fixture remains limited to one column and table.
         self.observe_fixture.store(true, Relaxed);
-        eprintln!("Lootr structure probe armed chunk=0 0 new={}", event.new);
+        self.record(format!(
+            "Lootr structure probe armed chunk=0 0 new={}",
+            event.new
+        ));
         for pos in TREASURE_HEIGHT.map(|y| [9, y, 9]) {
             if pending(host, level, pos) {
-                eprintln!(
-                    "Lootr structure probe chunk new={} pending=true pos=9 {} 9",
+                let evidence = Membership::read(level.structures_at(host, pos)).evidence();
+                self.record(format!(
+                    "Lootr structure probe chunk new={} pending=true pos=9 {} 9 {evidence}",
                     event.new, pos[1]
-                );
+                ));
                 break;
             }
         }
     }
 
+    fn chunk_unload(&self, _: &mut dyn api::ServerHost, event: &mut api::ChunkUnloadEvent<'_>) {
+        if self.observe_fixture.load(Relaxed)
+            && event.dimension == OVERWORLD
+            && event.chunk == [0, 0]
+        {
+            self.record("Lootr structure probe unload chunk=0 0".into());
+        }
+    }
+
     fn server_stopped(&self, _: &mut dyn api::ServerHost, _: &mut api::ServerStoppedEvent) {
         self.observe_fixture.store(false, Relaxed);
+        *self.receipts.lock().unwrap() = ReceiptLog::default();
     }
 
     fn container_loot_filled(
@@ -98,11 +185,11 @@ impl api::Hooks for StructurePolicyProbe {
             [one] => one.count(),
             _ => 0,
         };
-        eprintln!(
+        self.record(format!(
             "Lootr structure probe roll pos=9 {} 9 vanilla={chest} opener={} single_count={count}",
             pos[1],
             event.context.opener.is_some()
-        );
+        ));
         // Observe the existing list only. Do not edit it or add any item.
     }
 
@@ -115,6 +202,7 @@ impl api::Hooks for StructurePolicyProbe {
             "lootr-structure-policy-probe <pos:block_pos>",
             2,
         ));
+        event.commands.push(api::Command::op(RECEIPTS, 2));
     }
 
     fn run_mod_command(
@@ -122,17 +210,26 @@ impl api::Hooks for StructurePolicyProbe {
         host: &mut dyn api::ServerHost,
         event: &mut api::RunModCommandEvent<'_>,
     ) -> api::Flow {
-        if event.command.literals != [COMMAND] {
+        let receipts = event.command.literals == [RECEIPTS];
+        if !receipts && event.command.literals != [COMMAND] {
             return api::Flow::Continue;
         }
-        let message = if may_probe(event.source.permission().level(), || {
+        if !may_probe(event.source.permission().level(), || {
             host.game_tests_enabled()
         }) {
-            report(host, event).unwrap_or("Lootr structure probe fixture is unavailable.")
+            let _ = host.commands().feedback(api::Text::literal(
+                "Lootr structure probe requires operator level 2 and --game-tests.",
+            ));
+        } else if receipts {
+            // Copy first so no mod locks are held during callbacks into the host.
+            for message in self.receipt_messages() {
+                let _ = host.commands().feedback(api::Text::literal(message));
+            }
         } else {
-            "Lootr structure probe requires operator level 2 and --game-tests."
-        };
-        let _ = host.commands().feedback(api::Text::literal(message));
+            let message = report(host, event)
+                .unwrap_or_else(|| "Lootr structure probe fixture is unavailable.".into());
+            let _ = host.commands().feedback(api::Text::literal(message));
+        }
         api::Flow::Cancel
     }
 }
@@ -140,6 +237,36 @@ impl api::Hooks for StructurePolicyProbe {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn receipts_report_an_empty_trace_and_preserve_event_order_across_reads() {
+        let probe = StructurePolicyProbe::default();
+        assert_eq!(
+            probe.receipt_messages(),
+            ["Lootr structure probe receipts count=0 overflow=false"]
+        );
+        probe.record("cold".into());
+        assert_eq!(probe.receipt_messages()[1..], ["cold"]);
+        probe.record("unload".into());
+        probe.record("reload".into());
+        assert_eq!(probe.receipt_messages()[1..], ["cold", "unload", "reload"]);
+        assert_eq!(StructurePolicyProbe::default().receipt_messages().len(), 1);
+    }
+
+    #[test]
+    fn receipts_are_bounded_and_make_truncation_explicit() {
+        let mut log = ReceiptLog::default();
+        for index in 0..MAX_RECEIPTS {
+            log.push(index.to_string());
+        }
+        assert!(!log.overflow);
+        log.push("lost".into());
+        assert!(log.overflow);
+        assert_eq!(
+            log.entries,
+            (0..MAX_RECEIPTS).map(|i| i.to_string()).collect::<Vec<_>>()
+        );
+    }
 
     #[test]
     fn fixture_ignores_other_columns_heights_and_dimensions() {
@@ -167,5 +294,40 @@ mod tests {
         }
         assert!(!may_probe(2, || false));
         assert!(may_probe(2, || true));
+    }
+
+    #[test]
+    fn membership_separates_missing_reads_from_known_nonmembers() {
+        assert_eq!(Membership::read(None).evidence(), "membership=unavailable");
+        for entries in [
+            vec![],
+            vec![api::StructureAt::new(
+                "minecraft:mineshaft".into(),
+                true,
+                true,
+            )],
+        ] {
+            assert_eq!(
+                Membership::read(Some(entries)).evidence(),
+                "membership=known box=false piece=false"
+            );
+        }
+    }
+
+    #[test]
+    fn membership_does_not_confuse_the_start_box_with_a_placed_piece() {
+        for (in_box, in_piece) in [(true, false), (false, true), (true, true)] {
+            let target = api::StructureAt::new(STRUCTURE.into(), in_box, in_piece);
+            assert_eq!(
+                Membership::read(Some(vec![target])),
+                Membership::Known { in_box, in_piece }
+            );
+        }
+        let box_only = api::StructureAt::new(STRUCTURE.into(), true, false);
+        let piece_only = api::StructureAt::new(STRUCTURE.into(), false, true);
+        assert_eq!(
+            Membership::read(Some(vec![box_only, piece_only])).evidence(),
+            "membership=known box=true piece=true"
+        );
     }
 }

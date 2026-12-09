@@ -337,7 +337,7 @@ impl Settings {
         let start_refresh = self.start_refresh_while_ticking
             && self.refresh_ticks > 0
             && !data.contains_key(&REFRESH_AT.into())
-            && refresh_generation_is_readable(data)
+            && generation_is_readable(data)
             && self.refresh_scope.allows(dimension, data);
         let start_decay = self.start_decay_while_ticking
             && self.decay_ticks > 0
@@ -389,16 +389,13 @@ impl Settings {
 
         // Refresh replaces the generation and clears every claim. A malformed
         // present value is not a legacy holder with no saved generation.
-        let refresh_generation_is_readable = refresh_generation_is_readable(data);
         let refresh_at = read_tick(data, REFRESH_AT);
         let refreshed = (player_action || self.perform_refresh_while_ticking)
             && self.refresh_ticks > 0
-            && refresh_generation_is_readable
             && refresh_at.is_some_and(|at| now >= at)
-            && crate::storage::try_refresh_inventories(host, data);
+            && try_reset_claims(host, data);
         let mut changed = refreshed;
         if refreshed {
-            advance_generation(data);
             data.remove(&REFRESH_AT.into());
         }
         // An unreadable existing deadline is not an unarmed timer. Only an
@@ -414,7 +411,7 @@ impl Settings {
             changed = true;
         }
         if self.refresh_ticks > 0
-            && refresh_generation_is_readable
+            && generation_is_readable(data)
             && !data.contains_key(&REFRESH_AT.into())
             && opening.is_some_and(|dimension| self.refresh_scope.allows(dimension, data))
         {
@@ -464,7 +461,7 @@ impl Settings {
         ]
         .into_iter()
         .filter_map(|(timer, enabled, before, after)| {
-            if timer == Timer::Refresh && !refresh_generation_is_readable(data) {
+            if timer == Timer::Refresh && !generation_is_readable(data) {
                 return None;
             }
             let remaining = after?.saturating_sub(now);
@@ -534,11 +531,21 @@ pub fn generation(data: &Compound) -> i64 {
     read_tick(data, GENERATION).unwrap_or_default()
 }
 
-fn refresh_generation_is_readable(data: &Compound) -> bool {
+fn generation_is_readable(data: &Compound) -> bool {
     matches!(data.get(&GENERATION.into()), None | Some(Tag::Long(_)))
 }
 
-pub fn advance_generation(data: &mut Compound) {
+/// Replace a generation as one logical decision. Neither automatic refresh
+/// nor reset-all may first erase records it cannot interpret.
+pub(crate) fn try_reset_claims(host: &dyn Host, data: &mut Compound) -> bool {
+    if !generation_is_readable(data) || !crate::storage::try_refresh_inventories(host, data) {
+        return false;
+    }
+    advance_generation(data);
+    true
+}
+
+pub(crate) fn advance_generation(data: &mut Compound) {
     data.insert(
         GENERATION.into(),
         Tag::Long(generation(data).wrapping_add(1)),
@@ -602,6 +609,61 @@ mod tests {
 
     fn timer_holder(table: &str) -> Compound {
         Compound::from([(crate::storage::TABLE.into(), Tag::String(table.into()))])
+    }
+
+    #[test]
+    fn bulk_reset_checks_every_claim_and_generation_before_changing_anything() {
+        let mut host = FakeHost::new();
+        let id = Identifier::parse("minecraft:emerald").unwrap();
+        host.registries.resolve_items([id.clone()]).unwrap();
+        let emerald = crate::api::ItemStack::of(host.item_key(&id).unwrap());
+        let mut saved = timer_holder("lootr_qa:chests/sample");
+        crate::storage::set_inventory(&host, &mut saved, 1, &[]).unwrap();
+        crate::storage::set_inventory(&host, &mut saved, 2, &[Some(emerald)]).unwrap();
+        saved.insert(GENERATION.into(), Tag::Long(9));
+        saved.insert(REFRESH_AT.into(), Tag::Long(1000));
+        saved.insert(DECAY_AT.into(), Tag::Long(2000));
+        saved.insert("lootr_table_seed".into(), Tag::Long(-771));
+        let owner = |id: u128| format!("lootr_player_{id:032x}");
+        for (key, value) in [
+            (GENERATION.to_owned(), Tag::String("future".into())),
+            (owner(3), Tag::String("future inventory".into())),
+            (
+                owner(10)
+                    .to_uppercase()
+                    .replacen("LOOTR_PLAYER_", "lootr_player_", 1),
+                Tag::Compound(Compound::new()),
+            ),
+            (
+                owner(3),
+                Tag::compound([("27", Tag::String("future slot".into()))]),
+            ),
+            (
+                owner(3),
+                Tag::compound([(
+                    "0",
+                    Tag::compound([
+                        ("id", Tag::String("othermod:unregistered".into())),
+                        ("count", Tag::Int(1)),
+                    ]),
+                )]),
+            ),
+        ] {
+            let mut blocked = saved.clone();
+            blocked.insert(key.as_str().into(), value);
+            let snapshot = blocked.clone();
+            assert!(!try_reset_claims(&host, &mut blocked));
+            assert_eq!(blocked, snapshot);
+        }
+
+        assert!(try_reset_claims(&host, &mut saved));
+        assert_eq!(crate::storage::claimed_players(&saved), 0);
+        assert_eq!(generation(&saved), 10);
+        assert_eq!(deadlines(&saved), (Some(1000), Some(2000)));
+        assert_eq!(
+            saved.get(&"lootr_table_seed".into()),
+            Some(&Tag::Long(-771))
+        );
     }
 
     #[test]

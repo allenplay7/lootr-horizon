@@ -44,7 +44,7 @@ These commands require operator level 2 and use the command's execution dimensio
 
 `inspect-claim` reports whether the specified UUID has a saved claim and, if it cannot be read, a generic reason. It works for offline players and accepts the same UUID forms as `reset-uuid`. A fully looted claim still counts as saved. Inspection does not show any items, open a menu, reroll loot, or change the save. See the [operator permission fixture](docs/QA-CLAIM-INSPECTION.md).
 
-`reset-player` and `reset-uuid` refuse a target if a noncanonical spelling of its saved UUID key exists. They do not delete one record and leave the other behind or close any menu on refusal. Unambiguous targets and the explicit `reset-all` command keep their existing behavior.
+`reset-player` and `reset-uuid` refuse a target if a noncanonical spelling of its saved UUID key exists. They do not delete one record and leave the other behind or close any menu on refusal. `reset-all` validates every claim and the saved generation before replacing them. If any saved claim or the generation is unreadable, it changes none of the claims and leaves existing menus open. A legacy holder with no stored generation still supports `reset-all`.
 
 `openers` lists up to eight current saved claim UUIDs, including offline players and spent claims, to the invoking operator only. Follow the suggested next-page command for more. The list shows no player names, item stacks or historical credit, and makes no changes. See the [disposable LAN check](docs/QA-CLAIM-INSPECTION.md#list-current-claims-without-reading-private-items).
 

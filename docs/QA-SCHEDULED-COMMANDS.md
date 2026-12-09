@@ -402,6 +402,34 @@ non-Long generation is different. It blocks automatic arming and expiry and
 remains untouched for repair. The explicit operator commands and save layout
 have not changed.
 
+### Refuse a bulk reset when any private claim is unreadable
+
+Run the one-emerald disposable fixture with automatic timers disabled. Two
+players open a converted barrel. Only the first withdraws an emerald. Keep
+both windows open and use operator NBT editing to add a synthetic slot `"27"`
+under the stocked player's saved claim. Leave the other claim intact. Record
+both claims, the generation value, signed seed, and any saved timer fields.
+
+1. Run `/lootr reset-all <pos>`. It must return a general refusal without
+   printing the malformed value or either owner's details. Neither claim,
+   timer nor generation changes, and neither window closes. Flush, stop the
+   host and reconnect both identities. The unreadable slot and the first
+   owner's spent claim must still be stored.
+2. Remove only the synthetic slot. Open with both players and verify that
+   the stocked owner receives their one original emerald, while the spent
+   owner receives nothing. Set the saved generation to a synthetic String
+   and repeat `reset-all`. The same refusal must leave both spent claims and
+   both windows in place.
+3. Repair only the generation to `42L`. The same command now succeeds,
+   closes both windows, advances the generation to `43L`, and keeps the
+   table, seed and timers. Reopen and take the new single refill per owner.
+   After a second restart, neither owner can take another item and each
+   still has two emeralds. A separate ordinary chest must keep its one
+   diamond and no loose items should appear.
+
+Only use these NBT edits on a disposable fixture. A legitimate `reset-all`
+on readable claims still deliberately allows fresh loot.
+
 ### Close both private windows when an interaction decays the holder
 
 Use a new disposable LAN copy of the two-player trapped-chest fixture.

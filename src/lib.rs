@@ -1278,8 +1278,13 @@ impl Hooks for Lootr {
                 }
             }
             "reset-all" => {
-                storage::clear_inventories(&mut data);
-                lifecycle::advance_generation(&mut data);
+                if !lifecycle::try_reset_claims(host, &mut data) {
+                    respond(
+                        host,
+                        "Lootr reset refused because saved claim data is unreadable.".into(),
+                    );
+                    return Flow::Cancel;
+                }
                 if storage::replace(host, entity, data).is_ok() {
                     self.close_container_menus(host, container, None);
                     respond(host, format!("Reset all personal loot at {location}."));

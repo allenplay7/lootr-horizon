@@ -2,11 +2,15 @@
 
 An unofficial native Rust port of Lootr's personal structure loot for Horizon's Minecraft 26.3 build. Each player gets their own copy of a converted container's loot, and a world restart preserves what each player left behind. [Lootr upstream](https://github.com/LootrMinecraft/Lootr)
 
+Chunk preparation and per-player appearances are in development for v0.4.5. The published v0.4.4 prerelease uses first-open conversion and static unclaimed artwork; its release notes describe the released behavior.
+
 ## Install and play
 
 Download the `.hmod` from Releases, add it to a Horizon instance, and build its native mods. Use Horizon revision `11cd4438f756aa5ed1fb90802dfde0cf7a9e38be` and mod API 0.2. Multiplayer clients and servers need the same mod and Horizon build. Back up an existing world before enabling the mod because converted containers use this mod's block and block-entity IDs. [Horizon mod guide](https://playhorizon.dev/docs/make-a-mod) · [Pinned SDK inputs](reference/horizon-sdk/README.md)
 
-Open an untouched, unlocked chest, trapped chest, barrel, or shulker box with a pending loot table. It converts at that position on first use. Eligible halves of a double chest convert individually, following Java Lootr's single-chest replacement behavior. Waterlogged chests retain their water. Colored shulkers use the shared Lootr shulker block, which drops an empty undyed shulker box. A converted trapped chest emits redstone power equal to its number of open personal menus, capped at 15. Converted containers give comparators a signal of 1 by default, matching upstream Lootr.
+An untouched, unlocked chest, trapped chest, barrel, or shulker box with a pending loot table converts after its chunk loads, on the next safe level tick. Automatic conversion leaves named, stocked, locked, malformed and custom-metadata containers untouched, honors the conversion filters, and creates no player claims or timer deadlines. The existing first-open conversion remains available. Eligible halves of a double chest convert individually when their matching partner is loaded. Waterlogged chests retain their water. Colored shulkers use the shared Lootr shulker block, which drops an empty undyed shulker box. A converted trapped chest emits redstone power equal to its number of open personal menus, capped at 15. Converted containers give comparators a signal of 1 by default, matching upstream Lootr.
+
+This adapts the [Craftorio fork's load and appearance feature](https://github.com/craftorio/horizon-lootr-public-fork/tree/b00af58297dadba4ab172ada77036a415e206bfa) to the pinned SDK. The host requires world edits to wait until a later tick; an active hopper can unpack a vanilla container on its arrival tick before automatic conversion runs. This does not provide a first-tick automation guarantee. A pending container placed in an already loaded chunk converts on first use or after a chunk reload. [Disposable verification](docs/QA-FORK-FEATURES.md)
 
 Each player rolls the same table separately when they first open that container. Click an item to move its stack to your inventory. Right-click takes one item. When a personal inventory is empty, reopening it stays empty unless refresh is enabled. Items cannot be deposited into the loot menu. Breaking a converted block drops an empty container and destroys its unclaimed loot.
 
@@ -16,7 +20,7 @@ Ordinary storage and containers whose loot has already generated keep their vani
 
 Converted blocks expose zero shared item slots to hoppers and other automation. Personal loot is available only through its owner's menu. See the [feature and integration matrix](docs/PARITY.md) for tested behavior and remaining gaps.
 
-The native package includes the supplied Treasurework models and textures. Its default appearance uses the unclaimed designs. Claimed designs are included for resource-pack customization. The original [Treasurework resource pack](resourcepacks/Lootr-Treasurework-Horizon-26.3.zip) is available separately.
+The native package uses the supplied Treasurework unclaimed or claimed design for each viewer independently, including barrels. A saved personal claim counts as claimed even when it is empty; resetting or refreshing that claim restores its unclaimed appearance. The private appearance channel sends only the receiving player's claimed positions, bound to an opaque holder token. Shared block-entity updates contain that token and no claimant UUIDs, loot tables or private items. The original [Treasurework resource pack](resourcepacks/Lootr-Treasurework-Horizon-26.3.zip) is available separately. Its art is retained byte-for-byte, and block item models provide inventory and overlay icons.
 
 ## Operator commands
 
@@ -56,6 +60,7 @@ The server config also controls which unopened vanilla loot-table containers con
 
 ```ini
 disable_conversion = false
+convert_on_chunk_load = true
 dimension_whitelist = minecraft:overworld
 dimension_blacklist =
 modid_dimension_whitelist =
@@ -64,6 +69,8 @@ loot_table_blacklist = minecraft:chests/abandoned_mineshaft
 loot_modid_blacklist =
 loot_table_forced_whitelist =
 ```
+
+Set `convert_on_chunk_load = false` to keep conversion on manual first use only. Changes to this setting apply to subsequent chunk loads; already loaded chunks are not scanned on config reload.
 
 A nonempty dimension whitelist admits only listed dimensions. Either dimension blacklist then rejects its matches. A loot table on the table blacklist stays vanilla unless also on the forced whitelist; a blacklisted loot-table namespace still rejects it. These rules apply only when a vanilla block would convert. Changing them does not revert containers already converted. An invalid startup config pauses new conversions; a rejected reload keeps the last valid settings. Structure generation conversion and upstream's other policy options remain [tracked](https://github.com/allenplay7/lootr-horizon/issues/15).
 
@@ -80,7 +87,7 @@ cargo install --locked --debug --git https://gitlab.com/horizon-rust/horizon --r
 python tools/package.py
 ```
 
-The package command writes `dist/lootr-0.4.4.hmod` and its SHA-256. Pass `--cli PATH` to use an existing build of the pinned CLI. The script validates the actual archive and checks the extracted source for native and WebAssembly builds.
+The package command writes `dist/lootr-0.4.5.hmod` and its SHA-256. Pass `--cli PATH` to use an existing build of the pinned CLI. The script validates the actual archive and checks the extracted source for native and WebAssembly builds.
 
 ### Verify assets after publication
 
@@ -103,5 +110,15 @@ archive. To verify an already downloaded pair instead, replace
 Use a fresh download for post-publication evidence, not files from
 `dist`. This verifies published bytes but does not install a package or
 replace the live Windows fixture.
+
+For a [Horizon registry submission](https://gitlab.com/horizon-rust/horizon-mods),
+build `cargo-horizon-mod` from the registry's current
+[`.github/horizon-rev`](https://gitlab.com/horizon-rust/horizon-mods/-/blob/main/.github/horizon-rev)
+and add `--registry-cli PATH`. The verifier runs that check on the same
+SHA-256-verified bytes and retains the registry report in the output. Run it
+against the built assets before upload with `--directory dist`, then against
+the fresh GitHub download with `--download`. The registry checker and the
+SDK used to build Lootr have separate pins. A successful package check does
+not prove a native build, an installation, or gameplay compatibility.
 
 [License and notices](NOTICE.md)

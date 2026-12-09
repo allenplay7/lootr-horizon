@@ -1,18 +1,18 @@
 {
   "variants": {
     "facing=north": {
-      "model": "lootr:block/lootr_chest"
+      "model": "lootr:block/lootr_chest_world"
     },
     "facing=east": {
-      "model": "lootr:block/lootr_chest",
+      "model": "lootr:block/lootr_chest_world",
       "y": 90
     },
     "facing=south": {
-      "model": "lootr:block/lootr_chest",
+      "model": "lootr:block/lootr_chest_world",
       "y": 180
     },
     "facing=west": {
-      "model": "lootr:block/lootr_chest",
+      "model": "lootr:block/lootr_chest_world",
       "y": 270
     }
   }

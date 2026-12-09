@@ -1,0 +1,6 @@
+{
+  "parent": "minecraft:block/block",
+  "textures": {
+    "particle": "lootr:block/horizon_treasure/shulker_unclaimed_front"
+  }
+}

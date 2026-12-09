@@ -12,7 +12,7 @@ python tools/vehicle_probe.py --cli C:\path\to\cargo-horizon-mod.exe
 Add `--wasm` to build `dist/lootr_vehicle_probe-wasm.hmod` instead of the native
 source archive. Install only one probe backend in the disposable instance.
 
-Install `dist/lootr_vehicle_probe.hmod` on a disposable authority launched with
+Install the chosen probe archive on a disposable authority launched with
 `--game-tests`. Connect a distinct remote TCP LAN player. The probe listens only
 on the server and only for main-hand clicks on marked vanilla storage vehicles.
 It writes one codec-backed, non-synced integer on the target and reports the
@@ -112,17 +112,27 @@ the marker from zero. This is evidence about vanilla controls and probe markers,
 not about player-private loot. The Windows and Linux CI jobs compile and test
 the separate probe, not an installed world. The Windows world rerun is pending.
 
+On the signed December `11cd4438` Linux server with exact merged v0.4.5
+WebAssembly, two separate offline TCP clients repeated all four receipt
+routes above. Tick, void and hopper access all rolled without an opener.
+Actor counters persisted and remained private. The ordinary cart's emerald
+was shared and could only be withdrawn once. The guest also withdrew their
+one separate private chest emerald. After a full server restart neither
+stock refilled, the other player's private chest stayed stocked, and the
+ordinary chest retained its diamond and the private chest its signed seed.
+A new hopper cart produced a fresh tick receipt while old vehicles produced
+none. The below-world observation establishes a roll and removal, not a
+collectable spill. This was not a Windows native run.
+
 ## What needs to change
 
-An acting player and durable mod attachment are available, but there is no
-safe handoff at the interaction seam. The pinned host's
-[automation lookup](https://github.com/Cha0sCollective/Horizon/blob/0b14f8acfd97fa2c750e42795249dcc981178ca4/crates/horizon-client/src/game/blocks/machines/mod.rs#L1805-L1829)
-unpacks cart or boat loot before lending its vanilla slots, without a player
-interaction. The same hazard applies to the hopper cart's
-[own tick path](https://github.com/Cha0sCollective/Horizon/blob/0b14f8acfd97fa2c750e42795249dcc981178ca4/crates/horizon-client/src/game/world/container_loot.rs#L29-L59)
-and to [below-world removal](https://github.com/Cha0sCollective/Horizon/blob/0b14f8acfd97fa2c750e42795249dcc981178ca4/crates/horizon-client/src/game/entities/boats/below_world.rs#L17-L53),
-which unpacks before dropping contents. The latter routes are source findings,
-not additional live fixture results. Compare upstream's
+An acting player and durable mod attachment are available, but the December
+host consumes the pending table and seed in its [vehicle unpack path](https://gitlab.com/horizon-rust/horizon/-/blob/11cd4438f756aa5ed1fb90802dfde0cf7a9e38be/crates/horizon-client/src/game/world/container_loot.rs#L66)
+before invoking the fill callback. Hopper access, the cart's own tick and
+[below-world disposal](https://gitlab.com/horizon-rust/horizon/-/blob/11cd4438f756aa5ed1fb90802dfde0cf7a9e38be/crates/horizon-client/src/game/entities/boats/below_world.rs#L20)
+can do so without a player interaction. The callback can edit an already
+rolled output list, not recover the original metadata and atomically claim
+the holder before ordinary access. Compare upstream's
 [private chest minecart](https://github.com/LootrMinecraft/Lootr/blob/fef3d548482ce08ba43fa9acaeaac71bc842e9ed/common/src/main/java/noobanidus/mods/lootr/common/entity/LootrChestMinecartEntity.java#L67-L85),
 which overrides vanilla unpack entirely.
 

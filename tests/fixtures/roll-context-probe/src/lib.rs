@@ -6,11 +6,13 @@ const COMMAND: &str = "lootr-roll-context-probe";
 const POS: [i32; 3] = [0, 100, 0];
 const SEED: &str = "lootr_roll_qa:chests/seed";
 const LUCK: &str = "lootr_roll_qa:chests/luck";
+const EQUIPMENT: &str = "lootr_roll_qa:chests/equipment";
 
 fn fixture_table(argument: &str) -> Option<&'static str> {
     match argument {
         "seed" => Some(SEED),
         "luck" => Some(LUCK),
+        "equipment" => Some(EQUIPMENT),
         _ => None,
     }
 }
@@ -32,7 +34,7 @@ fn signature<S: AsRef<str>>(
     let item = item.as_ref();
     let valid = match table {
         SEED => item == "minecraft:emerald" && (1..=64).contains(&count),
-        LUCK => matches!(item, "minecraft:emerald" | "minecraft:diamond") && count == 1,
+        LUCK | EQUIPMENT => matches!(item, "minecraft:emerald" | "minecraft:diamond") && count == 1,
         _ => false,
     };
     (valid && drops.next().is_none()).then(|| format!("{item} x{count}"))
@@ -115,7 +117,9 @@ mod tests {
     fn only_named_tables_and_loaded_marker_kind_are_eligible() {
         assert_eq!(fixture_table("seed"), Some(SEED));
         assert_eq!(fixture_table("luck"), Some(LUCK));
+        assert_eq!(fixture_table("equipment"), Some(EQUIPMENT));
         assert_eq!(fixture_table(LUCK), None);
+        assert_eq!(fixture_table(EQUIPMENT), None);
         assert_eq!(fixture_table("minecraft:chests/simple_dungeon"), None);
         assert!(fixture("minecraft:overworld", "minecraft:gold_block"));
         assert!(!fixture("minecraft:overworld", "minecraft:chest"));
@@ -150,5 +154,24 @@ mod tests {
         }
         assert!(!may_probe(2, || false));
         assert!(may_probe(2, || true));
+    }
+
+    #[test]
+    fn equipment_probe_rejects_ambiguous_or_unrelated_results() {
+        for item in ["minecraft:emerald", "minecraft:diamond"] {
+            assert_eq!(
+                signature(EQUIPMENT, [(item, 1)]),
+                Some(format!("{item} x1"))
+            );
+            assert_eq!(signature(EQUIPMENT, [(item, 2)]), None);
+        }
+        assert_eq!(signature(EQUIPMENT, [("minecraft:golden_sword", 1)]), None);
+        assert_eq!(
+            signature(
+                EQUIPMENT,
+                [("minecraft:emerald", 1), ("minecraft:diamond", 1)]
+            ),
+            None
+        );
     }
 }

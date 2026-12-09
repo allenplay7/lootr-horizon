@@ -459,6 +459,9 @@ impl Hooks for Lootr {
     ) {
         event.commands.extend([
             api::Command::op("lootr status <pos:block_pos>", 2),
+            api::Command::op("lootr inspect-claim <pos:block_pos> <uuid:word>", 2),
+            api::Command::op("lootr openers <pos:block_pos>", 2),
+            api::Command::op("lootr openers <pos:block_pos> <after:word>", 2),
             api::Command::op("lootr reset-all <pos:block_pos>", 2),
             api::Command::op("lootr reset-player <pos:block_pos> <player:player>", 2),
             api::Command::op("lootr reset-uuid <pos:block_pos> <uuid:word>", 2),
@@ -484,6 +487,20 @@ impl Hooks for Lootr {
         };
         if event.source.permission().level() < 2 {
             respond(host, "Lootr commands require operator level 2.".into());
+            return Flow::Cancel;
+        }
+        // Command blocks and carts may retain their feedback in world data.
+        // Do not disclose owner markers through automation or functions.
+        if matches!(action.as_str(), "inspect-claim" | "openers")
+            && !matches!(
+                event.source,
+                api::CommandSource::Player { .. } | api::CommandSource::Console { .. }
+            )
+        {
+            respond(
+                host,
+                "Lootr inspection requires player chat or the server console.".into(),
+            );
             return Flow::Cancel;
         }
         let Some(api::CommandArgumentValue::BlockPos(pos)) = event.command.argument("pos") else {
@@ -528,6 +545,54 @@ impl Hooks for Lootr {
         };
         let location = format!("{dimension} {} {} {}", pos[0], pos[1], pos[2]);
         match action.as_str() {
+            "inspect-claim" => {
+                let Some(api::CommandArgumentValue::String(input)) = event.command.argument("uuid")
+                else {
+                    respond(host, "A player UUID is required.".into());
+                    return Flow::Cancel;
+                };
+                let Some(uuid) = parse_player_uuid(input) else {
+                    respond(host, "Enter a valid player UUID.".into());
+                    return Flow::Cancel;
+                };
+                respond(host, storage::claim_status(&data, uuid).into());
+            }
+            "openers" => {
+                let after = match event.command.argument("after") {
+                    None => None,
+                    Some(api::CommandArgumentValue::String(input)) => {
+                        let Some(uuid) = parse_player_uuid(input) else {
+                            respond(host, "Enter a valid opener cursor UUID.".into());
+                            return Flow::Cancel;
+                        };
+                        Some(uuid)
+                    }
+                    _ => return Flow::Cancel,
+                };
+                let page = storage::claim_page(&data, after);
+                respond(
+                    host,
+                    format!(
+                        "Lootr {location}: {} saved claim markers, {} shown.",
+                        page.total,
+                        page.owners.len()
+                    ),
+                );
+                for owner in &page.owners {
+                    respond(host, format!("Claim owner UUID: {owner:032x}"));
+                }
+                if page.has_more
+                    && let Some(owner) = page.owners.last()
+                {
+                    respond(
+                        host,
+                        format!(
+                            "Next page: /lootr openers {} {} {} {owner:032x}",
+                            pos[0], pos[1], pos[2]
+                        ),
+                    );
+                }
+            }
             "status" => {
                 let (refresh, decay) = lifecycle::deadlines(&data);
                 respond(
@@ -1034,7 +1099,7 @@ fn open(
 #[cfg(test)]
 mod command_tests {
     use super::*;
-    use api::testing::FakeHost;
+    use api::{prelude::PlayersHost, testing::FakeHost};
 
     #[test]
     fn operator_commands_are_registered_at_level_two() {
@@ -1046,7 +1111,7 @@ mod command_tests {
                 commands: &mut commands,
             },
         );
-        assert_eq!(commands.len(), 7);
+        assert_eq!(commands.len(), 10);
         assert!(commands.iter().all(|command| command.level == 2));
         assert!(
             commands.iter().any(
@@ -1065,6 +1130,68 @@ mod command_tests {
                     .any(|command| command.usage == format!("lootr {action} <pos:block_pos>"))
             );
         }
+        for usage in [
+            "lootr inspect-claim <pos:block_pos> <uuid:word>",
+            "lootr openers <pos:block_pos>",
+            "lootr openers <pos:block_pos> <after:word>",
+        ] {
+            assert!(commands.iter().any(|command| command.usage == usage));
+        }
+    }
+
+    #[test]
+    fn private_reads_are_refused_before_argument_or_world_lookup() {
+        let mut host = FakeHost::new();
+        let dimension = host.level.level().dimension();
+        host.join(2, 2);
+        let player = host.player(2).unwrap();
+        let lootr = Lootr::default();
+        for (source, denial) in [
+            (
+                api::CommandSource::Player {
+                    player,
+                    permission: api::PermissionLevel::All,
+                },
+                "Lootr commands require operator level 2.",
+            ),
+            (
+                api::CommandSource::Player {
+                    player,
+                    permission: api::PermissionLevel::Moderators,
+                },
+                "Lootr commands require operator level 2.",
+            ),
+            (
+                api::CommandSource::CommandBlock {
+                    position: [0, 64, 0],
+                    level: dimension,
+                    permission: api::PermissionLevel::Gamemasters,
+                },
+                "Lootr inspection requires player chat or the server console.",
+            ),
+        ] {
+            for action in ["inspect-claim", "openers"] {
+                let command = api::CommandInvocation::new(
+                    vec!["lootr".into(), action.into()],
+                    Vec::new(),
+                    dimension,
+                    [0.0; 3],
+                );
+                assert!(matches!(
+                    lootr.run_mod_command(
+                        &mut host,
+                        &mut api::RunModCommandEvent {
+                            source: &source,
+                            command: &command,
+                            cancelled: false,
+                        }
+                    ),
+                    Flow::Cancel
+                ));
+                assert_eq!(host.commands.feedback.pop(), Some(Text::literal(denial)));
+            }
+        }
+        assert!(host.messages.broadcast_lines().is_empty());
     }
 
     #[test]

@@ -26,10 +26,12 @@ A private menu refuses unreadable saved claims instead of replacing them. Withdr
 
 ## Operator commands
 
-These commands require operator level 2. The position is in the command's execution dimension and must refer to a loaded, converted Lootr container. They work from chat, functions, and the server console.
+These commands require operator level 2. The position is in the command's execution dimension and must refer to a loaded, converted Lootr container. The two inspection commands work from player chat or the server console only. Other commands also work from functions.
 
 ```text
 /lootr status <pos>
+/lootr inspect-claim <pos> <player-uuid>
+/lootr openers <pos> [after-uuid]
 /lootr reset-all <pos>
 /lootr reset-player <pos> <online-player>
 /lootr reset-uuid <pos> <player-uuid>
@@ -37,6 +39,8 @@ These commands require operator level 2. The position is in the command's execut
 /lootr schedule-decay <pos>
 /lootr decay <pos>
 ```
+
+`inspect-claim` reads whether a UUID has a saved claim marker, including an offline or spent claim. `openers` lists up to eight canonical UUID markers at a time. Use the last shown UUID to fetch the next page. Neither command identifies players by name, reads item contents, changes a claim, or opens a menu. [Disposable inspection check](docs/QA-CLAIM-INSPECTION.md).
 
 `status` reports the number of players who claimed loot and the saved timer deadlines in game ticks. `reset-all` clears all personal inventories; `reset-player` clears one online player's claim; `reset-uuid` accepts a canonical or 32-digit hex UUID so an offline player's claim can be cleared. A successful reset closes only the affected menus. A targeted reset refuses an unreadable or ambiguous saved claim without deleting it or closing its menu. See the [disposable targeted-reset check](docs/QA-TARGETED-RESET.md). Reset commands keep the container's loot table and existing timer deadlines. The next open rolls fresh loot. `decay` removes the block without dropping its private inventories; a waterlogged chest leaves water behind.
 

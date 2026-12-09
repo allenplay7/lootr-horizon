@@ -11,6 +11,8 @@ decay_ticks = 0
 power_comparators = true
 # Comma-separated namespaced IDs or namespace names. Empty means no restriction.
 disable_conversion = false
+# Convert eligible pending containers after their chunk loads.
+convert_on_chunk_load = true
 dimension_whitelist =
 dimension_blacklist =
 modid_dimension_whitelist =
@@ -31,6 +33,7 @@ pub struct Settings {
     decay_ticks: i64,
     power_comparators: bool,
     conversion_enabled: bool,
+    convert_on_chunk_load: bool,
     conversion: Arc<ConversionPolicy>,
 }
 
@@ -52,6 +55,7 @@ impl Default for Settings {
             decay_ticks: 0,
             power_comparators: true,
             conversion_enabled: true,
+            convert_on_chunk_load: true,
             conversion: Arc::new(ConversionPolicy::default()),
         }
     }
@@ -108,6 +112,13 @@ impl Settings {
                         _ => return None,
                     };
                 }
+                "convert_on_chunk_load" => {
+                    settings.convert_on_chunk_load = match value {
+                        "true" => true,
+                        "false" => false,
+                        _ => return None,
+                    };
+                }
                 "dimension_whitelist" => {
                     Arc::make_mut(&mut settings.conversion).dimension_whitelist =
                         parse_list(value, false)?;
@@ -158,6 +169,10 @@ impl Settings {
 
     pub fn allows_conversion(&self, dimension: &str, table: &str) -> bool {
         self.conversion_enabled && self.conversion.allows(dimension, table)
+    }
+
+    pub fn convert_on_chunk_load(&self) -> bool {
+        self.conversion_enabled && self.convert_on_chunk_load
     }
 
     pub fn schedule(&self, data: &mut Compound, timer: Timer, now: i64) -> Option<i64> {
@@ -273,6 +288,30 @@ fn set_deadline(data: &mut Compound, field: &str, now: i64, ticks: i64) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn automatic_conversion_can_be_disabled_without_disabling_manual_conversion() {
+        assert!(Settings::default().convert_on_chunk_load());
+        assert!(
+            Settings::parse("refresh_ticks = 10")
+                .unwrap()
+                .convert_on_chunk_load()
+        );
+        let manual = Settings::parse("convert_on_chunk_load = false").unwrap();
+        assert!(!manual.convert_on_chunk_load());
+        assert!(manual.allows_conversion("minecraft:overworld", "minecraft:chests/simple_dungeon"));
+        assert!(
+            !Settings::parse("disable_conversion = true")
+                .unwrap()
+                .convert_on_chunk_load()
+        );
+        assert!(!Settings::invalid_config().convert_on_chunk_load());
+        assert!(Settings::parse("convert_on_chunk_load = yes").is_none());
+        assert!(
+            Settings::parse("convert_on_chunk_load = true\nconvert_on_chunk_load = false")
+                .is_none()
+        );
+    }
 
     #[test]
     fn comparator_refresh_only_marks_added_or_changed_power() {

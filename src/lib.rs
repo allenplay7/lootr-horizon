@@ -8,6 +8,9 @@ use api::{
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+mod appearance;
+mod appearance_light;
+mod chunk_conversion;
 #[cfg(test)]
 mod drop_table_tests;
 mod lifecycle;
@@ -172,6 +175,7 @@ fn close_menus_at(
 struct TimerPart {
     settings: Arc<Mutex<Settings>>,
     menus: MenuSessions,
+    appearance: Arc<appearance::Appearance>,
 }
 
 #[api::horizon_part]
@@ -179,6 +183,21 @@ impl api::BlockPart for TimerPart {}
 
 #[api::horizon_part]
 impl api::BlockEntityPart for TimerPart {
+    fn block_entity_update_tag(
+        &self,
+        event: &mut api::BlockEntityUpdateTagEvent<'_>,
+    ) -> Option<api::Compound> {
+        Some(appearance::Appearance::update_tag(&event.entity.nbt))
+    }
+
+    fn block_entity_submit(
+        &self,
+        host: &dyn api::ClientHost,
+        event: &mut api::BlockEntitySubmitEvent<'_>,
+    ) {
+        self.appearance.draw(host, event);
+    }
+
     fn block_entity_ticks(&self, _: &dyn api::Host, event: &mut api::BlockEntityTicksEvent<'_>) {
         event.ticks = true;
     }
@@ -199,6 +218,10 @@ impl api::BlockEntityPart for TimerPart {
         let settings = self.settings.lock().unwrap().clone();
         let power_changed = settings.sync_comparator_power(&mut event.entity.nbt);
         let visit = settings.visit(&mut event.entity.nbt, now, false);
+        let appearance_changed = !matches!(visit, Visit::Decayed)
+            && self
+                .appearance
+                .observe_tick(host, level, event.pos, &mut event.entity.nbt);
         // Wake comparators through Horizon's output-signal update. Merely
         // changing an analog hook's answer does not queue an evaluation.
         if power_changed
@@ -209,7 +232,9 @@ impl api::BlockEntityPart for TimerPart {
                 level.update_neighbors(host, event.pos, state, api::NeighbourUpdate::OutputSignal);
         }
         match visit {
-            Visit::Ready if !power_changed => *event.reply = api::BlockEntityTickReply::Unchanged,
+            Visit::Ready if !power_changed && !appearance_changed => {
+                *event.reply = api::BlockEntityTickReply::Unchanged
+            }
             Visit::Ready => *event.reply = api::BlockEntityTickReply::Changed,
             Visit::Changed => close_menus_at(host, &self.menus, level, event.pos, None),
             Visit::Decayed => {
@@ -227,6 +252,8 @@ struct Lootr {
     menus: MenuSessions,
     pending: Mutex<HashMap<u128, (Container, i64)>>,
     settings: Arc<Mutex<Settings>>,
+    chunk_recheck: chunk_conversion::Recheck,
+    appearance: Arc<appearance::Appearance>,
 }
 
 impl Lootr {
@@ -284,7 +311,74 @@ impl Lootr {
 
 #[api::horizon_mod]
 impl Hooks for Lootr {
+    fn standalone_models(
+        &self,
+        _: &RegistrationContext,
+        event: &mut api::StandaloneModelsEvent<'_>,
+    ) {
+        appearance::Appearance::standalone_models(event);
+    }
+
+    fn chunk_sent(&self, host: &mut dyn ServerHost, event: &mut api::ChunkSentEvent) {
+        self.appearance.chunk_sent(host, event.player, event.chunk);
+    }
+
+    fn chunk_unwatch(&self, _: &mut dyn ServerHost, event: &mut api::ChunkUnwatchEvent) {
+        self.appearance.unwatch(event.player.uuid(), event.chunk);
+    }
+
+    fn client_level_load(
+        &self,
+        host: &mut dyn api::ClientHost,
+        _: &mut api::ClientLevelLoadEvent<'_>,
+    ) {
+        self.appearance.clear_client(host);
+    }
+
+    fn client_level_unload(
+        &self,
+        host: &mut dyn api::ClientHost,
+        _: &mut api::ClientLevelUnloadEvent<'_>,
+    ) {
+        self.appearance.clear_client(host);
+    }
+
+    fn client_chunk_unload(
+        &self,
+        host: &mut dyn api::ClientHost,
+        event: &mut api::ClientChunkUnloadEvent<'_>,
+    ) {
+        self.appearance
+            .client_chunk_unload(host, event.dimension, event.chunk);
+    }
+
+    fn chunk_load(&self, _: &mut dyn ServerHost, event: &mut api::ChunkLoadEvent<'_>) {
+        self.chunk_recheck.add(event.dimension, event.chunk);
+    }
+
+    fn chunk_unload(&self, _: &mut dyn ServerHost, event: &mut api::ChunkUnloadEvent<'_>) {
+        self.chunk_recheck.forget(event.dimension, event.chunk);
+        self.appearance.chunk_unload(event.dimension, event.chunk);
+    }
+
+    fn level_tick_pre(&self, host: HostSide<'_>, event: &mut api::LevelTickPreEvent) {
+        if let HostSide::Server(host) = host {
+            let settings = self.settings.lock().unwrap().clone();
+            self.chunk_recheck.process(host, event.level, &settings);
+        }
+    }
+
     fn block_changed(&self, level: &dyn api::LevelHost, event: &mut api::BlockChangedEvent) {
+        if event.old.block() != event.new.block()
+            && level
+                .state_block(event.old)
+                .is_some_and(|block| matches!(block, CHEST | TRAPPED_CHEST | BARREL | SHULKER))
+        {
+            self.appearance.block_changed(
+                event.dimension.key().id(),
+                [event.pos.x, event.pos.y, event.pos.z],
+            );
+        }
         if event.old.block() == event.new.block()
             || level.state_block(event.old) != Some(TRAPPED_CHEST)
         {
@@ -303,6 +397,7 @@ impl Hooks for Lootr {
     }
 
     fn register(&self, registrar: &mut dyn Registrar, _: &RegistrationContext) {
+        self.appearance.register(registrar);
         let kind = registrar
             .block_entity_type("lootr:personal_loot")
             .blocks(&[CHEST, TRAPPED_CHEST, BARREL, SHULKER])
@@ -313,6 +408,7 @@ impl Hooks for Lootr {
                 TimerPart {
                     settings: Arc::clone(&self.settings),
                     menus: Arc::clone(&self.menus),
+                    appearance: Arc::clone(&self.appearance),
                 },
             )
             .expect("registered Lootr timer part");
@@ -630,6 +726,7 @@ impl Hooks for Lootr {
                 self.open_for(host, player, container);
             }
         }
+        self.appearance.flush(host, level);
     }
 
     fn menu_clicked(&self, host: &mut dyn ServerHost, event: &mut MenuClickedEvent) {
@@ -715,6 +812,7 @@ impl Hooks for Lootr {
         host: &mut dyn ServerHost,
         event: &mut api::PlayerLoggedOutEvent<'_>,
     ) {
+        self.appearance.player_left(event.player);
         let closed = self.menus.lock().unwrap().remove(&event.player);
         self.pending.lock().unwrap().remove(&event.player);
         if let Some(closed) = closed {
@@ -723,6 +821,8 @@ impl Hooks for Lootr {
     }
 
     fn level_unload(&self, _: &mut dyn ServerHost, event: &mut api::LevelUnloadEvent<'_>) {
+        self.chunk_recheck.clear_dimension(event.dimension);
+        self.appearance.level_unload(event.dimension);
         self.menus
             .lock()
             .unwrap()

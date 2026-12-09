@@ -233,6 +233,10 @@ impl Settings {
         self.conversion_enabled && self.conversion.allows(dimension, table)
     }
 
+    pub fn conversion_enabled(&self) -> bool {
+        self.conversion_enabled
+    }
+
     pub fn convert_on_chunk_load(&self) -> bool {
         self.conversion_enabled && self.convert_on_chunk_load
     }

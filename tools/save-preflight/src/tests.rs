@@ -2530,6 +2530,54 @@ const TRIAL_CORRIDOR_SAMPLE: &[(&str, i32)] = &[
     ("minecraft:tuff", 64),
 ];
 
+const TRIAL_SUPPLY_SAMPLE: &[(&str, i32)] = &[
+    ("minecraft:arrow", 64),
+    ("minecraft:tipped_arrow", 8),
+    ("minecraft:tipped_arrow", 8),
+    ("minecraft:baked_potato", 64),
+    ("minecraft:glow_berries", 64),
+    ("minecraft:acacia_planks", 64),
+    ("minecraft:moss_block", 64),
+    ("minecraft:bone_meal", 64),
+    ("minecraft:tuff", 64),
+    ("minecraft:torch", 64),
+    ("minecraft:potion", 1),
+    ("minecraft:potion", 1),
+    ("minecraft:stone_pickaxe", 1),
+    ("minecraft:milk_bucket", 1),
+];
+
+fn trial_supply_stack(offset: usize) -> Tag {
+    let (id, count) = TRIAL_SUPPLY_SAMPLE[offset];
+    match offset {
+        1 => standard_potion_stack(id, count, "minecraft:poison"),
+        2 => standard_potion_stack(id, count, "minecraft:slowness"),
+        10 => standard_potion_stack(id, count, "minecraft:regeneration"),
+        11 => standard_potion_stack(id, count, "minecraft:strength"),
+        12 => trial_corridor_tool(id, Tag::Int(77)),
+        _ => plain_stack(id, count),
+    }
+}
+
+#[test]
+fn trial_supply_preserves_only_portable_potion_contents_and_stack_limits() {
+    for offset in 0..TRIAL_SUPPLY_SAMPLE.len() {
+        let stack = trial_supply_stack(offset);
+        assert_eq!(stage::portable_stack(&stack), Ok(stack));
+    }
+    for (id, count, potion) in [
+        ("minecraft:tipped_arrow", 65, "minecraft:poison"),
+        ("minecraft:tipped_arrow", 1, "minecraft:long_slowness"),
+        ("minecraft:tipped_arrow", 1, "minecraft:strength"),
+        ("minecraft:potion", 2, "minecraft:regeneration"),
+        ("minecraft:potion", 1, "minecraft:poison"),
+    ] {
+        assert!(stage::portable_stack(&standard_potion_stack(id, count, potion)).is_err());
+    }
+    assert!(stage::portable_stack(&plain_stack("minecraft:tipped_arrow", 8)).is_err());
+    assert!(stage::portable_stack(&plain_stack("minecraft:milk_bucket", 2)).is_err());
+}
+
 fn trial_corridor_tool(id: &str, damage: Tag) -> Tag {
     let mut item = if id == "minecraft:iron_axe" {
         java_applied_enchant_stack(id, &[("minecraft:sharpness", 4)], true)
@@ -3088,14 +3136,18 @@ fn shipwreck_supply_preserves_stacks_and_only_vanilla_single_effect_stew() {
 }
 
 fn water_breathing_potion(count: i32) -> Tag {
+    standard_potion_stack("minecraft:potion", count, "minecraft:water_breathing")
+}
+
+fn standard_potion_stack(id: &str, count: i32, potion: &str) -> Tag {
     Tag::compound([
-        ("id", text("minecraft:potion")),
+        ("id", text(id)),
         ("count", Tag::Int(count)),
         (
             "components",
             Tag::compound([(
                 "minecraft:potion_contents",
-                Tag::compound([("potion", text("minecraft:water_breathing"))]),
+                Tag::compound([("potion", text(potion))]),
             )]),
         ),
     ])
@@ -3523,6 +3575,12 @@ fn pinned_offline_datafix_checks_portable_item_shapes() {
     old_treasure.remove(&"Slot".into());
     samples.insert("red_x_buried_treasure".into(), Tag::Compound(old_treasure));
     samples.insert("buried_treasure_potion".into(), water_breathing_potion(1));
+    for offset in [1, 2, 10, 11] {
+        samples.insert(
+            format!("trial_supply_{offset}").as_str().into(),
+            trial_supply_stack(offset),
+        );
+    }
     samples.insert(
         "shipwreck_stew_poison".into(),
         stew(1, vec![stew_effect("minecraft:poison", 240)]),
@@ -3921,6 +3979,10 @@ fn upstream_java_gametest_then_lootr_overlay() {
         Ok("trial_chambers/corridor") => (
             "minecraft:chests/trial_chambers/corridor",
             TRIAL_CORRIDOR_SAMPLE,
+        ),
+        Ok("trial_chambers/supply") => (
+            "minecraft:chests/trial_chambers/supply",
+            TRIAL_SUPPLY_SAMPLE,
         ),
         Ok("underwater_ruin_big") => ("minecraft:chests/underwater_ruin_big", RUIN_BIG_SAMPLE),
         Ok("underwater_ruin_small") => {
@@ -4552,6 +4614,12 @@ fn upstream_java_gametest_then_lootr_overlay() {
                     ),
                 ]),
                 "saved iron pickaxe at mineshaft slot {slot}"
+            );
+        } else if table == "minecraft:chests/trial_chambers/supply" {
+            assert_eq!(
+                stack,
+                &trial_supply_stack(offset),
+                "saved trial supply slot {slot}"
             );
         } else if table == "minecraft:chests/trial_chambers/corridor"
             && matches!(

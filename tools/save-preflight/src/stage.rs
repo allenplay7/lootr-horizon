@@ -20,14 +20,17 @@ const MAX_OPEN_HISTORY: usize = 4096;
 // pillager outpost, Nether fortress, stronghold and trial corridor drops plus fixture items.
 // The pinned DataFixer fixture checks that their saved IDs and counts do not change.
 pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
+    ("minecraft:acacia_planks", 64),
     ("minecraft:activator_rail", 64),
     ("minecraft:apple", 64),
     ("minecraft:arrow", 64),
+    ("minecraft:baked_potato", 64),
     ("minecraft:bamboo", 64),
     ("minecraft:bamboo_hanging_sign", 16),
     ("minecraft:bamboo_planks", 64),
     ("minecraft:beetroot_seeds", 64),
     ("minecraft:bone", 64),
+    ("minecraft:bone_meal", 64),
     ("minecraft:book", 64),
     ("minecraft:bread", 64),
     ("minecraft:bucket", 16),
@@ -79,6 +82,7 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:leather_leggings", 1),
     ("minecraft:map", 64),
     ("minecraft:melon_seeds", 64),
+    ("minecraft:milk_bucket", 1),
     ("minecraft:moss_block", 64),
     ("minecraft:music_disc_13", 1),
     ("minecraft:music_disc_cat", 1),
@@ -115,6 +119,7 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
 
 const ENCHANTED_BOOK: &str = "minecraft:enchanted_book";
 const POTION: &str = "minecraft:potion";
+const TIPPED_ARROW: &str = "minecraft:tipped_arrow";
 const POTION_CONTENTS: &str = "minecraft:potion_contents";
 const SUSPICIOUS_STEW: &str = "minecraft:suspicious_stew";
 const STEW_EFFECTS: &str = "minecraft:suspicious_stew_effects";
@@ -462,6 +467,8 @@ pub(super) fn portable_stack(item: &Tag) -> Result<Tag> {
         ENCHANTED_BOOK | POTION | SUSPICIOUS_STEW | super::map_refs::ITEM
     ) {
         1
+    } else if id == TIPPED_ARROW {
+        64
     } else {
         PORTABLE_STACK_LIMITS
             .iter()
@@ -489,7 +496,7 @@ pub(super) fn portable_stack(item: &Tag) -> Result<Tag> {
             patch
         }
         GOAT_HORN => migrate_horn(patch)?,
-        POTION => migrate_buried_treasure_potion(patch)?,
+        POTION | TIPPED_ARROW => migrate_standard_potion_contents(&id, patch)?,
         SUSPICIOUS_STEW => migrate_shipwreck_stew(patch)?,
         DIAMOND_PICKAXE => migrate_pickaxe_components(&patch, 1561)?,
         IRON_PICKAXE => migrate_pickaxe_components(&patch, 250)?,
@@ -534,18 +541,23 @@ fn migrate_horn(patch: Compound) -> Result<Compound> {
     }
 }
 
-fn migrate_buried_treasure_potion(patch: Compound) -> Result<Compound> {
+fn migrate_standard_potion_contents(item: &str, patch: Compound) -> Result<Compound> {
+    let unsupported = "unsupported Java potion contents";
     let Some(Tag::Compound(contents)) = patch.get(&POTION_CONTENTS.into()) else {
-        return Err("expected a vanilla buried-treasure potion".into());
+        return Err(unsupported.into());
     };
-    if patch.len() != 1
-        || contents.len() != 1
-        || !matches!(
-            contents.get(&"potion".into()),
-            Some(Tag::String(id)) if id == &"minecraft:water_breathing".into()
-        )
-    {
-        return Err("unsupported Java potion contents".into());
+    let Some(Tag::String(potion)) = contents.get(&"potion".into()) else {
+        return Err(unsupported.into());
+    };
+    let supported = matches!(
+        (item, potion.to_string().as_deref()),
+        (
+            POTION,
+            Ok("minecraft:water_breathing" | "minecraft:regeneration" | "minecraft:strength")
+        ) | (TIPPED_ARROW, Ok("minecraft:poison" | "minecraft:slowness"))
+    );
+    if patch.len() != 1 || contents.len() != 1 || !supported {
+        return Err(unsupported.into());
     }
     // The pinned DataFixer preserves this exact vanilla component.
     Ok(patch)

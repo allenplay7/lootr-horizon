@@ -215,7 +215,7 @@ if __name__ == "__main__":
                                  "buried_treasure", "shipwreck_supply", "pillager_outpost",
                                  "underwater_ruin_big", "underwater_ruin_small",
                                  "village/village_weaponsmith", "nether_bridge", "stronghold_library",
-                                 "stronghold_corridor", "trial_chambers/corridor"),
+                                 "stronghold_corridor", "trial_chambers/corridor", "trial_chambers/supply"),
                         default="simple_dungeon", help="pending loot table and saved stack fixture")
     args = parser.parse_args()
     if (args.export_fixture or args.fixture_owners or args.fixture_timers or args.fixture_entity_refusal

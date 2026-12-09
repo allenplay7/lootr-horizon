@@ -105,6 +105,9 @@ public final class JavaLootrFixture implements FabricGameTest {
             case "trial_chambers/corridor" -> new String[]{"iron_axe", "honeycomb", "stone_axe",
                 "stone_pickaxe", "ender_pearl", "bamboo_hanging_sign", "bamboo_planks",
                 "scaffolding", "torch", "tuff"};
+            case "trial_chambers/supply" -> new String[]{"arrow", "tipped_arrow", "tipped_arrow",
+                "baked_potato", "glow_berries", "acacia_planks", "moss_block", "bone_meal", "tuff",
+                "torch", "potion", "potion", "stone_pickaxe", "milk_bucket"};
             case "pillager_outpost" -> new String[]{"arrow", "crossbow", "dark_oak_log", "experience_bottle",
                 "goat_horn", "sentry_armor_trim_smithing_template", "tripwire_hook"};
             case "shipwreck_supply" -> new String[]{"bamboo", "carrot", "coast_armor_trim_smithing_template",
@@ -192,13 +195,29 @@ public final class JavaLootrFixture implements FabricGameTest {
                          "stone_axe", "golden_helmet", "fishing_rod", "iron_boots",
                          "iron_chestplate", "iron_helmet", "iron_leggings", "crossbow", "goat_horn",
                          "flint_and_steel", "golden_chestplate", "golden_sword", "iron_axe",
-                         "stone_pickaxe" -> 1;
+                         "stone_pickaxe", "milk_bucket" -> 1;
+                    case "tipped_arrow" -> 8;
                     case "ender_pearl", "bamboo_hanging_sign" -> 16;
                     default -> 64;
                 };
                 var sample = extras[i].equals("potion")
                     ? class_1844.method_57400(item, class_1847.field_8994)
                     : new class_1799(item, count);
+                if (table.equals("trial_chambers/supply")) {
+                    if (extras[i].equals("tipped_arrow") || extras[i].equals("potion")) {
+                        var potion = switch (i) {
+                            case 1 -> class_1847.field_8982; // Poison
+                            case 2 -> class_1847.field_8996; // Slowness
+                            case 10 -> class_1847.field_8986; // Regeneration
+                            case 11 -> class_1847.field_8978; // Strength
+                            default -> throw new IllegalStateException("unexpected trial supply potion slot");
+                        };
+                        sample = class_1844.method_57400(item, potion);
+                        sample.method_7939(count);
+                    } else if (extras[i].equals("stone_pickaxe")) {
+                        sample.method_7974(77);
+                    }
+                }
                 if (sample.method_7960() || sample.method_7914() != count) {
                     throw new IllegalStateException("unexpected source item or stack cap: " + id);
                 }

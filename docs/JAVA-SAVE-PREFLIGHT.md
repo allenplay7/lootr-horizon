@@ -513,6 +513,23 @@ once, with empty private slots and the ordinary chest unchanged. This is
 saved data from a corridor loot table, not a trial chamber generation or
 vault loot fixture.
 
+Use `--fixture-table trial_chambers/supply --fixture-container barrel` for the
+separate trial supply sample. In addition to the default three saved stacks,
+the stocked owner has eight Poison arrows and eight Slowness arrows in slots
+11–12, one Regeneration potion and one Strength potion in slots 20–21, a
+damage-77 stone pickaxe in slot 22, and one milk bucket in slot 23. The other
+sample slots contain the ordinary arrows, food, and building supplies from
+the Java table. The harness compares the exact stack types, counts and
+components against the offline upgraded source and checks both owner claims,
+the signed seed, and the ordinary chest. It does not test combat or vaults.
+
+For installed checks, withdraw the supplies only with the stocked owner.
+Verify the two arrow potion IDs remain separate, check the potion IDs and
+pickaxe damage in that player's inventory, then stop and restart. Neither
+owner should get the same claim again. An overstack, unknown potion or
+custom effect, color or other unrecognized patch still refuses the export.
+Do not split, reroll or flatten these saved stacks at migration time.
+
 Use `--fixture-table buried_treasure` to write the newly supported plain
 treasure stacks and the standard potion through the Lootr API. The fixture
 checks the same signed seed, isolated stocked and depleted claims, unchanged

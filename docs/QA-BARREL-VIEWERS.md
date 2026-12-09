@@ -1,5 +1,7 @@
 # Disposable check for the Lootr barrel front
 
+[Upstream Lootr](https://github.com/LootrMinecraft/Lootr/blob/fef3d548482ce08ba43fa9acaeaac71bc842e9ed/common/src/main/java/noobanidus/mods/lootr/common/block/entity/LootrBarrelBlockEntity.java#L45-L67) changes the barrel on the first open and last close. This fixture covers that state and the artwork, not the separate opening and closing sounds.
+
 Use Horizon 26.3 at `11cd4438f756aa5ed1fb90802dfde0cf7a9e38be`. Install the same checked package on a dedicated server and two distinct clients. Use a fresh save and the deterministic [custom loot pack](../tests/fixtures/custom-loot-pack). Turn off conversion on chunk load for the fresh case so that the first use also exercises conversion.
 
 Place an east-facing vanilla barrel with `LootTable:"lootr_qa:chests/sample"` and `LootTableSeed:-1234567890123L`. Place an ordinary barrel with one diamond nearby. Start with both players in Survival and no emeralds or diamonds.

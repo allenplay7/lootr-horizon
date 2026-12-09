@@ -1,0 +1,788 @@
+//! Build inert Horizon block-entity payloads. This never rewrites a chunk.
+use super::{
+    Claim, LIMIT, Result, VERSION, int, io_err, list, output_inside_world, string, timers::Kind,
+    uuid,
+};
+use horizon_core::nbt::{Compound, Limits, NamedTag, Tag, write_named};
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::Path;
+
+const HORIZON: &str = "0b14f8acfd97fa2c750e42795249dcc981178ca4";
+const FORMAT: i32 = 1;
+const MAX_CONTAINERS: usize = 2048;
+const MAX_OWNERS: usize = 4096;
+const MAX_STACKS: usize = 16384;
+const MAX_OPEN_HISTORY: usize = 4096;
+
+// Plain simple_dungeon, abandoned_mineshaft, desert_pyramid,
+// buried_treasure, shipwreck_supply, ocean ruin, village weaponsmith,
+// pillager outpost, Nether fortress, stronghold and trial corridor drops plus fixture items.
+// The pinned DataFixer fixture checks that their saved IDs and counts do not change.
+pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
+    ("minecraft:acacia_planks", 64),
+    ("minecraft:activator_rail", 64),
+    ("minecraft:apple", 64),
+    ("minecraft:arrow", 64),
+    ("minecraft:baked_potato", 64),
+    ("minecraft:bamboo", 64),
+    ("minecraft:bamboo_hanging_sign", 16),
+    ("minecraft:bamboo_planks", 64),
+    ("minecraft:beetroot_seeds", 64),
+    ("minecraft:bone", 64),
+    ("minecraft:bone_meal", 64),
+    ("minecraft:book", 64),
+    ("minecraft:bread", 64),
+    ("minecraft:bucket", 16),
+    ("minecraft:carrot", 64),
+    ("minecraft:coal", 64),
+    ("minecraft:coast_armor_trim_smithing_template", 64),
+    ("minecraft:compass", 64),
+    ("minecraft:cooked_cod", 64),
+    ("minecraft:cooked_salmon", 64),
+    ("minecraft:crossbow", 1),
+    ("minecraft:dark_oak_log", 64),
+    ("minecraft:detector_rail", 64),
+    ("minecraft:diamond", 64),
+    ("minecraft:diamond_horse_armor", 1),
+    ("minecraft:diamond_pickaxe", 1),
+    ("minecraft:dune_armor_trim_smithing_template", 64),
+    (FISHING_ROD, 1),
+    ("minecraft:flint_and_steel", 1),
+    ("minecraft:emerald", 64),
+    ("minecraft:enchanted_golden_apple", 64),
+    ("minecraft:ender_pearl", 16),
+    ("minecraft:experience_bottle", 64),
+    ("minecraft:eye_armor_trim_smithing_template", 64),
+    ("minecraft:glow_berries", 64),
+    (GOAT_HORN, 1),
+    ("minecraft:gold_ingot", 64),
+    ("minecraft:gold_nugget", 64),
+    ("minecraft:golden_apple", 64),
+    ("minecraft:golden_chestplate", 1),
+    ("minecraft:golden_helmet", 1),
+    ("minecraft:golden_horse_armor", 1),
+    ("minecraft:golden_sword", 1),
+    ("minecraft:gunpowder", 64),
+    ("minecraft:heart_of_the_sea", 64),
+    ("minecraft:honeycomb", 64),
+    (IRON_AXE, 1),
+    ("minecraft:iron_boots", 1),
+    ("minecraft:iron_chestplate", 1),
+    ("minecraft:iron_helmet", 1),
+    ("minecraft:iron_horse_armor", 1),
+    ("minecraft:iron_ingot", 64),
+    ("minecraft:iron_leggings", 1),
+    ("minecraft:iron_pickaxe", 1),
+    ("minecraft:iron_sword", 1),
+    ("minecraft:lapis_lazuli", 64),
+    ("minecraft:leather_boots", 1),
+    ("minecraft:leather_chestplate", 1),
+    ("minecraft:leather_helmet", 1),
+    ("minecraft:leather_leggings", 1),
+    ("minecraft:map", 64),
+    ("minecraft:melon_seeds", 64),
+    ("minecraft:milk_bucket", 1),
+    ("minecraft:moss_block", 64),
+    ("minecraft:music_disc_13", 1),
+    ("minecraft:music_disc_cat", 1),
+    ("minecraft:music_disc_otherside", 1),
+    ("minecraft:name_tag", 64),
+    ("minecraft:nether_wart", 64),
+    ("minecraft:oak_sapling", 64),
+    ("minecraft:obsidian", 64),
+    ("minecraft:paper", 64),
+    ("minecraft:poisonous_potato", 64),
+    ("minecraft:potato", 64),
+    ("minecraft:powered_rail", 64),
+    ("minecraft:prismarine_crystals", 64),
+    ("minecraft:pumpkin", 64),
+    ("minecraft:pumpkin_seeds", 64),
+    ("minecraft:rail", 64),
+    ("minecraft:redstone", 64),
+    ("minecraft:rib_armor_trim_smithing_template", 64),
+    ("minecraft:rotten_flesh", 64),
+    ("minecraft:saddle", 1),
+    ("minecraft:sand", 64),
+    ("minecraft:scaffolding", 64),
+    ("minecraft:sentry_armor_trim_smithing_template", 64),
+    ("minecraft:spider_eye", 64),
+    (STONE_AXE, 1),
+    (STONE_PICKAXE, 1),
+    ("minecraft:string", 64),
+    ("minecraft:tnt", 64),
+    ("minecraft:torch", 64),
+    ("minecraft:tripwire_hook", 64),
+    ("minecraft:tuff", 64),
+    ("minecraft:wheat", 64),
+];
+
+const ENCHANTED_BOOK: &str = "minecraft:enchanted_book";
+const POTION: &str = "minecraft:potion";
+const TIPPED_ARROW: &str = "minecraft:tipped_arrow";
+const POTION_CONTENTS: &str = "minecraft:potion_contents";
+const SUSPICIOUS_STEW: &str = "minecraft:suspicious_stew";
+const STEW_EFFECTS: &str = "minecraft:suspicious_stew_effects";
+const STORED_ENCHANTMENTS: &str = "minecraft:stored_enchantments";
+const CUSTOM_NAME: &str = "minecraft:custom_name";
+const DIAMOND_PICKAXE: &str = "minecraft:diamond_pickaxe";
+const IRON_PICKAXE: &str = "minecraft:iron_pickaxe";
+const IRON_AXE: &str = "minecraft:iron_axe";
+const STONE_AXE: &str = "minecraft:stone_axe";
+const STONE_PICKAXE: &str = "minecraft:stone_pickaxe";
+const FISHING_ROD: &str = "minecraft:fishing_rod";
+const GOAT_HORN: &str = "minecraft:goat_horn";
+const INSTRUMENT: &str = "minecraft:instrument";
+// The Java 1.21.1 goat_horns tag and the 26.3 registry agree on these
+// eight references. Inline instruments and datapack IDs are not verified.
+pub(super) const VANILLA_HORN_INSTRUMENTS: &[&str] = &[
+    "minecraft:ponder_goat_horn",
+    "minecraft:sing_goat_horn",
+    "minecraft:seek_goat_horn",
+    "minecraft:feel_goat_horn",
+    "minecraft:admire_goat_horn",
+    "minecraft:call_goat_horn",
+    "minecraft:yearn_goat_horn",
+    "minecraft:dream_goat_horn",
+];
+const APPLIED_ENCHANTMENTS: &str = "minecraft:enchantments";
+const PICKAXE_ENCHANTMENT_LIMITS: &[(&str, i32)] = &[
+    ("efficiency", 5),
+    ("fortune", 3),
+    ("mending", 1),
+    ("silk_touch", 1),
+    ("unbreaking", 3),
+    ("vanishing_curse", 1),
+];
+
+// All built-in Java 1.21.1 enchantment IDs and max_level values agree with
+// 26.3's data pack. Do not guess about custom IDs or command-created levels.
+pub(super) const BOOK_ENCHANTMENT_LIMITS: &[(&str, i32)] = &[
+    ("aqua_affinity", 1),
+    ("bane_of_arthropods", 5),
+    ("binding_curse", 1),
+    ("blast_protection", 4),
+    ("breach", 4),
+    ("channeling", 1),
+    ("density", 5),
+    ("depth_strider", 3),
+    ("efficiency", 5),
+    ("feather_falling", 4),
+    ("fire_aspect", 2),
+    ("fire_protection", 4),
+    ("flame", 1),
+    ("fortune", 3),
+    ("frost_walker", 2),
+    ("impaling", 5),
+    ("infinity", 1),
+    ("knockback", 2),
+    ("looting", 3),
+    ("loyalty", 3),
+    ("luck_of_the_sea", 3),
+    ("lure", 3),
+    ("mending", 1),
+    ("multishot", 1),
+    ("piercing", 4),
+    ("power", 5),
+    ("projectile_protection", 4),
+    ("protection", 4),
+    ("punch", 2),
+    ("quick_charge", 3),
+    ("respiration", 3),
+    ("riptide", 3),
+    ("sharpness", 5),
+    ("silk_touch", 1),
+    ("smite", 5),
+    ("soul_speed", 3),
+    ("sweeping_edge", 3),
+    ("swift_sneak", 3),
+    ("thorns", 3),
+    ("unbreaking", 3),
+    ("vanishing_curse", 1),
+    ("wind_burst", 3),
+];
+
+const TITLE: &str = "lootr_title";
+const MAX_TITLE_JSON_UNITS: usize = 4096;
+const MAX_TITLE_UNITS: usize = 256;
+
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum LiteralTitle {
+    String(String),
+    Object(LiteralText),
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LiteralText {
+    text: String,
+}
+
+/// An unchecked display component must not collapse into plain text. The
+/// pinned offline DataFixer preserves the Java JSON on the Lootr block ID.
+fn java_literal(value: &Tag, error: &str) -> Result<LiteralTitle> {
+    let refuse = || error.to_owned();
+    let Tag::String(json) = value else {
+        return Err(refuse());
+    };
+    if json.0.len() > MAX_TITLE_JSON_UNITS {
+        return Err(refuse());
+    }
+    let json = json.to_string().map_err(|_| refuse())?;
+    let literal = serde_json::from_str(&json).map_err(|_| refuse())?;
+    let title = match &literal {
+        LiteralTitle::String(title) | LiteralTitle::Object(LiteralText { text: title }) => title,
+    };
+    if title.encode_utf16().count() > MAX_TITLE_UNITS || title.chars().any(char::is_control) {
+        return Err(refuse());
+    }
+    Ok(literal)
+}
+
+fn literal_title(value: &Tag) -> Result<String> {
+    Ok(
+        match java_literal(value, "container title is not a supported Java literal")? {
+            LiteralTitle::String(title) | LiteralTitle::Object(LiteralText { text: title }) => {
+                title
+            }
+        },
+    )
+}
+
+pub(super) fn validate_block(block: &Tag) -> Result<Option<String>> {
+    let Tag::Compound(fields) = block else {
+        return Err("invalid source block entity".into());
+    };
+    let mut title = None;
+    for (key, value) in fields {
+        let accepted = match key.to_string_lossy().as_str() {
+            "CustomName" => {
+                title = Some(literal_title(value)?);
+                true
+            }
+            "id" | "x" | "y" | "z" | "LootrId" | "LootTable" | "LootTableSeed" | "Items" => true,
+            "keepPacked"
+            | "LootrHasBeenOpened"
+            | "LootrClientRefreshing"
+            | "LootrClientDecaying" => matches!(value, Tag::Byte(0 | 1)),
+            "LootrOpeners" => matches!(value, Tag::List(_)),
+            "components" => matches!(value, Tag::Compound(parts) if parts.is_empty()),
+            _ => false,
+        };
+        if !accepted {
+            return Err("block metadata needs a destination mapping before staging".into());
+        }
+    }
+    Ok(title)
+}
+
+pub(super) fn verify_title(payload: &Tag, title: Option<&str>) -> Result<()> {
+    match (payload.get(TITLE), title) {
+        (None, None) => Ok(()),
+        (Some(Tag::String(staged)), Some(upgraded))
+            if staged.0.iter().copied().eq(upgraded.encode_utf16()) =>
+        {
+            Ok(())
+        }
+        _ => Err("destination container title differs from the verified source".into()),
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Stage {
+    containers: Vec<Tag>,
+    owners: usize,
+    stacks: usize,
+    open_history: usize,
+}
+
+impl Stage {
+    pub(super) fn as_records(&self) -> &[Tag] {
+        &self.containers
+    }
+
+    pub(super) fn records(self) -> Vec<Tag> {
+        self.containers
+    }
+
+    pub(super) fn add(
+        &mut self,
+        root: &Tag,
+        claim: &Claim,
+        state: &str,
+        title: Option<&str>,
+        deadlines: &[(Kind, i64)],
+    ) -> Result<()> {
+        let [owners, _, stacks] = claim.counts;
+        if self.containers.len() >= MAX_CONTAINERS
+            || self.owners.saturating_add(owners) > MAX_OWNERS
+            || self.stacks.saturating_add(stacks) > MAX_STACKS
+        {
+            return Err("staging limits exceeded; no bundle was written".into());
+        }
+        let data = root.get("data").ok_or("missing Java claim")?;
+        let [x, y, z] = claim.pos;
+        let mut payload = Compound::from([
+            ("id".into(), Tag::String("lootr:personal_loot".into())),
+            ("x".into(), Tag::Int(x)),
+            ("y".into(), Tag::Int(y)),
+            ("z".into(), Tag::Int(z)),
+            (
+                "lootr_table".into(),
+                Tag::String(claim.table.as_str().into()),
+            ),
+            ("lootr_table_seed".into(), Tag::Long(claim.seed)),
+        ]);
+        if let Some(title) = title {
+            payload.insert(TITLE.into(), Tag::String(title.into()));
+        }
+        // Java refresh clears inventories but keeps this historical statistic
+        // set. Visual openers are separate and are not proof of a first open.
+        let history = match data.get("actualOpeners") {
+            None => &[][..],
+            Some(Tag::List(openers)) => openers.as_slice(),
+            Some(_) => return Err("invalid Java actual openers list".into()),
+        };
+        if history.len() > MAX_OPEN_HISTORY - self.open_history {
+            return Err(
+                "staging limits exceeded for Java opener history; no bundle was written".into(),
+            );
+        }
+        for opener in history {
+            let id = uuid(Some(opener))?;
+            let key = format!("lootr_opened_{id:032x}");
+            // The Horizon gameplay candidate interprets byte 1 as accounted.
+            // Do not create a lootr_player_ inventory for a history-only UUID.
+            if payload.insert(key.as_str().into(), Tag::Byte(1)).is_some() {
+                return Err("duplicate Java actual opener UUID".into());
+            }
+        }
+        for row in list(data, "inventories")? {
+            let id = uuid(row.get("uuid"))?;
+            let chest = row.get("chest").ok_or("missing Java inventory")?;
+            let Tag::Compound(inventory) = chest else {
+                return Err("not a plain Java inventory".into());
+            };
+            if inventory
+                .keys()
+                .any(|field| field.to_string_lossy() != "Items")
+            {
+                return Err("unknown private inventory field".into());
+            }
+            let mut slots = Compound::new();
+            if chest.get("Items").is_some() {
+                for item in list(chest, "Items")? {
+                    let Some(Tag::Byte(slot @ 0..=26)) = item.get("Slot") else {
+                        return Err("invalid Java slot".into());
+                    };
+                    let key = slot.to_string();
+                    if slots
+                        .insert(key.as_str().into(), portable_stack(item)?)
+                        .is_some()
+                    {
+                        return Err("duplicate private slot while staging".into());
+                    }
+                }
+            }
+            let key = format!("lootr_player_{id:032x}");
+            if payload
+                .insert(key.as_str().into(), Tag::Compound(slots))
+                .is_some()
+            {
+                return Err("duplicate private owner while staging".into());
+            }
+        }
+        let mut record = Compound::from([
+            (
+                "dimension".into(),
+                Tag::String(claim.dimension.as_str().into()),
+            ),
+            ("state".into(), Tag::String(state.into())),
+            (
+                "source_lootr_id".into(),
+                data.get("uuid")
+                    .ok_or("missing verified source UUID")?
+                    .clone(),
+            ),
+            ("block_entity".into(), Tag::Compound(payload)),
+        ]);
+        // The writer must rebase these on the destination clock. A due timer
+        // keeps zero, not the sentinel for a canceled timer.
+        for &(kind, ticks) in deadlines {
+            record.insert(kind.name().into(), Tag::Long(ticks));
+        }
+        self.containers.push(Tag::Compound(record));
+        self.owners += owners;
+        self.stacks += stacks;
+        self.open_history += history.len();
+        Ok(())
+    }
+
+    pub(super) fn finish(self, source_world: &Path, output: &Path) -> Result<()> {
+        let tag = Tag::compound([
+            ("format", Tag::Int(FORMAT)),
+            ("source_data_version", Tag::Int(VERSION)),
+            ("horizon_revision", Tag::String(HORIZON.into())),
+            (
+                "owner_keys",
+                Tag::String("java_player_uuids_unverified".into()),
+            ),
+            ("containers", Tag::List(self.containers)),
+        ]);
+        let bytes = write_named(
+            &NamedTag {
+                name: "LootrStaging".into(),
+                tag,
+            },
+            Limits {
+                max_bytes: LIMIT,
+                max_depth: 32,
+                ..Limits::default()
+            },
+        )
+        .map_err(|e| e.to_string())?;
+        create_bundle(source_world, output, &bytes)
+    }
+}
+
+/// Explicitly retain only independently verified vanilla shapes.
+/// Everything else needs the pinned host's item DataFixer and registry check.
+pub(super) fn portable_stack(item: &Tag) -> Result<Tag> {
+    let Tag::Compound(fields) = item else {
+        return Err("invalid scoped item stack".into());
+    };
+    if fields.keys().any(|k| {
+        !matches!(
+            k.to_string_lossy().as_str(),
+            "Slot" | "id" | "count" | "components"
+        )
+    }) {
+        return Err("unknown Java item field".into());
+    }
+    let id = string(item, "id")?;
+    let count = int(item, "count")?;
+    let limit = if matches!(
+        id.as_str(),
+        ENCHANTED_BOOK | POTION | SUSPICIOUS_STEW | super::map_refs::ITEM
+    ) {
+        1
+    } else if id == TIPPED_ARROW {
+        64
+    } else {
+        PORTABLE_STACK_LIMITS
+            .iter()
+            .find_map(|&(name, limit)| (id == name).then_some(limit))
+            .ok_or("item needs host data-fixing or registry resolution")?
+    };
+    if !(1..=limit).contains(&count) {
+        return Err("item count exceeds the supported vanilla stack limit".into());
+    }
+    let mut stack = Compound::from([
+        ("id".into(), Tag::String(id.as_str().into())),
+        ("count".into(), Tag::Int(count)),
+    ]);
+    let mut patch = match item.get("components") {
+        Some(Tag::Compound(patch)) => patch.clone(),
+        Some(_) => return Err("invalid item component patch".into()),
+        None => Compound::new(),
+    };
+    let name = patch.remove(&CUSTOM_NAME.into());
+    let mut converted = match id.as_str() {
+        ENCHANTED_BOOK => migrate_book_components(&patch)?,
+        super::map_refs::ITEM => {
+            let (item, patch) = super::map_refs::portable_patch(patch)?;
+            stack.insert("id".into(), Tag::String(item.into()));
+            patch
+        }
+        GOAT_HORN => migrate_horn(patch)?,
+        POTION | TIPPED_ARROW => migrate_standard_potion_contents(&id, patch)?,
+        SUSPICIOUS_STEW => migrate_shipwreck_stew(patch)?,
+        DIAMOND_PICKAXE => migrate_pickaxe_components(&patch, 1561)?,
+        IRON_PICKAXE => migrate_pickaxe_components(&patch, 250)?,
+        IRON_AXE | STONE_AXE | STONE_PICKAXE => migrate_trial_tool(&id, patch)?,
+        FISHING_ROD
+        | "minecraft:leather_boots"
+        | "minecraft:leather_chestplate"
+        | "minecraft:leather_helmet"
+        | "minecraft:leather_leggings" => migrate_single_loot_enchantment(&id, &patch)?,
+        _ if patch.is_empty() => Compound::new(),
+        _ => return Err("item components need host data-fixing".into()),
+    };
+    if let Some(name) = name {
+        // The pinned DataFixer unflattens JSON text components without
+        // normalizing a string into an object, or vice versa.
+        let name = match java_literal(&name, "item name is not a supported Java literal")? {
+            LiteralTitle::String(title) => Tag::String(title.as_str().into()),
+            LiteralTitle::Object(LiteralText { text: title }) => {
+                Tag::compound([("text", Tag::String(title.as_str().into()))])
+            }
+        };
+        converted.insert(CUSTOM_NAME.into(), name);
+    }
+    if !converted.is_empty() {
+        stack.insert("components".into(), Tag::Compound(converted));
+    }
+    Ok(Tag::Compound(stack))
+}
+
+fn migrate_horn(patch: Compound) -> Result<Compound> {
+    match patch.get(&INSTRUMENT.into()) {
+        None if patch.is_empty() => Ok(patch),
+        Some(Tag::String(id))
+            if patch.len() == 1
+                && id
+                    .to_string()
+                    .is_ok_and(|name| VANILLA_HORN_INSTRUMENTS.contains(&name.as_str())) =>
+        {
+            Ok(patch)
+        }
+        _ => Err("unsupported Java goat horn instrument or component".into()),
+    }
+}
+
+fn migrate_standard_potion_contents(item: &str, patch: Compound) -> Result<Compound> {
+    let unsupported = "unsupported Java potion contents";
+    let Some(Tag::Compound(contents)) = patch.get(&POTION_CONTENTS.into()) else {
+        return Err(unsupported.into());
+    };
+    let Some(Tag::String(potion)) = contents.get(&"potion".into()) else {
+        return Err(unsupported.into());
+    };
+    let supported = matches!(
+        (item, potion.to_string().as_deref()),
+        (
+            POTION,
+            Ok("minecraft:water_breathing" | "minecraft:regeneration" | "minecraft:strength")
+        ) | (TIPPED_ARROW, Ok("minecraft:poison" | "minecraft:slowness"))
+    );
+    if patch.len() != 1 || contents.len() != 1 || !supported {
+        return Err(unsupported.into());
+    }
+    // The pinned DataFixer preserves this exact vanilla component.
+    Ok(patch)
+}
+
+fn migrate_shipwreck_stew(patch: Compound) -> Result<Compound> {
+    let unsupported = "unsupported Java shipwreck stew effects";
+    let Some(Tag::List(effects)) = patch.get(&STEW_EFFECTS.into()) else {
+        return Err(unsupported.into());
+    };
+    let [effect @ Tag::Compound(fields)] = effects.as_slice() else {
+        return Err(unsupported.into());
+    };
+    if patch.len() != 1
+        || fields
+            .keys()
+            .any(|key| !matches!(key.to_string().as_deref(), Ok("id" | "duration")))
+    {
+        return Err(unsupported.into());
+    }
+    // Both codecs default an omitted duration to 160 ticks. Shipwreck
+    // loot samples an integer number of seconds for non-instant effects.
+    let duration = match effect.get("duration") {
+        None => 160,
+        Some(Tag::Int(duration)) => *duration,
+        _ => return Err(unsupported.into()),
+    };
+    let valid = match string(effect, "id")?.as_str() {
+        "minecraft:night_vision" | "minecraft:jump_boost" => (140..=200).contains(&duration),
+        "minecraft:weakness" => (120..=160).contains(&duration),
+        "minecraft:blindness" => (100..=140).contains(&duration),
+        "minecraft:poison" => (200..=400).contains(&duration),
+        // Saturation is instantaneous and saved in raw ticks.
+        "minecraft:saturation" if (7..=10).contains(&duration) => return Ok(patch),
+        _ => false,
+    };
+    if !valid || duration % 20 != 0 {
+        return Err(unsupported.into());
+    }
+    Ok(patch)
+}
+
+fn migrate_book_components(patch: &Compound) -> Result<Compound> {
+    let Some(stored) = patch.get(&STORED_ENCHANTMENTS.into()) else {
+        return Err("an enchanted book needs its Java stored enchantments".into());
+    };
+    if patch.len() != 1 {
+        return Err("unsupported Java enchanted-book fields".into());
+    }
+    migrate_enchantments(stored, STORED_ENCHANTMENTS, BOOK_ENCHANTMENT_LIMITS)
+}
+
+fn migrate_single_loot_enchantment(id: &str, patch: &Compound) -> Result<Compound> {
+    if patch.is_empty() {
+        return Ok(Compound::new());
+    }
+    let unsupported = "unsupported Java single loot enchantment";
+    let Some(applied) = patch.get(&APPLIED_ENCHANTMENTS.into()) else {
+        return Err(unsupported.into());
+    };
+    let Some(Tag::Compound(levels)) = applied.get("levels") else {
+        return Err(unsupported.into());
+    };
+    if patch.len() != 1 || levels.len() != 1 {
+        return Err(unsupported.into());
+    }
+    let (key, _) = levels.iter().next().ok_or(unsupported)?;
+    let key = key.to_string().map_err(|_| unsupported)?;
+    let enchantment = key.strip_prefix("minecraft:").ok_or(unsupported)?;
+    // Java 1.21.1 shipwreck supply leather and ocean ruin rods each
+    // roll one enchantment from #minecraft:on_random_loot that fits the item.
+    let max = if id == FISHING_ROD {
+        match enchantment {
+            "luck_of_the_sea" | "lure" | "unbreaking" => 3,
+            "vanishing_curse" | "mending" => 1,
+            _ => return Err(unsupported.into()),
+        }
+    } else if id == IRON_AXE {
+        // The 1.21.1 trial corridor rolls one compatible #on_random_loot
+        // enchantment on the iron axe. Allow only those built-in profiles.
+        match enchantment {
+            "bane_of_arthropods" | "efficiency" | "sharpness" | "smite" => 5,
+            "fortune" | "unbreaking" => 3,
+            "mending" | "silk_touch" | "vanishing_curse" => 1,
+            _ => return Err(unsupported.into()),
+        }
+    } else {
+        match enchantment {
+            "protection" | "fire_protection" | "blast_protection" | "projectile_protection" => 4,
+            "unbreaking" | "thorns" => 3,
+            "binding_curse" | "vanishing_curse" | "mending" => 1,
+            "aqua_affinity" if id == "minecraft:leather_helmet" => 1,
+            "respiration" if id == "minecraft:leather_helmet" => 3,
+            "feather_falling" if id == "minecraft:leather_boots" => 4,
+            "depth_strider" if id == "minecraft:leather_boots" => 3,
+            "frost_walker" if id == "minecraft:leather_boots" => 2,
+            _ => return Err(unsupported.into()),
+        }
+    };
+    migrate_enchantments(applied, APPLIED_ENCHANTMENTS, &[(enchantment, max)])
+}
+
+fn migrate_trial_tool(id: &str, mut patch: Compound) -> Result<Compound> {
+    let damage = patch.remove(&"minecraft:damage".into());
+    let durability = if id == IRON_AXE { 250 } else { 131 };
+    if damage
+        .as_ref()
+        .is_some_and(|tag| !matches!(tag, Tag::Int(n) if (0..durability).contains(n)))
+    {
+        return Err("unsupported Java trial corridor tool damage".into());
+    }
+    let mut converted = if id == IRON_AXE {
+        migrate_single_loot_enchantment(id, &patch)?
+    } else if patch.is_empty() {
+        Compound::new()
+    } else {
+        return Err("unsupported Java stone tool components".into());
+    };
+    if let Some(damage) = damage {
+        converted.insert("minecraft:damage".into(), damage);
+    }
+    Ok(converted)
+}
+
+fn migrate_pickaxe_components(patch: &Compound, durability: i32) -> Result<Compound> {
+    let mut converted = Compound::new();
+    for (key, value) in patch {
+        match key.to_string_lossy().as_str() {
+            // At or beyond the vanilla durability would describe a broken tool.
+            "minecraft:damage" if matches!(value, Tag::Int(damage) if (0..durability).contains(damage)) =>
+            {
+                converted.insert(key.clone(), value.clone());
+            }
+            APPLIED_ENCHANTMENTS => {
+                converted.extend(migrate_enchantments(
+                    value,
+                    APPLIED_ENCHANTMENTS,
+                    PICKAXE_ENCHANTMENT_LIMITS,
+                )?);
+            }
+            _ => return Err("unsupported Java pickaxe component".into()),
+        }
+    }
+    Ok(converted)
+}
+
+fn migrate_enchantments(source: &Tag, component: &str, limits: &[(&str, i32)]) -> Result<Compound> {
+    let (Tag::Compound(fields), Some(Tag::Compound(levels))) = (source, source.get("levels"))
+    else {
+        return Err("invalid Java enchantment levels".into());
+    };
+    if levels.is_empty()
+        || fields
+            .keys()
+            .any(|key| !matches!(key.to_string_lossy().as_str(), "levels" | "show_in_tooltip"))
+    {
+        return Err("unsupported Java enchantment fields".into());
+    }
+    for (name, level) in levels {
+        let name = name.to_string_lossy();
+        let max = name.strip_prefix("minecraft:").and_then(|id| {
+            limits
+                .iter()
+                .find_map(|&(key, max)| (key == id).then_some(max))
+        });
+        if !matches!((level, max), (Tag::Int(level), Some(max)) if (1..=max).contains(level)) {
+            return Err("enchantment is not a supported vanilla ID and level for this item".into());
+        }
+    }
+    if component == APPLIED_ENCHANTMENTS
+        && levels.contains_key(&"minecraft:fortune".into())
+        && levels.contains_key(&"minecraft:silk_touch".into())
+    {
+        return Err("pickaxe cannot combine fortune and silk touch".into());
+    }
+    let mut converted = Compound::from([(component.into(), Tag::Compound(levels.clone()))]);
+    match source.get("show_in_tooltip") {
+        None | Some(Tag::Byte(1)) => {}
+        Some(Tag::Byte(0)) => {
+            converted.insert(
+                "minecraft:tooltip_display".into(),
+                Tag::compound([
+                    ("hide_tooltip", Tag::Byte(0)),
+                    (
+                        "hidden_components",
+                        Tag::List(vec![Tag::String(component.into())]),
+                    ),
+                ]),
+            );
+        }
+        _ => return Err("invalid Java enchantment tooltip flag".into()),
+    }
+    Ok(converted)
+}
+
+fn create_bundle(source: &Path, output: &Path, bytes: &[u8]) -> Result<()> {
+    if output.extension().and_then(|s| s.to_str()) != Some("lootr-stage") {
+        return Err("choose a new output ending in .lootr-stage".into());
+    }
+    let parent = output
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let parent = parent.canonicalize().map_err(io_err)?;
+    if parent.starts_with(source.canonicalize().map_err(io_err)?) || output_inside_world(&parent) {
+        return Err("staging output must be outside all world directories".into());
+    }
+    let name = output
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| !n.contains(':'))
+        .ok_or("invalid output file name")?;
+    let output = parent.join(name);
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&output).map_err(io_err)?;
+    if let Err(reason) = file.write_all(bytes).and_then(|()| file.sync_all()) {
+        drop(file);
+        let _ = fs::remove_file(output);
+        return Err(io_err(reason));
+    }
+    Ok(())
+}

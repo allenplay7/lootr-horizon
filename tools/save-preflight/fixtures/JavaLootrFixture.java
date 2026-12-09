@@ -1,0 +1,339 @@
+package test.lootrfixture;
+
+import java.util.List;
+import java.util.UUID;
+import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraft.class_1694;
+import net.minecraft.class_1275;
+import net.minecraft.class_1294;
+import net.minecraft.class_1799;
+import net.minecraft.class_1802;
+import net.minecraft.class_1806;
+import net.minecraft.class_21;
+import net.minecraft.class_22;
+import net.minecraft.class_1844;
+import net.minecraft.class_1847;
+import net.minecraft.class_1890;
+import net.minecraft.class_1893;
+import net.minecraft.class_1937;
+import net.minecraft.class_2246;
+import net.minecraft.class_2350;
+import net.minecraft.class_2338;
+import net.minecraft.class_2561;
+import net.minecraft.class_2595;
+import net.minecraft.class_2741;
+import net.minecraft.class_2960;
+import net.minecraft.class_4516;
+import net.minecraft.class_5321;
+import net.minecraft.class_6302;
+import net.minecraft.class_7430;
+import net.minecraft.class_7445;
+import net.minecraft.class_7924;
+import net.minecraft.class_7923;
+import net.minecraft.class_8934;
+import net.minecraft.class_9298;
+import net.minecraft.class_9304;
+import net.minecraft.class_9334;
+import noobanidus.mods.lootr.common.api.LootrAPI;
+import noobanidus.mods.lootr.common.api.data.NewTickingData;
+import noobanidus.mods.lootr.common.api.data.blockentity.ILootrBlockEntity;
+import noobanidus.mods.lootr.common.api.registry.LootrRegistry;
+import noobanidus.mods.lootr.common.entity.LootrChestMinecartEntity;
+
+/**
+ * Compiled against Fabric's 1.21.1 intermediary names, so no Gradle workspace
+ * or developer mapping build is required. Writes a disposable GameTest world.
+ */
+public final class JavaLootrFixture implements FabricGameTest {
+    @class_6302(method_35936 = FabricGameTest.EMPTY_STRUCTURE)
+    public void claims(class_4516 test) {
+        var pos = new class_2338(1, 2, 1);
+        var overworld = test.method_35943();
+        var server = overworld.method_8503();
+        var dimension = System.getProperty("lootr.fixture.dimension", "overworld");
+        var world = switch (dimension) {
+            case "overworld" -> overworld;
+            case "nether" -> server.method_3847(class_1937.field_25180);
+            case "end" -> server.method_3847(class_1937.field_25181);
+            default -> throw new IllegalArgumentException("unknown fixture dimension");
+        };
+        if (world == null) throw new IllegalStateException("fixture dimension was not loaded");
+        var saved = world == overworld ? test.method_36052(pos) : new class_2338(-273, 82, 291);
+        var neighbor = ((saved.method_10263() & 15) == 15) ? saved.method_10067() : saved.method_10078();
+        var state = switch (System.getProperty("lootr.fixture.container", "chest")) {
+            case "chest" -> LootrRegistry.getChestBlock().method_9564();
+            case "trapped-chest" -> LootrRegistry.getTrappedChestBlock().method_9564()
+                .method_11657(class_2741.field_12481, class_2350.field_11034)
+                .method_11657(class_2741.field_12508, true);
+            case "barrel" -> LootrRegistry.getBarrelBlock().method_9564()
+                .method_11657(class_2741.field_12525, class_2350.field_11036)
+                .method_11657(class_2741.field_12537, true);
+            case "shulker" -> LootrRegistry.getShulkerBlock().method_9564()
+                .method_11657(class_2741.field_12525, class_2350.field_11034);
+            default -> throw new IllegalArgumentException("unknown fixture container kind");
+        };
+        if (world == overworld) {
+            test.method_35986(pos, state);
+        } else {
+            // A generated Nether column or an End void chunk are both valid.
+            // Give the two saved containers solid support and clear headroom.
+            var floor = class_2246.field_10445.method_9564();
+            var air = class_2246.field_10124.method_9564();
+            for (var site : List.of(saved, neighbor)) {
+                world.method_8501(site.method_10074(), floor);
+                world.method_8501(site.method_10084(), air);
+            }
+            if (!world.method_8501(saved, state)) {
+                throw new IllegalStateException("could not place the Lootr block in the selected dimension");
+            }
+        }
+        var blockEntity = world.method_8321(saved);
+        var holder = (ILootrBlockEntity)blockEntity;
+        var table = System.getProperty("lootr.fixture.table", "simple_dungeon");
+        var extras = switch (table) {
+            case "simple_dungeon" -> new String[0];
+            case "abandoned_mineshaft" -> new String[]{"activator_rail", "detector_rail",
+                "glow_berries", "iron_pickaxe", "lapis_lazuli", "powered_rail", "rail", "torch"};
+            case "desert_pyramid" -> new String[]{"dune_armor_trim_smithing_template", "sand", "spider_eye"};
+            case "buried_treasure" -> new String[]{"cooked_cod", "cooked_salmon", "heart_of_the_sea",
+                "iron_sword", "leather_chestplate", "potion", "prismarine_crystals", "tnt"};
+            case "nether_bridge" -> new String[]{"flint_and_steel", "golden_chestplate", "golden_sword",
+                "nether_wart", "rib_armor_trim_smithing_template"};
+            case "stronghold_library" -> new String[]{"book", "paper", "map", "compass",
+                "eye_armor_trim_smithing_template"};
+            case "stronghold_corridor" -> new String[]{"ender_pearl", "eye_armor_trim_smithing_template"};
+            case "trial_chambers/corridor" -> new String[]{"iron_axe", "honeycomb", "stone_axe",
+                "stone_pickaxe", "ender_pearl", "bamboo_hanging_sign", "bamboo_planks",
+                "scaffolding", "torch", "tuff"};
+            case "trial_chambers/supply" -> new String[]{"arrow", "tipped_arrow", "tipped_arrow",
+                "baked_potato", "glow_berries", "acacia_planks", "moss_block", "bone_meal", "tuff",
+                "torch", "potion", "potion", "stone_pickaxe", "milk_bucket"};
+            case "pillager_outpost" -> new String[]{"arrow", "crossbow", "dark_oak_log", "experience_bottle",
+                "goat_horn", "sentry_armor_trim_smithing_template", "tripwire_hook"};
+            case "shipwreck_supply" -> new String[]{"bamboo", "carrot", "coast_armor_trim_smithing_template",
+                "moss_block", "paper", "poisonous_potato", "potato", "pumpkin", "suspicious_stew",
+                "leather_helmet", "leather_chestplate", "leather_leggings", "leather_boots"};
+            case "underwater_ruin_big" -> new String[]{"gold_nugget", "golden_helmet", "fishing_rod"};
+            case "underwater_ruin_small" -> new String[]{"stone_axe", "golden_helmet", "fishing_rod"};
+            case "village/village_weaponsmith" -> new String[]{"apple", "iron_boots", "iron_chestplate",
+                "iron_helmet", "iron_leggings", "oak_sapling", "obsidian"};
+            default -> throw new IllegalArgumentException("unknown fixture loot table");
+        };
+        ((class_8934)blockEntity).method_54867(class_5321.method_29179(class_7924.field_50079,
+            class_2960.method_60654("minecraft:chests/" + table)), -4000000000L);
+        if (table.equals("abandoned_mineshaft")) {
+            var registry = world.method_30349();
+            var named = blockEntity.method_38244(registry);
+            named.method_10582("CustomName", "{\"text\":\"Supply cache — Δ\"}");
+            blockEntity.method_58690(named, registry);
+            blockEntity.method_5431();
+            if (!"Supply cache — Δ".equals(((class_1275)blockEntity).method_5477().getString())) {
+                throw new IllegalStateException("Java Lootr container title was not set");
+            }
+        }
+        var data = LootrAPI.getData(holder);
+        var emptyOwner = UUID.fromString(System.getProperty("lootr.fixture.empty"));
+        var stockedOwner = UUID.fromString(System.getProperty("lootr.fixture.stocked"));
+        if (emptyOwner.equals(stockedOwner)) throw new IllegalArgumentException("fixture owners must differ");
+        var previousOpener = UUID.fromString(System.getProperty("lootr.fixture.historic"));
+        var visualOnly = UUID.fromString(System.getProperty("lootr.fixture.visual"));
+        if (emptyOwner.equals(previousOpener) || stockedOwner.equals(previousOpener)
+            || emptyOwner.equals(visualOnly) || stockedOwner.equals(visualOnly)) {
+            throw new IllegalArgumentException("fixture owners collide with history controls");
+        }
+        // Use Java Lootr to refresh a historical claim before seeding the
+        // two current ones. Only actual openers count for statistics.
+        data.createInventory(holder, previousOpener, (container, player, inventory) ->
+            inventory.method_5447(0, new class_1799(class_1802.field_8620)));
+        data.getActualOpeners().add(previousOpener);
+        data.refresh();
+        data.getVisualOpeners().add(visualOnly);
+        data.markChanged();
+        var emptied = data.createInventory(holder, emptyOwner, (container, player, inventory) ->
+            inventory.method_5447(0, new class_1799(class_1802.field_8620)));
+        emptied.method_5434(0, 1); // Remove the only item through the Lootr inventory API.
+        data.createInventory(holder, stockedOwner, (container, player, inventory) -> {
+            var efficiency = world.method_30349().method_46762(class_7924.field_41265)
+                .method_46747(class_1893.field_9131);
+            var stack = new class_1799(class_1802.field_8377);
+            stack.method_7974(37);
+            var pickaxeEnchantments = new class_9304.class_9305(class_9304.field_49385);
+            pickaxeEnchantments.method_57547(efficiency, 4);
+            class_1890.method_57530(stack, pickaxeEnchantments.method_57549().method_58449(false));
+            inventory.method_5447(7, stack);
+            inventory.method_5447(8, new class_1799(class_1802.field_8550, 16));
+            var book = new class_1799(class_1802.field_8598);
+            var enchantments = new class_9304.class_9305(class_9304.field_49385);
+            enchantments.method_57547(efficiency, 3);
+            class_1890.method_57530(book, enchantments.method_57549().method_58449(false));
+            inventory.method_5447(9, book);
+            var treasureMap = Boolean.getBoolean("lootr.fixture.treasure_map");
+            if (treasureMap || Boolean.getBoolean("lootr.fixture.filled_map")) {
+                var map = class_1806.method_8005(world, 96, -160, (byte) 1, true, treasureMap);
+                var mapData = class_1806.method_8001(map, world);
+                if (mapData == null) throw new IllegalStateException("vanilla failed to create map data");
+                mapData.method_32370(72, 5, (byte) 31);
+                if (treasureMap) {
+                    // Same decoration and name as vanilla's buried-treasure loot function.
+                    class_22.method_110(map, new class_2338(96, 64, -160), "+", class_21.field_110);
+                    map.method_57379(class_9334.field_50239, class_2561.method_43471("filled_map.buried_treasure"));
+                }
+                inventory.method_5447(26, map);
+            }
+            if (table.equals("pillager_outpost")) {
+                var horn = class_7923.field_41178.method_10223(class_2960.method_60654("minecraft:goat_horn"));
+                var seek = world.method_30349().method_46762(class_7924.field_41275)
+                    .method_46747(class_7445.field_39128);
+                inventory.method_5447(24, class_7430.method_43558(horn, seek));
+            }
+            for (int i = 0; i < extras.length; i++) {
+                var id = class_2960.method_60654("minecraft:" + extras[i]);
+                var item = class_7923.field_41178.method_10223(id);
+                var count = switch (extras[i]) {
+                    case "iron_pickaxe", "iron_sword", "leather_helmet", "leather_chestplate",
+                         "leather_leggings", "leather_boots", "potion", "suspicious_stew",
+                         "stone_axe", "golden_helmet", "fishing_rod", "iron_boots",
+                         "iron_chestplate", "iron_helmet", "iron_leggings", "crossbow", "goat_horn",
+                         "flint_and_steel", "golden_chestplate", "golden_sword", "iron_axe",
+                         "stone_pickaxe", "milk_bucket" -> 1;
+                    case "tipped_arrow" -> 8;
+                    case "ender_pearl", "bamboo_hanging_sign" -> 16;
+                    default -> 64;
+                };
+                var sample = extras[i].equals("potion")
+                    ? class_1844.method_57400(item, class_1847.field_8994)
+                    : new class_1799(item, count);
+                if (table.equals("trial_chambers/supply")) {
+                    if (extras[i].equals("tipped_arrow") || extras[i].equals("potion")) {
+                        var potion = switch (i) {
+                            case 1 -> class_1847.field_8982; // Poison
+                            case 2 -> class_1847.field_8996; // Slowness
+                            case 10 -> class_1847.field_8986; // Regeneration
+                            case 11 -> class_1847.field_8978; // Strength
+                            default -> throw new IllegalStateException("unexpected trial supply potion slot");
+                        };
+                        sample = class_1844.method_57400(item, potion);
+                        sample.method_7939(count);
+                    } else if (extras[i].equals("stone_pickaxe")) {
+                        sample.method_7974(77);
+                    }
+                }
+                var stackCap = extras[i].equals("tipped_arrow") ? 64 : count;
+                if (sample.method_7960() || sample.method_7914() != stackCap
+                    || sample.method_7947() != count) {
+                    throw new IllegalStateException("unexpected source item or stack cap: " + id);
+                }
+                if (table.equals("trial_chambers/corridor")) {
+                    var damage = switch (extras[i]) {
+                        case "iron_axe" -> 124;
+                        case "stone_axe" -> 88;
+                        case "stone_pickaxe" -> 109;
+                        default -> 0;
+                    };
+                    if (damage != 0) {
+                        var expectedDurability = extras[i].equals("iron_axe") ? 250 : 131;
+                        if (sample.method_7936() != expectedDurability) {
+                            throw new IllegalStateException("unexpected source durability: " + id);
+                        }
+                        sample.method_7974(damage);
+                    }
+                    if (extras[i].equals("iron_axe")) {
+                        var sharpness = world.method_30349().method_46762(class_7924.field_41265)
+                            .method_46747(class_5321.method_29179(class_7924.field_41265,
+                                class_2960.method_60654("minecraft:sharpness")));
+                        var axe = new class_9304.class_9305(class_9304.field_49385);
+                        axe.method_57547(sharpness, 4);
+                        class_1890.method_57530(sample, axe.method_57549().method_58449(false));
+                    }
+                }
+                if (extras[i].equals("suspicious_stew")) {
+                    sample.method_57379(class_9334.field_49652, new class_9298(List.of(
+                        new class_9298.class_8751(class_1294.field_5899, 240))));
+                }
+                if (table.equals("shipwreck_supply") && extras[i].startsWith("leather_")) {
+                    var name = switch (extras[i]) {
+                        case "leather_helmet" -> "aqua_affinity";
+                        case "leather_chestplate" -> "thorns";
+                        case "leather_leggings" -> "projectile_protection";
+                        case "leather_boots" -> "feather_falling";
+                        default -> throw new IllegalArgumentException("not a supported fixture armor item");
+                    };
+                    var level = switch (name) {
+                        case "aqua_affinity" -> 1;
+                        case "thorns" -> 3;
+                        default -> 4;
+                    };
+                    var enchantment = world.method_30349().method_46762(class_7924.field_41265)
+                        .method_46747(class_5321.method_29179(class_7924.field_41265,
+                            class_2960.method_60654("minecraft:" + name)));
+                    var armor = new class_9304.class_9305(class_9304.field_49385);
+                    armor.method_57547(enchantment, level);
+                    class_1890.method_57530(sample, armor.method_57549().method_58449(!name.equals("thorns")));
+                }
+                if (extras[i].equals("fishing_rod")) {
+                    var bigRuin = table.equals("underwater_ruin_big");
+                    var enchantment = world.method_30349().method_46762(class_7924.field_41265)
+                        .method_46747(class_5321.method_29179(class_7924.field_41265,
+                            class_2960.method_60654(bigRuin ? "minecraft:luck_of_the_sea" : "minecraft:lure")));
+                    var rod = new class_9304.class_9305(class_9304.field_49385);
+                    rod.method_57547(enchantment, bigRuin ? 3 : 2);
+                    class_1890.method_57530(sample, rod.method_57549().method_58449(!bigRuin));
+                }
+                if (extras[i].equals("iron_pickaxe")) {
+                    if (sample.method_7936() != 250) {
+                        throw new IllegalStateException("unexpected source iron pickaxe durability");
+                    }
+                    sample.method_7974(249);
+                    sample.method_57379(class_9334.field_49631, class_2561.method_43470("Rail survey — Δ"));
+                    var wornEnchantments = new class_9304.class_9305(class_9304.field_49385);
+                    wornEnchantments.method_57547(efficiency, 2);
+                    class_1890.method_57530(sample, wornEnchantments.method_57549().method_58449(false));
+                }
+                inventory.method_5447(10 + i, sample);
+            }
+        });
+        var withUnclaimedEntity = Boolean.getBoolean("lootr.fixture.unclaimed_entity");
+        if (withUnclaimedEntity) {
+            // Keep both carts in the loaded chunk but above the GameTest structure,
+            // whose entities are removed when Java shuts down the test.
+            var cart = new LootrChestMinecartEntity(world,
+                saved.method_10263() + 0.5, saved.method_10264() + 16.0, saved.method_10260() + 0.5);
+            var ordinary = new class_1694(world,
+                saved.method_10263() + 0.5, saved.method_10264() + 18.0, saved.method_10260() + 0.5);
+            cart.method_5875(true);
+            ordinary.method_5875(true);
+            ordinary.method_5447(0, new class_1799(class_1802.field_8620, 2));
+            cart.method_7562(class_5321.method_29179(class_7924.field_50079,
+                class_2960.method_60654("minecraft:chests/" + table)), -4000000000L);
+            if (!world.method_8649(cart) || !world.method_8649(ordinary)) {
+                throw new IllegalStateException("could not add both disposable minecarts");
+            }
+            // Deliberately do not create a claim or call the personal inventory API on this entity.
+        }
+        // The next cell must be in the same chunk even at an arbitrary test origin.
+        if (world == overworld) {
+            var relative = new class_2338((saved.method_10263() & 15) == 15 ? 0 : 2, 2, 1);
+            test.method_35984(relative, class_2246.field_10034);
+        } else {
+            world.method_8501(neighbor, class_2246.field_10034.method_9564());
+        }
+        var ordinary = (class_2595)world.method_8321(neighbor);
+        ordinary.method_5447(3, new class_1799(class_1802.field_8620, 2));
+        if (Boolean.getBoolean("lootr.fixture.timers")) {
+            // Write the real upstream bucket format against the Overworld clock.
+            // A zero delay is a due record, not the -1 cleared-timer marker.
+            NewTickingData.getRefreshData().setCompletesIn(server, holder.getInfoUUID(), 1200);
+            NewTickingData.getDecayData().setCompletesIn(server, holder.getInfoUUID(), 0);
+        }
+        Runnable complete = () -> {
+            server.method_39218(true, true, true);
+            System.out.printf("LOOTR_FIXTURE_POS=%d,%d,%d%n",
+                saved.method_10263(), saved.method_10264(), saved.method_10260());
+            System.out.printf("LOOTR_FIXTURE_DIMENSION=%s%n", holder.getInfoDimension().method_29177());
+            test.method_36036();
+        };
+        // Let the entity chunk finish its asynchronous load before asking Java to save it.
+        if (withUnclaimedEntity) test.method_36003(20, complete);
+        else complete.run();
+    }
+}

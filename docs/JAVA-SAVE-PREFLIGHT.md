@@ -1,0 +1,878 @@
+# Read-only preflight for Java Lootr worlds
+
+This tool checks a **stopped copy** of a Java Minecraft 1.21.1 world against the
+Lootr save layout at upstream revision `fef3d548482ce08ba43fa9acaeaac71bc842e9ed`.
+It never edits either input save, loads a world, or generates loot. The
+default invocation is read-only. Explicit modes can write a new staging
+bundle, a directory of replacement regions, or a new disposable fixture save.
+Keep the original untouched. Do not open the Java source in Horizon
+as a migration test.
+
+From this repository with the pinned Rust toolchain and Python 3.12:
+
+```powershell
+python tools/sdk.py
+cargo run --locked --manifest-path tools/save-preflight/Cargo.toml -- "C:\Path\To\Stopped Java World Copy"
+```
+
+The final argument is the folder containing `level.dat`, the Anvil `region`
+directory, and `data/lootr` if Lootr has saved any data. The report shows
+dimension, position, table,
+signed seed, proposed Horizon block state, and aggregate claim, empty-claim,
+and stack counts. It also reports any matched refresh and decay timers as
+remaining ticks from `level.dat`'s Overworld `Time` (not `DayTime`). A value of
+zero means the timer is already due. The report does not print player UUIDs or
+inventory contents.
+
+- `MATCH` means the Java saved-data record agrees with the block entity at
+  its saved location on type, Lootr UUID, loot table, and seed, and the
+  section palette selects the same kind of Lootr block at that exact
+  position. A private inventory with no remaining stacks still counts as
+  an existing claim.
+- The saved claim wrapper and container metadata must match the pinned Java
+  format. Unrecognized fields at either level are refused. Optional legacy
+  type markers must agree with the modern block kind. The audit checks the
+  shape of the visual opener list, display-name field, and opened flag
+  without displaying their contents. Visual openers are not first-open
+  history, and the verified block entity remains the source of a custom title.
+- The owner record itself must use upstream Lootr's `uuid` and `chest`
+  fields only. An extension beside those fields is refused before any
+  staging or overlay write. The report does not print the field or its value.
+- `BLOCKED` means the input is missing, malformed, already has a Horizon
+  Lootr payload, or uses an unsupported format. Do not discard such a
+  container or re-create its loot from the table.
+- Exit 0 means at least one metadata match and no detected refusal in the
+  inspected records. Exit 1 means no matches or a refusal, including
+  unreadable region records, unmatched Lootr block entities, malformed timer
+  buckets, populated legacy timer files, and active timers without a
+  matched container. Cleared `-1` entries are ignored. Exit 2 means an
+  invalid invocation or unreadable/unsupported world. None of these exits
+  writes a world or certifies that every block or entity was inspected.
+
+Use the original Java filename casing for timer buckets and legacy timer
+files. A case alias such as `ticking/refresh/f0.DAT` or
+`lootr-refreshdata.dat` can be active on Windows and must not be treated as
+an absent timer. Preflight refuses those paths, as well as unrecognized
+`Lootr-*.dat` metadata, instead of exporting without them. The exact
+deprecated `Lootr-AdvancementData.dat` file is still reported as other
+metadata and is not converted.
+
+The timer audit also refuses fields outside the pinned Java timer envelope,
+bucket data, or deadline row. It does not silently copy only the recognized
+deadline when the rest of its saved record has unknown semantics. The
+report names the refused record layer without printing the field or value.
+
+## Stage a small fixture for the future writer
+
+Use this only on a stopped disposable world with Java team loot known to be
+disabled. The saved keys do not distinguish individual player UUIDs from
+team-derived UUIDs and are not verified against Horizon identities.
+
+```powershell
+cargo run --locked --manifest-path tools/save-preflight/Cargo.toml -- --stage-player-claims "C:\Path\To\Stopped Java World Copy" "C:\Path\To\Private Fixtures\test.lootr-stage"
+```
+
+The tool runs both directions of the audit before it writes anything. It
+refuses an existing output or an output inside the source world. The new
+binary NBT bundle contains **private claim items and owner keys**. Keep it
+in a private directory and do not attach it to an issue or put it in a
+game save. It has no importer. The CLI report remains redacted.
+
+Each staged record contains the verified source UUID, dimension, position
+and proposed block state, along with a Horizon-shaped `lootr:personal_loot`
+block-entity payload. Depleted claims remain empty saved compounds rather
+than being dropped. Table IDs and signed seeds are preserved, and timer
+values remain offsets until a writer can rebase them on destination time.
+Java's saved actual opener UUIDs are retained as first-open history, even
+when a refresh removed their private inventories. The advancement-enabled
+Horizon candidate treats these players as already counted, without creating
+an empty claim or preventing a normal new roll. Java's separate visual
+openers are not proof of an actual open. Malformed or duplicate actual
+opener records block export. As with claim UUIDs, this does not resolve
+team identities into individual accounts.
+
+Staging accepts supported plain items from the 1.21.1 `simple_dungeon`,
+`abandoned_mineshaft`, `desert_pyramid`, `buried_treasure`,
+`shipwreck_supply`, `underwater_ruin_big`, `underwater_ruin_small`,
+`village/village_weaponsmith`, `pillager_outpost`, `nether_bridge`,
+`stronghold_library`, `stronghold_corridor`, and `trial_chambers/corridor` loot tables, the standard Water Breathing potion from
+buried treasure, single-effect shipwreck stew, standard enchanted books, plain emeralds
+and diamonds, and iron and diamond pickaxes with optional damage and vanilla
+enchantments. Item-specific stack limits must agree with the Java 1.21.1 and
+26.3 defaults. Out-of-range
+counts, unsupported custom block payloads, other items, and unsupported component
+patches are refused even if the read-only audit can count them. Any refusal
+blocks the entire output. For a standard enchanted book, the tool verifies
+built-in enchantment IDs and level limits, converts Java's nested `levels`
+map to the 26.3 format, and preserves a hidden enchantment tooltip through
+the 26.3 tooltip component. It refuses other book components,
+custom enchantments, or out-of-range levels. For iron and diamond pickaxes
+it keeps damage below each tool’s durability (250 and 1561), checks
+enchantment IDs and levels against the two vanilla registries, and preserves
+hidden applied enchantments separately from a book's stored enchantments. It refuses fortune with silk touch and additional
+pickaxe components such as repair cost. The trial corridor stone tools keep in-range damage only. Its iron axe can also keep
+one compatible built-in loot enchantment, including whether its enchantment tooltip was hidden.
+The potion must contain exactly the verified vanilla Water Breathing
+effect, with a count of one. Other potion variants, colors, custom effects,
+and unsupported stack patches still refuse the entire export. The buried
+treasure sword and chestplate support only their plain versions, with the
+same literal-name handling as other supported stacks.
+Shipwreck stew must contain exactly one of the six vanilla supply-table
+effects with a duration the table can roll. Non-instant effects keep their
+20-tick steps, saturation keeps its original 7–10 ticks, and an omitted
+duration retains the vanilla 160-tick default where applicable. Unknown
+effects, extra effect fields, and stacks of stew still refuse the export.
+Undamaged, undyed leather armor may carry one compatible vanilla
+`on_random_loot` enchantment at a valid level. The exporter preserves the
+level and hidden-tooltip setting. It refuses multiple enchantments, dye,
+damage, trims, and unsupported component patches instead of discarding
+them. Undamaged fishing rods can likewise preserve one compatible vanilla
+`on_random_loot` enchantment with its tooltip visibility. Unknown or
+multiple enchantments and other custom rod components are refused.
+
+A goat horn may be plain or carry exactly one explicit built-in instrument
+reference. All eight vanilla 1.21.1 horn IDs are also present in 26.3.
+The tool preserves the reference instead of substituting the default
+Ponder. It refuses inline instruments, custom references, component
+removals, and other unsupported components. Crossbows must be plain
+and uncharged. Both items must have a count of one.
+
+Inert staging still refuses filled maps because it does not bind world data.
+The region overlay described below supports one map per stack. A plain
+filled map may have only a real map ID and an optional literal name.
+The standard 1.21.1 buried-treasure map may additionally have its exact
+translated item name and one vanilla Red X. The overlay preserves the map
+ID and marker and binds them to the original zoom-1 Overworld pixels and
+allocator. It converts the item to `minecraft:buried_treasure_map`, whose
+built-in name replaces the legacy translation. Other exploration maps,
+custom decorations or styled names, banner or frame markers, and unsupported
+map fields still refuse the entire export. They are not reduced to blank
+maps or dropped from a claim.
+
+Supported stacks can also keep a plain anvil name in the Java
+`minecraft:custom_name` component. The same literal-only validation as the
+container title applies. Styled or translated names and unknown components
+still block the whole export instead of being stripped.
+The offline item test checks the allowed plain items and visible and hidden
+books and both pickaxe types against the pinned DataFixer, including renamed
+books, pickaxes, and stackable items. A diamond pickaxe
+with Sharpness is a negative control. The DataFixer translates its fields,
+but the migration still refuses it. The 26.3-only Bounce disc is not part of the Java 1.21.1 allowlist.
+
+A Java container's plain literal `CustomName` can be kept as the Horizon
+private-menu title. The Java field must be a valid JSON string or an object
+with only one string `text` field. Translation keys, styling, extra
+components, duplicate fields, nontext values, control characters and
+names over 256 UTF-16 units are refused. For the container title, the upgraded copy must still
+carry the same literal title. An absent, changed or unsupported title
+does not silently fall back, and the diagnostic report never prints the
+title value.
+
+## Build replacement regions for a controlled fixture
+
+The experimental overlay writer accepts the stopped disposable Java source
+and a **separate copy of that same fixture** upgraded offline to the pinned
+Horizon 26.3 DataVersion 5023. It does not perform the offline upgrade.
+The destination must still have the original Lootr block entities with
+their Java UUID, table and seed, plus explicit upgraded block-state
+properties. The world generator seed, which is separate from the Lootr seed,
+must match the Java world's signed seed in `level.dat`. The structure
+generation switch must match too. The pinned Horizon DataFixer renames
+`generate_features` to `generate_structures` when moving the settings to
+`data/minecraft/world_gen_settings.dat`. The writer refuses a same-seed
+destination with a different switch or a malformed saved switch. Its Java `data/lootr`
+files must also match the source byte for byte,
+including their relative paths. A world played after copying can have
+different private claims or timers even though the blocks still look the
+same. The writer refuses that copy. Do not play the destination before
+building or applying the overlay. If an upgrade removes the Java holder,
+leaves an ambiguous state, or only changes the version number, stop. The
+writer will not guess from coordinates or overwrite a vanilla container.
+
+```powershell
+cargo run --locked --manifest-path tools/save-preflight/Cargo.toml -- --build-region-overlay "C:\Fixtures\JavaWorld" "C:\Fixtures\OfflineUpgrade" "C:\Fixtures\NewOverlay"
+```
+
+This regenerates the narrow staged records directly from the original
+fixture instead of trusting an edited staging file. It revalidates the
+destination holder and state and builds only copies of touched Anvil
+regions in a new directory outside all saves. The copied region bytes are
+both the input to chunk decoding and the source of the base fingerprint.
+Likewise, the destination clock and its fingerprint come from the same
+`level.dat` bytes. Before publishing the manifest, the writer rechecks
+the touched input regions, `level.dat`, the upgraded generator file, and both Java Lootr sidecar trees
+and refuses if they changed.
+
+For supported filled maps it also verifies the referenced 128×128 pixel data,
+map centers, scale and supported flags against both stopped inputs. It
+requires the same allocation counter in both, covering every referenced
+ID. It does not allocate IDs or remap a map onto another world's pixels.
+Missing files, changed pixels, malformed data, marks beyond the supported
+shape, or more than 64 distinct referenced IDs refuse the entire overlay.
+
+This check does not replace stopping the worlds. Output preserves
+Horizon 26.3's `dimensions/minecraft/<dimension>/region` layout, not
+Java 1.21.1's region paths. Supported targets are
+single chests, trapped chests, barrels, and shulkers. On a verified
+barrel, the writer removes the Java-only `open` property from that
+cell and keeps its facing. It can expand a shared palette without
+rewriting any neighboring block states. The destination's
+stopped `Time` gives each remaining timer its new absolute deadline.
+An already-overlaid target, a wrong UUID or state, a non-full chunk, an
+unsupported region, or an existing output is a refusal. Each touched
+destination chunk must also have no additional Lootr block entities or
+occupied Lootr palette cells outside the verified targets. That includes a
+previously converted neighbor and a Lootr block state missing its entity.
+The check also reads retained terrain in the upgraded base. Extra Lootr
+block entities, already-ported claims, and orphaned Lootr blocks in
+unselected chunks or regions block the export, including terrain from
+other dimensions. It also checks the upgraded entity regions and any
+legacy inline entity lists that Horizon can load from terrain. An
+unsupported Lootr entity, including a passenger of an ordinary entity,
+refuses the overlay. Ordinary entities stay in place. This is not proof
+that arbitrary destinations match the source. Use the offline upgrade
+of the same stopped fixture.
+
+The overlay is not an installable save. It contains private claims. To check
+an unchanged stopped base without copying anything:
+
+```powershell
+cargo run --locked --manifest-path tools/save-preflight/Cargo.toml -- --verify-overlay-base "C:\Fixtures\FreshStoppedClone" "C:\Fixtures\NewOverlay"
+```
+
+The read-only check compares SHA-256 fingerprints of the clone's `level.dat`,
+upgraded generator file, Java Lootr sidecar tree, each affected original
+region, and each replacement region against `OVERLAY.txt`. It refuses incomplete manifests, extra or
+missing overlay files, and regions that already contain the replacement.
+This fingerprint-only command does not rescan retained terrain or entities.
+It is not a signature or a live save lock. Rebuild older overlays with a
+v1 or missing manifest. Version 3 also binds the referenced Horizon map files
+and allocation counter, when present. Version 4 additionally binds the exact
+26.3 generator file. Versions 2 and 3 remain readable for fingerprint checks
+using the fields they recorded, but must be rebuilt before materialization.
+Materialization checks the copied generator and map data before exposing a
+usable `level.dat`. A shared seed is not proof the worlds were copied from
+the same save. Use a stopped offline upgrade of the original fixture.
+
+For a **live disposable fixture only**, materialize the overlay and the same
+stopped upgrade in one new directory. Do not point this command at a real save.
+
+```powershell
+cargo run --locked --manifest-path tools/save-preflight/Cargo.toml -- --materialize-fixture "C:\Fixtures\OfflineUpgrade" "C:\Fixtures\NewOverlay" "C:\Fixtures\DisposableHorizonWorld"
+```
+
+This runs the fingerprint check, then writes independent files into a new
+directory outside both inputs. It copies vanilla and other unrelated files,
+uses only the verified region replacements, and omits the old Java
+`data/lootr` files, the `level.dat_old` fallback, and `session.lock` from the
+disposable result. The root level and lock names are reserved
+case-insensitively so an alias copied from Linux cannot become an active
+backup or lock on Windows. It checks the actual copied retained terrain
+again, including unselected slots in listed regions, so an unexpected holder
+in a region that was added after overlay publication cannot become a second
+container. It also checks the copied entity regions and legacy inline
+lists, including lists retained by older overlays. An unreadable retained
+region also refuses publication. For each replaced region, the materializer
+checks that original sectors and timestamps are unchanged and only existing
+chunk slots point to appended replacements. In each patched chunk, it
+compares ordinary block entities and all other terrain and metadata to the
+stopped base. Only converted Lootr holder records and their known barrel
+palette normalization may differ. A matching manifest hash alone does not
+validate those changes. It checks the copied level and
+replacements again, then publishes `level.dat` last so an interrupted
+copy has no level to open.
+The audit, fingerprint check and materializer refuse case variants of
+`data/lootr` and names with trailing periods or spaces that could resolve
+to it on Windows. A second, aliased directory beside the genuine sidecars
+cannot be copied into the disposable world.
+Neither input is written or deleted. An existing output, a mismatched base,
+or an already-patched base is refused. Keep all inputs stopped throughout.
+Stage, overlay and materialized-world outputs must also be outside any
+other world directory. A world with only `level.dat_old` still counts
+because Horizon lists it as recoverable.
+Install the pinned Lootr package before opening the generated world. Compare
+the owners' inventories, normal storage, timers, and restart behavior.
+If the required offline upgrade cannot preserve the source holders,
+the actual migration path remains blocked.
+
+## Scope and remaining migration work
+
+Supported diagnostic inputs are modern `newType` Java chest, trapped chest,
+barrel, and shulker records with 27 slots, in the three vanilla dimensions.
+The tool checks DataVersion 3955 on the world and relevant records and
+checks the Lootr key/bucket layout. A Minecraft DataVersion does not
+uniquely identify an installed Lootr release. The command follows claim
+files to their recorded locations, then walks saved Anvil chunks in the
+Overworld, Nether and End looking for Lootr block entity records without a
+verified match at their exact location. An unclaimed block with no file
+is reported for review, not assumed empty, since an orphaned or copied
+block can look similar. The three vanilla dimensions' separate entity regions
+are checked too. A saved Lootr minecart or item frame refuses the whole
+export even if it has no claim file or is a passenger of another entity.
+Ordinary vanilla entities do not block the audit. The entity report counts
+unsupported holders without printing their saved data. Preflight also walks
+Java's nested `dimensions/<namespace>/<path>/region` and `entities` directories.
+Any Lootr block entity or entity in a custom dimension blocks the whole export,
+even without a sidecar or if it shares coordinates and UUID with a verified
+Overworld chest. Ordinary custom-dimension storage is not itself a refusal.
+This is an audit, not permission to migrate custom-dimension claims. Linked
+custom-dimension directories are refused. In every audited dimension, packed
+section cells that contain a Lootr block must also have a Lootr block entity
+at that exact position. A used Lootr state without a matching record blocks
+both exports, while an unused palette entry does not place a block and does
+not cause refusal. Preflight prints the first orphaned position in an affected
+chunk, without printing claim IDs or items. Inline
+gzip, zlib, and uncompressed chunks are supported. A different chunk version,
+external chunk, unsupported compression, or broken sector map blocks the
+audit instead of letting it silently skip that region. The command does not
+classify team-owned UUIDs or establish that the destination can load
+every component or table. Block-state planning
+preserves facing and chest waterlogging. It refuses joined chest halves
+and leaves out the Java barrel's transient `open` value. On candidates
+with a public barrel-open animation, the installed host uses the closed
+default until a live viewer opens it. No block changes are applied by the
+preflight.
+
+Java can leave a zero-byte entity region behind when no entities were saved
+there. Preflight treats that file as empty, but refuses nonempty files with
+an incomplete header or invalid chunk records.
+
+The fixture writer does not resolve the proposed state or items in a live
+registry. Applying the full Java item data upgrades, handling unsupported
+containers or owner keys, verifying holder preservation on an actual
+Java-generated world beyond the narrow fixture below, and checking settings
+and timers in game are outstanding. [#4](https://github.com/allenplay7/lootr-horizon/issues/4)
+stays open until the full path and real game verification exist.
+
+## Disposable verification fixture
+
+The automated Rust test generates compressed Java-layout NBT and a small
+Anvil region, with two owners, a depleted claim, a damaged item, a negative
+seed, coordinates in a negative chunk, a future refresh, and an overdue
+decay. Additional tests check Java's padded palette packing, refusal of
+ordinary block states under stale Lootr records, invalid or unmatched
+timers, and a copied UUID in a separate dimension. Additional cases
+cover missing claim files, already-ported blocks, overlapping sectors,
+and unsupported chunks. The overlay fixture rereads the replacement
+region, checks due and future deadlines, and verifies both input
+worlds, the adjacent vanilla chest, and unrelated region bytes are
+unchanged. A barrel fixture also checks a two-owner region round-trip
+and covers growth from 16 to 17 palette entries without changing a
+neighbor that originally shared the target's state. These are
+synthetic saves, not a world exported by an actual Java game.
+
+To also run the **pinned Horizon source DataFixer** on a generated fixture,
+point the harness at a clean checkout of the Horizon revision in `tools/sdk.py`.
+The harness builds a temporary executable with the host's locked dependencies.
+It does not accept a save as input. The test checks a copied Java 3955 world
+after it is fixed to 5023, then builds the overlay and verifies an empty claim,
+a separate owner's damaged item, and an unchanged neighboring vanilla block.
+The original fixture and the upgraded region both remain unchanged by the
+overlay writer.
+
+```powershell
+python tools/check_pinned_upgrade.py "C:\Path\To\Pinned Horizon Source"
+```
+
+The offline executable reports whether Horizon's resource tables were
+available. Set `HORIZON_RESOURCES` to the pinned prepared resources directory,
+including `datafix-tables.json`, to repeat with Horizon's exported tables.
+These offline tests do not resolve all item types or load a world in the host.
+
+Current `main` defaults to the December Horizon revision
+`11cd4438f756aa5ed1fb90802dfde0cf7a9e38be`. To repeat a historical November
+result, explicitly pass `--horizon-revision 0b14f8acfd97fa2c750e42795249dcc981178ca4`
+and use the matching clean checkout and prepared resources. The selector
+chooses the exact DataFixer and its locked dependencies. It does not retarget
+the migration tool's source SDK. The export records the selected revision
+and is not proof of compatibility with another host.
+
+### Reproduce with an upstream Java save
+
+The opt-in GameTest generates a world with the published Java Lootr Fabric
+`1.11.38.127` build on Minecraft Java 1.21.1. This is a compatibility sample,
+not a build of the reference source revision `1.11.38.128` documented above.
+It uses Lootr's private-inventory API to create a depleted claim and a
+second claim with a damaged Efficiency IV pickaxe, a full 16-bucket stack,
+and an Efficiency III book. Both enchantment tooltips are hidden. An ordinary
+chest beside it holds two iron ingots. Java and Lootr write the save normally and stop before the
+Horizon DataFixer copies and upgrades it. The Rust test checks the signed
+seed, the exact private stacks, unchanged vanilla storage, and byte-for-byte
+preservation of both overlay inputs. It does not simulate real players
+opening menus or load the result into Horizon.
+
+Use a Java 21 JDK and a folder containing just these six fixture JARs.
+The harness checks their SHA-256 values before loading them. The Fabric
+bootstrap may fetch its loader dependencies on first use.
+
+| File | Source |
+| --- | --- |
+| `server.jar` | [Minecraft Java 1.21.1 server](https://piston-data.mojang.com/v1/objects/59353fb40c36d304f2035d51e7d6e6baa98dc05c/server.jar) |
+| `fabric-server.jar` | [Fabric loader 0.17.0 installer 1.1.0 launcher](https://meta.fabricmc.net/v2/versions/loader/1.21.1/0.17.0/1.1.0/server/jar), saved under this filename |
+| `lootr-fabric-1.21.1-1.11.38.127.jar` | [Published Lootr mod](https://modrinth.com/mod/lootr/version/nar56EsW) |
+| `cloth-config-15.0.140-fabric.jar` | [Cloth Config API](https://modrinth.com/mod/cloth-config/version/HpMb5wGb) |
+| `fabric-api-0.116.18+1.21.1.jar` | [Fabric API Maven artifact](https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/0.116.18%2B1.21.1/fabric-api-0.116.18%2B1.21.1.jar) |
+| `fabric-gametest-api-v1-2.0.5+1bb677a619.jar` | [Fabric GameTest API Maven artifact](https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-gametest-api-v1/2.0.5%2B1bb677a619/fabric-gametest-api-v1-2.0.5%2B1bb677a619.jar) |
+
+```powershell
+python tools/check_pinned_upgrade.py "C:\Path\To\Pinned Horizon Source" --java-fixture-inputs "C:\Fixtures\Java Fixture Jars"
+```
+
+The harness takes binaries and pinned source, not a save. It cleans up the
+generated world and its copies when it exits unless asked to retain the
+checked Horizon copy.
+
+The default GameTest writes a single Lootr chest. Run it again with
+`--fixture-container trapped-chest`, `--fixture-container barrel`, or
+`--fixture-container shulker` to exercise each of the other supported holders
+with the same two claims and neighboring vanilla chest. Each invocation
+generates one disposable world. The Rust check confirms that facing survives
+the upgrade, that the trapped chest stays waterlogged and single, and that the
+barrel keeps its facing without the Java-only `open` property. It also checks
+that the neighboring vanilla chest's state and contents are unchanged.
+
+Add `--fixture-table abandoned_mineshaft` to save a mineshaft table ID and
+eight more plain stacks through Java Lootr's inventory API. That case checks
+the source registry's default stack limits, and the overlay must preserve the
+following exact stacks in addition to the default three. The destination
+registry agrees on these limits. This tests saved items, not randomly rolled
+mineshaft loot or minecart conversion. This fixture also writes the plain
+Java title `Supply cache — Δ` through the real Lootr block entity. The
+overlay must preserve it exactly, including both non-ASCII characters.
+
+| Slot | Item | Count |
+| --- | --- | --- |
+| 10 | Activator rail | 64 |
+| 11 | Detector rail | 64 |
+| 12 | Glow berries | 64 |
+| 13 | Iron pickaxe named “Rail survey — Δ”, at damage 249 with Efficiency II and its enchantment tooltip hidden | 1 |
+| 14 | Lapis lazuli | 64 |
+| 15 | Powered rail | 64 |
+| 16 | Rail | 64 |
+| 17 | Torch | 64 |
+
+Use `--fixture-table desert_pyramid` to check the Dune armor trim smithing
+template, sand, and spider eye. Java Lootr saves 64 of each in slots 10–12
+of the stocked owner's inventory. The overlay must preserve those exact
+slots, the independent empty claim, the signed seed, and the two ingots
+in the ordinary chest. The fixture uses Java's private inventory API
+and checks the source stack limits. It does not generate a pyramid or
+test live loot rolls. Unsupported component patches and over-limit
+counts still refuse the entire export.
+
+Use `--fixture-table village/village_weaponsmith` for the supported plain
+weaponsmith stacks. The GameTest uses Java Lootr's private inventory API
+to save apples in slot 10, the four undamaged iron armor pieces in slots
+11–14 (boots, chestplate, helmet, leggings), oak saplings in slot 15,
+and obsidian in slot 16. Each armor stack contains one item. The other
+stacks contain 64 each. Apply the two-player withdrawal and restart
+checks below to all seven slots. The fixture does not generate a village
+or test loot rolls. Damaged, enchanted or otherwise unsupported iron
+armor components still refuse the export.
+
+Use `--fixture-table pillager_outpost --fixture-container barrel` to save
+arrows, a plain crossbow, dark oak logs, experience bottles, a plain goat
+horn, a Sentry armor trim smithing template, and tripwire hooks in slots
+10–16 (in that order). Slot 24 contains a second horn made using Java's
+vanilla instrument registry, explicitly set to Seek. Each horn and the
+crossbow contain one item. Each other slot contains 64. The offline
+check compares the exact slots, counts, and Seek reference. This does
+not generate an outpost or play a horn.
+
+Use `--fixture-dimension nether --fixture-table nether_bridge` for the
+Nether fortress table. The Java fixture saves one plain flint and steel,
+one undamaged golden chestplate and one undamaged golden sword in slots
+10–12. Slots 13 and 14 hold 64 Nether wart and 64 Rib armor trim
+smithing templates. The harness checks both owner claims and the
+adjacent ordinary chest in the Nether. It does not generate a fortress
+or test loot rolls. Damaged, enchanted or trimmed gear still refuses
+the entire export.
+
+Use `--fixture-table stronghold_library` to check books, paper, empty maps,
+ordinary compasses, and Eye armor trim smithing templates in slots 10–14
+respectively, with 64 in each slot. Empty maps do not bind or allocate world
+map data. Use `--fixture-table stronghold_corridor --fixture-container trapped-chest`
+to check 16 ender pearls in slot 10 and 64 Eye templates in slot 11.
+The Java fixture checks the registry's stack limits. The offline overlay
+checks both owners, the exact slot counts, the signed seed, and the ordinary
+chest. This saves a sample through Java Lootr rather than generating a
+stronghold or rolling its tables. Lodestone-tracking compasses, a map ID
+on an empty map, and stored enchantments on a plain book remain unsupported.
+
+Use `--fixture-table trial_chambers/corridor --fixture-container barrel` for the
+ten corridor stacks. The stocked owner has a damage-124 iron axe with hidden
+Sharpness IV, damage-88 and damage-109 stone tools, both 16-stack supplies
+(ender pearls and bamboo hanging signs), and the remaining plain materials.
+The pinned DataFixer check compares the converted tool components, and the
+overlay fixture checks the two claims, signed seed, and ordinary chest.
+In an installed disposable export, the depleted player must see none of these
+items. Withdraw the tools with the stocked player and check their exact damage
+and enchantment, then restart and check they are in that player's inventory
+once, with empty private slots and the ordinary chest unchanged. This is
+saved data from a corridor loot table, not a trial chamber generation or
+vault loot fixture.
+
+Use `--fixture-table trial_chambers/supply --fixture-container barrel` for the
+separate trial supply sample. In addition to the default three saved stacks,
+the stocked owner has eight Poison arrows and eight Slowness arrows in slots
+11–12, one Regeneration potion and one Strength potion in slots 20–21, a
+damage-77 stone pickaxe in slot 22, and one milk bucket in slot 23. The other
+sample slots contain the ordinary arrows, food, and building supplies from
+the Java table. The harness compares the exact stack types, counts and
+components against the offline upgraded source and checks both owner claims,
+the signed seed, and the ordinary chest. It does not test combat or vaults.
+
+For installed checks, withdraw the supplies only with the stocked owner.
+Verify the two arrow potion IDs remain separate, check the potion IDs and
+pickaxe damage in that player's inventory, then stop and restart. Neither
+owner should get the same claim again. An overstack, unknown potion or
+custom effect, color or other unrecognized patch still refuses the export.
+Do not split, reroll or flatten these saved stacks at migration time.
+
+Use `--fixture-table buried_treasure` to write the newly supported plain
+treasure stacks and the standard potion through the Lootr API. The fixture
+checks the same signed seed, isolated stocked and depleted claims, unchanged
+ordinary chest, and unchanged input saves. This checks saved data, not
+generation of a buried treasure chest or drinking a potion on Horizon.
+
+| Slot | Item | Count |
+| --- | --- | --- |
+| 10 | Cooked cod | 64 |
+| 11 | Cooked salmon | 64 |
+| 12 | Heart of the Sea | 64 |
+| 13 | Plain iron sword | 1 |
+| 14 | Plain leather chestplate | 1 |
+| 15 | Standard Potion of Water Breathing | 1 |
+| 16 | Prismarine crystals | 64 |
+| 17 | TNT | 64 |
+
+Use `--fixture-table shipwreck_supply --fixture-container barrel` to save
+eight ordinary supply stacks, one suspicious stew, and four enchanted
+leather pieces through upstream Java Lootr's inventory API. The stocked
+claim has the following additional slots. The separate depleted claim,
+signed seed, barrel facing and
+ordinary chest's two iron ingots must also survive. This fixture does not
+generate a shipwreck or migrate an exploration map.
+
+| Slot | Item | Count |
+| --- | --- | --- |
+| 10 | Bamboo | 64 |
+| 11 | Carrot | 64 |
+| 12 | Coast armor trim smithing template | 64 |
+| 13 | Moss block | 64 |
+| 14 | Paper | 64 |
+| 15 | Poisonous potato | 64 |
+| 16 | Potato | 64 |
+| 17 | Pumpkin | 64 |
+| 18 | Suspicious stew with Poison for 240 ticks | 1 |
+| 19 | Leather helmet with Aqua Affinity I | 1 |
+| 20 | Leather chestplate with Thorns III and its enchantments hidden | 1 |
+| 21 | Leather leggings with Projectile Protection IV | 1 |
+| 22 | Leather boots with Feather Falling IV | 1 |
+
+Use `--fixture-table underwater_ruin_big` or
+`--fixture-table underwater_ruin_small` to write these extra stacks via
+Java Lootr's private inventory API. This tests the saved table ID and item
+components, not structure generation or fishing behavior.
+
+| Slot | Large ruin | Small ruin |
+| --- | --- | --- |
+| 10 | 64 gold nuggets | One plain stone axe |
+| 11 | One plain golden helmet | One plain golden helmet |
+| 12 | One fishing rod with Luck of the Sea III, enchantment tooltip hidden | One fishing rod with Lure II, enchantment tooltip visible |
+
+Add `--fixture-filled-map` to create one plain filled map with the Java
+server's real map allocation and persistence API. Lootr stores it in slot
+26 of the stocked owner's private claim. The fixture writes one known
+test pixel and requires the pinned upgrade and overlay to keep its ID,
+pixel data and last-allocated ID. The optional `filled_map_slot` manifest
+field identifies the seeded slot. Use `--fixture-treasure-map` instead to include the Red X and translated
+buried-treasure name that Java adds to a shipwreck or ocean-ruin map. The
+Java fixture saves the decoration through the vanilla map API. The pinned
+offline tests require both the new item ID and the original target and
+pixels. This is not the Java `custom-map` operator job or a test of
+structure location and generation.
+
+### Generate a Nether or End fixture
+
+Add `--fixture-dimension nether` or `--fixture-dimension end` to the
+Java GameTest command. Java places the Lootr container and the ordinary
+chest in that dimension at negative-X, positive-Z coordinates, and writes
+the two owner records through the same Lootr API. The harness checks the
+dimension recorded by Java itself and the original `DIM-1/region` or
+`DIM1/region` address before verifying the rewritten 26.3 region. Other
+dimension files must remain intact. `--fixture-timers` works in these
+variants because Horizon's pinned host uses the shared world game time
+for every dimension. The filled-map and entity-refusal fixtures still
+require the Overworld.
+
+### Hand the checked fixture to two Horizon players
+
+Use `--export-fixture` with a **new** directory to retain the checked
+`test-world` and its `fixture.json` manifest. This is a third copy: it is not
+the Java source, not the offline upgrade input, and has never been opened
+in Horizon. The harness refuses to reuse an existing export directory.
+The export omits the stale Java `level.dat_old`, its session lock, and the
+old Java claim files under `data/lootr`. The checked region contains the
+Horizon claims. The harness does not remove anything from either input.
+
+```powershell
+python tools/check_pinned_upgrade.py "C:\Path\To\Pinned Horizon Source" --java-fixture-inputs "C:\Fixtures\Java Fixture Jars" --export-fixture "C:\Fixtures\Lootr Migration LAN"
+```
+
+By default the two seeded claims use the offline UUIDs of `LootrFixtureA`
+(depleted) and `LootrFixtureB` (pickaxe). These names only match when the
+test server assigns offline identities. For an authenticated or LAN run,
+append `--fixture-owners <depleted-uuid> <pickaxe-uuid>` with the two UUIDs
+that the test host actually assigns. The GameTest writes those identities
+through upstream Lootr; the exporter does not reassign claims after the
+save. Use a local isolated test instance for offline play.
+
+Use a fresh Horizon instance and install Lootr before importing a copy of
+`test-world`. Match the host to `horizon_revision` from `fixture.json`.
+For the November revision use the gameplay format in
+[Lootr v0.4.3](https://github.com/allenplay7/lootr-horizon/releases/tag/v0.4.3).
+For the December revision use a matching candidate from the
+[December gameplay draft](https://github.com/allenplay7/lootr-horizon/pull/44).
+Do not use the old native package on the December host. Start with refresh
+and decay disabled. Read
+`dimension`, `lootr_container`, `lootr_kind`, `loot_table`, `vanilla_chest`,
+and the assigned owners from `fixture.json`. Bring both players to the
+recorded dimension before teleporting nearby. In the Nether or End, use
+a disposable creative profile to make a safe standing area without
+changing the two fixture blocks, then run the withdrawal checks in
+Survival. Older exports without a dimension field were Overworld
+fixtures. The steps below use the default chest. For a different kind, repeat
+the same menu and restart checks on a fresh export of that container. If
+`loot_table` is `minecraft:chests/abandoned_mineshaft`, apply each stocked
+inventory check to the eight extra slots above as well. Check the iron
+pickaxe’s exact name, damage, Efficiency II and hidden enchantment tooltip both in
+the private menu and in its owner’s inventory after withdrawal and restart.
+Check the exact `Supply cache — Δ` menu title for both owners before and
+after restarting, including when their private menus are empty.
+
+1. Open the migrated chest as each owner. The depleted owner sees an empty
+   menu. The other owner sees one diamond pickaxe with damage 37 and
+   Efficiency IV in slot 7, 16 empty buckets in slot 8, and one Efficiency
+   III book in slot 9. Both enchantment tooltips are hidden. Leave all the
+   private stacks in place for the first restart. The ordinary chest is
+   shared and contains two iron ingots in slot 3.
+2. Save and restart. Reopen both menus with the same identities and check
+   that the empty menu and the stocked menu remain separate. Move all private
+   stacks into their owner's inventory and check that the other player's menu stays
+   empty. Move one iron ingot as one player and verify that the other sees
+   the remaining shared ingot.
+3. Save and restart again. Both Lootr menus stay empty even after reopening.
+   The stocked player's inventory has one diamond pickaxe, 16 buckets, and one
+   enchanted book, plus the exact extra stacks for the chosen fixture table.
+   The ordinary chest still contains its one remaining iron ingot.
+
+For the shipwreck supply variant, check all four armor enchantments,
+including the chestplate's hidden tooltip, before and after restarting.
+After both players' private menus have been checked empty, have the
+stocked owner equip each piece once and check that the owner has exactly
+one of each and that none appears in the other player's inventory.
+Check the exact stew component
+`minecraft:suspicious_stew_effects` on the private slot before and after the
+first restart, then in the stocked player's inventory after the second
+restart. Its entry is `id:"minecraft:poison",duration:240`. After both private
+menus have been checked empty, consume the stew once in Survival. It must
+apply Poison only to the eater and leave exactly one bowl in their
+inventory. The other player's inventory, the barrel's claims and the
+ordinary chest must not change. Reopen as both players and count any loose
+items to rule out a refill or spill.
+
+For an ocean ruin variant, check that only the stocked owner sees the three
+extra slots. Read the exact enchantment level and tooltip setting on the
+private slot before and after the first restart and on the owner's
+withdrawn rod after the second restart. Both players' menus must stay empty
+after withdrawal and neither player should pick up an extra loose item or
+rod. The other player must still see the same one remaining shared ingot
+in the ordinary chest.
+
+For a Nether fortress export, check that the stocked owner alone sees
+the five extra slots before and after restart. After withdrawal and a
+second restart, require exactly one of each piece of gear and exactly
+64 of each stackable item in that player's inventory. Both claims
+must stay empty on reopen, with no loose items or change to the
+neighboring ordinary chest beyond the intentional shared withdrawal.
+
+For a stronghold export, repeat the same withdrawal and restart checks for
+each extra slot. The empty map must remain a `minecraft:map`, not a filled
+map, and the compass must remain unbound. Do not use either item or throw a
+pearl during the inventory-count check. The other owner must never see the
+extra slots. Record counts before and after the second restart, and verify
+that neither private claim refills and no loose item appears.
+
+For a pillager outpost export, check that the stocked owner alone sees
+slots 10–16 and 24. Confirm slot 14 has no instrument override and slot
+24 has `minecraft:seek_goat_horn` before and after the first restart.
+After withdrawal and the second restart, the stocked owner should have
+exactly two horns, one plain crossbow, and the five specified 64-item
+stacks. In Survival, play the two horns and confirm they produce the
+default Ponder and the distinct Seek sound. Count loose items and
+check that the depleted claim and ordinary chest remain unchanged.
+
+For a filled-map export, also check slot 26 on the stocked owner's menu
+before and after the first restart. The depleted owner must never see it. For the
+treasure variant also check the built-in buried-treasure name and that the
+whole Red X renders at the expected position before and after each restart.
+Have the stocked owner take and hold the map, compare its ID and saved
+pixels, and repeat after the second restart. Both private menus must stay
+empty after withdrawal and no loose map should appear. In a separate
+disposable copy, create one ordinary new map after the restart. Its ID
+must differ and the migrated map must still show its original data.
+
+The export and these expected results do not substitute for running those
+checks on two installed Horizon clients.
+
+### December Linux server verification of the barrel export
+
+For the run on December 8, 2026, combine the December revision selector
+with `--fixture-container barrel --fixture-table abandoned_mineshaft` and
+`--export-fixture`. The exact Horizon DataFixer reported 3955 → 5023 with
+prepared resource tables. The disposable world came from the published
+Java Lootr 1.11.38.127 GameTest, not a handcrafted region or a real save.
+
+The signed December Linux dedicated server and two real headless Horizon
+clients loaded the same unpublished v0.4.4 WebAssembly package from
+[draft #44](https://github.com/allenplay7/lootr-horizon/pull/44) at
+`b2241e0aee48c8055cfe3e019aa447e054228d43`. Its SHA-256 was
+`cf30a70d5b350e8e431ec590919439a1f95b3276ea6be7a1ab707aed66851dfe`.
+The two offline client UUIDs matched the exported owners. Both opened the
+migrated barrel before and after a real server restart on the same copy.
+The barrel started closed, opened with viewers, and closed again on both
+processes. Stopped region inspection found the empty claim and all 11
+stocked slots unchanged, including the damage and hidden enchantments.
+The signed seed, literal title, and adjacent ordinary chest with two
+ingots were unchanged. Neither owner gained a pickaxe or buckets from
+reopening, and no nearby loose item entities were saved.
+
+This checks live registry decoding, two-owner separation at the server,
+barrel state, and restart. The headless clients did not verify rendered
+slots, tooltips, or private withdrawals. The Windows native run, full
+withdrawal and second restart, and other world variants remain separate
+checks.
+
+The first-open history statistic below was checked only on the earlier
+candidate that included that statistic. Current `main` instead awards
+the per-type criterion when the owner's private menu opens. It does not
+offer the older candidate's first-open statistic, so this is historical
+evidence for the saved history flags, not a current statistics claim.
+
+To repeat the historical statistic check with that earlier candidate,
+create a separate untimed export. Its manifest names two controls. Java
+Lootr recorded a prior open for `LootrHistory` and refreshed the claim
+before saving. That profile should get a normal private roll without
+first-open statistic credit. Java recorded `LootrVisual` only in the
+visual-openers list, so the candidate should give that profile first-open
+statistic credit once. Neither should get the other owner's stock. Repeat
+on the same copy after fully restarting the host.
+
+This server-side portion also passed on a separate untimed December
+barrel export. Use `--fixture-container barrel` with
+`--fixture-table abandoned_mineshaft` and omit `--fixture-timers` for
+this variant. On the signed Linux host, both profiles generated different
+seven-slot mineshaft rolls in their own records. Both records were
+identical on the second boot after reopening. After each clean stop, the
+players' `players/stats/<uuid>.json` files showed `lootr:looted_stat`
+absent for `LootrHistory` and `1` for `LootrVisual` under
+`stats.minecraft:custom`. Neither profile gained an inventory item on
+open. The two originally migrated claims and the ordinary chest stayed
+unchanged, and neither boot produced a nearby item entity. This checks
+the first-open statistic and saved claims, not toasts or withdrawals.
+
+Regenerate a history fixture if its manifest names `LootrFixtureHistory`
+or `LootrFixtureVisual`. Those names exceed Horizon's 16-character login
+limit. Renaming the old clients would produce the wrong offline UUIDs.
+
+### Verify refusal of a real unclaimed Lootr entity
+
+Run the Java fixture command with `--fixture-entity-refusal` in place of
+`--export-fixture`. The pinned Java Lootr mod saves a real Lootr chest minecart
+alongside the normally migratable chest, without ever creating a minecart
+claim. The expected result is one matched chest and one unsupported entity.
+The harness checks that neither a staging bundle nor an overlay was written
+and that the Java fixture is byte-for-byte unchanged. It then moves the saved
+entity region and copies the saved block region into nested custom-dimension
+locations in a scratch copy. Neither holder may bypass either export there.
+The test uses actual Java-written Anvil bytes, without asserting that Horizon
+can open or migrate that custom dimension. It also upgrades two temporary
+copies of the Java data, one with just the ordinary chest minecart and one
+with both minecarts. The ordinary cart and its two iron ingots are copied
+unchanged. After replacing only the upgraded entity region with the mixed
+copy, the original overlay checksums still match, but both the overlay
+writer and fixture materializer refuse the retained Lootr cart. This
+mode does not migrate minecarts or item frames, which remain tracked
+in [#2](https://github.com/allenplay7/lootr-horizon/issues/2) and
+[#13](https://github.com/allenplay7/lootr-horizon/issues/13).
+
+In the normal migration test, the supported export is also used as a control
+for missing block entities. In a separate scratch copy the test writes one
+extra nested region containing the original Java chunk's packed states but
+omits its block-entity list. The otherwise identical copy must refuse both
+outputs even though the real Overworld claim still matches. The test checks
+the exact orphaned location and that no input bytes changed.
+
+The normal GameTest also checks a separate copy of the authentic two-owner
+sidecar with one unsupported owner field added, then repeats with an
+extension at the container’s claim metadata level instead. Both the Java
+and upgraded copies carry identical sidecars, so the schema check must
+refuse before either export. The unmodified fixture still migrates, and none
+of the input copies is changed by either test.
+
+### Optional upstream timer fixture
+
+Add `--fixture-timers` to the GameTest command to have upstream Java Lootr
+write a refresh 1,200 ticks in the future and a decay due at its current
+Overworld game time. The default fixture still has no timers. The Rust check
+reads the actual Java bucket files, confirms the records match the holder,
+then checks the exact remaining refresh ticks and due decay against the
+stopped Horizon clock. It still verifies both private inventories and the
+ordinary chest. A timed export records `destination_game_time`, `refresh_at`
+and `decay_at` in the `timers` field of `fixture.json`. These are absolute
+ticks checked from the final materialized region and its `level.dat`, not
+estimates from a live client. An untimed export has `timers: null`.
+
+To check the deadlines in an installed host, start from two separate copies
+of the **stopped** timed export, with the same two fixture identities. Set
+the world-specific Lootr settings before either copy is opened. Use
+`/time query gametime` and compare the refresh copy's
+`/data get block <pos> lootr_refresh_at` with the recorded deadline before
+any open. Do not schedule a replacement timer. For a deterministic pickup
+check, a test data pack can replace `minecraft:chests/simple_dungeon` with a
+single emerald in each disposable copy. The old saved stacks must still be
+present before refresh and must never reappear as the new reward.
+
+1. With refresh enabled and decay disabled, record the migrated refresh
+   deadline. Before it is due, the depleted claim stays empty and the other
+   owner still sees their saved items. Wait to the existing deadline without
+   rescheduling it. Both owners can then roll a new private claim once.
+   The previous stocked items must not appear in anybody else's claim or
+   as drops. Save, restart, and check that each newly depleted claim stays
+   empty before the next refresh deadline.
+2. With decay enabled and refresh disabled, load the chest's chunk and let
+   it tick. The saved decay is already due, so the chest should disappear
+   without spilling either player's items. Save and restart. The chest must
+   remain absent and the neighboring vanilla chest still contains both
+   iron ingots.
+
+The Rust exporter validates the stopped checkpoint but cannot prove that
+Horizon applied it. Record the actual host tick, both distinct owners'
+inventories, and the state of ordinary storage before and after restarting.
+
+### Remaining live validation
+
+For live validation, create a fresh 1.21.1 world with upstream Lootr at the
+reference revision. Open a table-backed Lootr chest with two distinct players,
+deplete one claim and leave a distinguishable stack in the other, then
+save and stop. Run the preflight against a separate closed copy and compare
+the count summary, seed and remaining timer ticks to the original. Compute a
+future deadline relative to the stopped world's Overworld game time, and
+confirm that an overdue timer is reported as zero. Include an ordinary chest,
+an unopened Lootr chest without a claim file and a custom
+reference-inventory chest to exercise the scope boundaries.
+After verifying that a stopped offline upgrade preserves those actual Java
+holders, apply the region overlay only to its disposable clone. Check
+both players' inventories, ordinary vanilla behavior, restart persistence
+and no new item on reopening a depleted claim.

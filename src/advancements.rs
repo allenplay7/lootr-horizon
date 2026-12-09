@@ -4,6 +4,39 @@ use crate::{
 };
 use std::sync::Arc;
 
+const DEFINITIONS: [(&str, &[u8]); 5] = [
+    (
+        "advancement/lootr:root",
+        include_bytes!("../data/lootr/advancement/root.json"),
+    ),
+    (
+        "advancement/lootr:1chest",
+        include_bytes!("../data/lootr/advancement/1chest.json"),
+    ),
+    (
+        "advancement/lootr:trapped_chest",
+        include_bytes!("../data/lootr/advancement/trapped_chest.json"),
+    ),
+    (
+        "advancement/lootr:1barrel",
+        include_bytes!("../data/lootr/advancement/1barrel.json"),
+    ),
+    (
+        "advancement/lootr:1shulker",
+        include_bytes!("../data/lootr/advancement/1shulker.json"),
+    ),
+];
+
+/// Supply the definitions when the host opens or reloads a saved world.
+/// A world datapack can still override its own copy via Horizon's stack.
+pub(crate) fn contribute(event: &mut crate::api::DataPackFilesEvent<'_>) {
+    event.files.extend(
+        DEFINITIONS
+            .iter()
+            .map(|(key, bytes)| (key.to_string(), bytes.to_vec())),
+    );
+}
+
 fn opened_trigger(block: &str) -> Option<Identifier> {
     let id = match block {
         CHEST => "lootr:chest_opened",
@@ -64,8 +97,17 @@ mod tests {
     #[test]
     fn shipped_advancements_use_private_feedback_and_the_same_triggers_as_rust() {
         use serde_json::Value;
-        let root: Value =
-            serde_json::from_str(include_str!("../data/lootr/advancement/root.json")).unwrap();
+        let mut files = Vec::new();
+        contribute(&mut crate::api::DataPackFilesEvent { files: &mut files });
+        let mut files: std::collections::HashMap<_, _> = files.into_iter().collect();
+        assert_eq!(files.len(), 5);
+        let mut definition = |id: &str| {
+            serde_json::from_slice::<Value>(
+                &files.remove(&format!("advancement/lootr:{id}")).unwrap(),
+            )
+            .unwrap()
+        };
+        let root = definition("root");
         let lang: Value =
             serde_json::from_str(include_str!("../assets/lootr/lang/en_us.json")).unwrap();
         let check_display = |json: &Value, toast| {
@@ -84,22 +126,13 @@ mod tests {
         let criteria = root["criteria"].as_object().unwrap();
         assert_eq!(alternatives.len(), 4);
         assert_eq!(criteria.len(), 4);
-        for (block, file) in [
-            (CHEST, include_str!("../data/lootr/advancement/1chest.json")),
-            (
-                TRAPPED_CHEST,
-                include_str!("../data/lootr/advancement/trapped_chest.json"),
-            ),
-            (
-                BARREL,
-                include_str!("../data/lootr/advancement/1barrel.json"),
-            ),
-            (
-                SHULKER,
-                include_str!("../data/lootr/advancement/1shulker.json"),
-            ),
+        for (block, id) in [
+            (CHEST, "1chest"),
+            (TRAPPED_CHEST, "trapped_chest"),
+            (BARREL, "1barrel"),
+            (SHULKER, "1shulker"),
         ] {
-            let json: Value = serde_json::from_str(file).unwrap();
+            let json = definition(id);
             check_display(&json, true);
             assert_eq!(json["parent"], "lootr:root");
             let trigger = opened_trigger(block).unwrap();

@@ -482,6 +482,10 @@ impl Hooks for Lootr {
         );
     }
 
+    fn data_pack_files(&self, _: &mut dyn ServerHost, event: &mut api::DataPackFilesEvent<'_>) {
+        advancements::contribute(event);
+    }
+
     fn register_commands(
         &self,
         _: &mut dyn ServerHost,

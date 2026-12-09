@@ -1,8 +1,17 @@
 #![forbid(unsafe_code)]
 
 use mod_api as api;
+use std::sync::{
+    Mutex,
+    atomic::{AtomicBool, Ordering::Relaxed},
+};
 
 const TARGET_TAG: &str = "lootr_vehicle_probe";
+const OVERWORLD: &str = "minecraft:overworld";
+const FILL_TABLE: &str = "lootr_qa:chests/sample";
+const FILL_MARKER: [i32; 3] = [0, 100, 0];
+const RECEIPTS: &str = "lootr-vehicle-fill-receipts";
+const MAX_RECEIPTS: usize = 16;
 const BOAT_WOODS: &[&str] = &[
     "acacia", "birch", "cherry", "dark_oak", "jungle", "mangrove", "oak", "pale_oak", "spruce",
 ];
@@ -54,11 +63,125 @@ fn eligible(enabled: bool, hand: api::Hand, kind: &str) -> bool {
     enabled && hand == api::Hand::Main && target_kind(kind)
 }
 
+fn fill_site(
+    dimension: &str,
+    table: &str,
+    entity: Option<u32>,
+    origin: [f64; 3],
+) -> Option<&'static str> {
+    if dimension != OVERWORLD
+        || table != FILL_TABLE
+        || entity.is_none()
+        || !(0.0..8.0).contains(&origin[2])
+    {
+        return None;
+    }
+    match origin[0] {
+        x if (2.0..4.0).contains(&x) && (99.0..102.0).contains(&origin[1]) => Some("tick"),
+        x if (5.0..7.0).contains(&x) && origin[1] < -128.0 => Some("void"),
+        x if (8.0..10.0).contains(&x) && (99.0..102.0).contains(&origin[1]) => Some("access"),
+        _ => None,
+    }
+}
+
 #[derive(Default)]
-struct VehicleProbe;
+struct VehicleProbe {
+    observe_fills: AtomicBool,
+    fills: Mutex<Vec<String>>,
+}
 
 #[api::horizon_mod]
 impl api::Hooks for VehicleProbe {
+    fn chunk_load(&self, host: &mut dyn api::ServerHost, event: &mut api::ChunkLoadEvent<'_>) {
+        if event.dimension == OVERWORLD && event.chunk == [0, 0] && host.game_tests_enabled() {
+            self.observe_fills.store(true, Relaxed);
+        }
+    }
+
+    fn server_stopped(&self, _: &mut dyn api::ServerHost, _: &mut api::ServerStoppedEvent) {
+        self.observe_fills.store(false, Relaxed);
+        self.fills.lock().unwrap().clear();
+    }
+
+    fn register_commands(
+        &self,
+        _: &mut dyn api::ServerHost,
+        event: &mut api::RegisterCommandsEvent<'_>,
+    ) {
+        event.commands.push(api::Command::op(RECEIPTS, 2));
+    }
+
+    fn run_mod_command(
+        &self,
+        host: &mut dyn api::ServerHost,
+        event: &mut api::RunModCommandEvent<'_>,
+    ) -> api::Flow {
+        if event.command.literals != [RECEIPTS] {
+            return api::Flow::Continue;
+        }
+        if event.source.permission().level() < 2
+            || !host.game_tests_enabled()
+            || host
+                .level(OVERWORLD)
+                .and_then(|level| level.block(host, FILL_MARKER))
+                .is_none_or(|block| block.id(host).as_str() != "minecraft:lime_wool")
+        {
+            let _ = host.commands().feedback(api::Text::literal(
+                "Lootr vehicle fill fixture is unavailable.",
+            ));
+            return api::Flow::Cancel;
+        }
+        let fills = self.fills.lock().unwrap().clone();
+        let _ = host.commands().feedback(api::Text::literal(format!(
+            "Lootr vehicle fills armed={} count={}",
+            self.observe_fills.load(Relaxed),
+            fills.len()
+        )));
+        for fill in fills {
+            let _ = host.commands().feedback(api::Text::literal(fill));
+        }
+        api::Flow::Cancel
+    }
+
+    fn container_loot_filled(
+        &self,
+        level: &dyn api::LevelHost,
+        event: &mut api::ContainerLootFilledEvent<'_>,
+    ) {
+        let context = &event.context;
+        let Some(site) = fill_site(
+            context.dimension,
+            context.table,
+            context.entity,
+            context.origin,
+        ) else {
+            return;
+        };
+        if !self.observe_fills.load(Relaxed)
+            || context.block.is_some()
+            || level
+                .block_state(FILL_MARKER)
+                .and_then(|state| level.state_block(state))
+                != Some("minecraft:lime_wool")
+        {
+            return;
+        }
+        let count = match event.drops.as_slice() {
+            [one] => one.count(),
+            _ => 0,
+        };
+        // Guest stdio can be suppressed. Keep a bounded process-local witness
+        // for the operator command, with no IDs and no persisted state.
+        let mut fills = self.fills.lock().unwrap();
+        if fills.len() < MAX_RECEIPTS {
+            fills.push(format!(
+                "Lootr vehicle fill site={site} opener={} single_count={count}",
+                context.opener.is_some()
+            ));
+        }
+        // Keep the host's list exactly as rolled. No item or identity is logged.
+    }
+
     fn entity_interact(
         &self,
         side: api::HostSide<'_>,
@@ -95,6 +218,34 @@ impl api::Hooks for VehicleProbe {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fill_observer_accepts_only_the_three_reserved_vehicle_sites() {
+        for (pos, site) in [
+            ([2.5, 100.0, 2.0], "tick"),
+            ([5.5, -129.0, 2.0], "void"),
+            ([8.5, 100.0, 2.0], "access"),
+        ] {
+            assert_eq!(fill_site(OVERWORLD, FILL_TABLE, Some(1), pos), Some(site));
+            assert_eq!(fill_site(OVERWORLD, FILL_TABLE, None, pos), None);
+            assert_eq!(
+                fill_site("minecraft:the_nether", FILL_TABLE, Some(1), pos),
+                None
+            );
+            assert_eq!(
+                fill_site(OVERWORLD, "minecraft:chests/simple_dungeon", Some(1), pos),
+                None
+            );
+        }
+        for pos in [
+            [2.5, 98.0, 2.0],
+            [5.5, -128.0, 2.0],
+            [8.5, 100.0, 8.0],
+            [f64::NAN, 100.0, 2.0],
+        ] {
+            assert_eq!(fill_site(OVERWORLD, FILL_TABLE, Some(1), pos), None);
+        }
+    }
 
     #[test]
     fn marker_codec_is_strict_and_round_trips() {

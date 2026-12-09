@@ -5,6 +5,7 @@ use api::{
     RunModCommandEvent, STORAGE, ServerHost, StoragePage, Text,
 };
 
+mod loot_adapter;
 mod packets;
 mod rollback;
 use mod_api as api;
@@ -167,7 +168,7 @@ fn probe_exports(
 }
 
 #[derive(Default)]
-struct Fixture(packets::Shared);
+struct Fixture(packets::Shared, loot_adapter::Adapter);
 
 fn remote_level(host: &dyn ClientHost) -> Option<LevelRef> {
     let session = host.client_session().client_server()?;
@@ -205,9 +206,34 @@ impl Hooks for Fixture {
         packets::register(registrar, &self.0);
     }
 
+    fn loot_table_load(
+        &self,
+        _: &dyn api::DataLoadContext,
+        event: &mut api::LootTableLoadEvent<'_>,
+    ) {
+        self.1.load(event);
+    }
+
+    fn loot_condition(&self, event: &mut api::LootConditionEvent<'_>) {
+        self.1.condition(event);
+    }
+
+    fn loot_function(&self, event: &mut api::LootFunctionEvent<'_>) {
+        self.1.function(event);
+    }
+
+    fn container_loot_filled(
+        &self,
+        _: &dyn api::LevelHost,
+        event: &mut api::ContainerLootFilledEvent<'_>,
+    ) {
+        self.1.filled(event);
+    }
+
     fn register_commands(&self, _: &mut dyn ServerHost, event: &mut RegisterCommandsEvent<'_>) {
         event.commands.extend([
             Command::op("lootr-storage-probe <pos:block_pos>", 2),
+            Command::op(loot_adapter::COMMAND, 2),
             Command::op("lootr-storage-rollback <pos:block_pos>", 2),
             Command::op("lootr-packet-pulse <pos:block_pos>", 2),
         ]);
@@ -274,6 +300,14 @@ impl Hooks for Fixture {
         host: &mut dyn ServerHost,
         event: &mut RunModCommandEvent<'_>,
     ) -> Flow {
+        if event.command.literals == [loot_adapter::COMMAND] {
+            let report = match require_access(event.source.permission().level(), false, || false) {
+                Ok(()) => self.1.report(),
+                Err(reason) => format!("FAIL: {reason}"),
+            };
+            let _ = host.commands().feedback(Text::literal(report));
+            return Flow::Cancel;
+        }
         let pulse = event.command.literals == ["lootr-packet-pulse"];
         let rollback = event.command.literals == ["lootr-storage-rollback"];
         if !pulse && !rollback && event.command.literals != ["lootr-storage-probe"] {

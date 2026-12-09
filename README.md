@@ -69,6 +69,8 @@ power_comparators = true
 
 An enabled timer starts when the container is opened and saves its deadline with the container. Loaded Lootr block entities check their deadlines each server tick; an unloaded one catches up when its chunk loads. Refresh clears the container's old personal inventories so everyone can roll again and closes any open loot menus. Its next deadline starts on the next open. Decay removes the container without dropping its private loot and takes precedence if both timers expire. Changing a duration applies to subsequently scheduled deadlines. A value of zero disables its timer.
 
+By default, both automatic timers are global. To restrict one, set `refresh_all` or `decay_all` to `false` and use that timer's `_dimensions`, `_loot_tables` and `_modids` lists. A match in any one list is enough. Dimension and table lists take complete namespaced IDs. The mod-ID list matches the saved loot table's namespace. With all three lists empty and `_all = false`, that timer does not start automatically. Narrowing the lists does not cancel an existing deadline or prevent an explicit operator schedule. [Disposable timer selection check](docs/QA-SCHEDULED-COMMANDS.md#restrict-new-automatic-deadlines).
+
 Set `power_comparators = false` to make converted-container comparators output 0. When Horizon reloads the setting, converted containers notify nearby comparators on their next block-entity tick. Containers outside ticking range catch up when they resume ticking.
 
 ## Conversion filters

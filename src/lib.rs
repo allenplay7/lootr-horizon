@@ -231,7 +231,7 @@ impl api::BlockEntityPart for TimerPart {
         };
         let settings = self.settings.lock().unwrap().clone();
         let power_changed = settings.sync_comparator_power(&mut event.entity.nbt);
-        let visit = settings.visit(host, &mut event.entity.nbt, now, false);
+        let visit = settings.visit(host, &mut event.entity.nbt, now, None);
         let appearance_changed = !matches!(visit, Visit::Decayed)
             && self
                 .appearance
@@ -1160,7 +1160,12 @@ fn active_data(
 ) -> Result<Option<(api::Compound, bool)>, ()> {
     let mut data = container.entity.data(host).ok_or(())?;
     let now = container.level.game_time(host).ok_or(())?;
-    match settings.visit(host, &mut data, now, opening) {
+    match settings.visit(
+        host,
+        &mut data,
+        now,
+        opening.then_some(container.level.dimension_id()),
+    ) {
         Visit::Decayed => container
             .level
             .remove_block(host, container.pos, false)

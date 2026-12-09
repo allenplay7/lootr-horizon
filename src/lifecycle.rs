@@ -7,6 +7,15 @@ pub const DEFAULT_CONFIG: &str = "# Durations in server ticks. Zero disables the
 # A timer starts when the container is first opened.
 refresh_ticks = 0
 decay_ticks = 0
+# Restrict new automatic deadlines by setting that timer's all switch to false.
+refresh_all = true
+refresh_dimensions =
+refresh_loot_tables =
+refresh_modids =
+decay_all = true
+decay_dimensions =
+decay_loot_tables =
+decay_modids =
 # Upstream Lootr powers a comparator on a private container by default.
 power_comparators = true
 # Comma-separated namespaced IDs or namespace names. Empty means no restriction.
@@ -35,6 +44,51 @@ pub struct Settings {
     conversion_enabled: bool,
     convert_on_chunk_load: bool,
     conversion: Arc<ConversionPolicy>,
+    refresh_scope: Arc<TimerScope>,
+    decay_scope: Arc<TimerScope>,
+}
+
+#[derive(Clone)]
+struct TimerScope {
+    all: bool,
+    dimensions: HashSet<String>,
+    tables: HashSet<String>,
+    namespaces: HashSet<String>,
+}
+
+impl Default for TimerScope {
+    fn default() -> Self {
+        Self {
+            all: true,
+            dimensions: HashSet::new(),
+            tables: HashSet::new(),
+            namespaces: HashSet::new(),
+        }
+    }
+}
+
+impl TimerScope {
+    fn parse_field(&mut self, key: &str, value: &str) -> Option<()> {
+        match key {
+            "all" => self.all = value.parse().ok()?,
+            "dimensions" => self.dimensions = parse_list(value, false)?,
+            "loot_tables" => self.tables = parse_list(value, false)?,
+            "modids" => self.namespaces = parse_list(value, true)?,
+            _ => return None,
+        }
+        Some(())
+    }
+
+    fn allows(&self, dimension: &str, data: &Compound) -> bool {
+        self.all
+            || self.dimensions.contains(dimension)
+            || crate::storage::table(data, crate::storage::TABLE).is_some_and(|table| {
+                self.tables.contains(&table)
+                    || table
+                        .split_once(':')
+                        .is_some_and(|(namespace, _)| self.namespaces.contains(namespace))
+            })
+    }
 }
 
 #[derive(Clone, Default)]
@@ -57,6 +111,8 @@ impl Default for Settings {
             conversion_enabled: true,
             convert_on_chunk_load: true,
             conversion: Arc::new(ConversionPolicy::default()),
+            refresh_scope: Arc::default(),
+            decay_scope: Arc::default(),
         }
     }
 }
@@ -147,6 +203,12 @@ impl Settings {
                     Arc::make_mut(&mut settings.conversion).loot_table_forced_whitelist =
                         parse_list(value, false)?;
                 }
+                key if key.starts_with("refresh_") => {
+                    Arc::make_mut(&mut settings.refresh_scope).parse_field(&key[8..], value)?;
+                }
+                key if key.starts_with("decay_") => {
+                    Arc::make_mut(&mut settings.decay_scope).parse_field(&key[6..], value)?;
+                }
                 _ => return None,
             }
         }
@@ -183,7 +245,13 @@ impl Settings {
         (ticks > 0).then(|| set_deadline(data, field, now, ticks))
     }
 
-    pub fn visit(&self, host: &dyn Host, data: &mut Compound, now: i64, start: bool) -> Visit {
+    pub fn visit(
+        &self,
+        host: &dyn Host,
+        data: &mut Compound,
+        now: i64,
+        opening: Option<&str>,
+    ) -> Visit {
         let decay_at = read_tick(data, DECAY_AT);
         if self.decay_ticks > 0 && decay_at.is_some_and(|at| now >= at) {
             return Visit::Decayed;
@@ -200,11 +268,19 @@ impl Settings {
             }
             data.remove(&REFRESH_AT.into());
         }
-        if start && self.decay_ticks > 0 && decay_at.is_none() {
+        // Selection controls only new automatic schedules. Existing deadlines
+        // retain their original behavior after changing the selection.
+        if self.decay_ticks > 0
+            && !data.contains_key(&DECAY_AT.into())
+            && opening.is_some_and(|dimension| self.decay_scope.allows(dimension, data))
+        {
             set_deadline(data, DECAY_AT, now, self.decay_ticks);
             changed = true;
         }
-        if start && self.refresh_ticks > 0 && (refresh_at.is_none() || refreshed) {
+        if self.refresh_ticks > 0
+            && !data.contains_key(&REFRESH_AT.into())
+            && opening.is_some_and(|dimension| self.refresh_scope.allows(dimension, data))
+        {
             set_deadline(data, REFRESH_AT, now, self.refresh_ticks);
             changed = true;
         }
@@ -297,6 +373,123 @@ fn set_deadline(data: &mut Compound, field: &str, now: i64, ticks: i64) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::testing::FakeHost;
+
+    fn timer_holder(table: &str) -> Compound {
+        Compound::from([(crate::storage::TABLE.into(), Tag::String(table.into()))])
+    }
+
+    #[test]
+    fn automatic_scheduling_never_overwrites_an_unknown_deadline_format() {
+        let settings = Settings::parse(
+            "refresh_ticks=60
+decay_ticks=90",
+        )
+        .unwrap();
+        let host = FakeHost::new();
+        let mut data = timer_holder("example:chests/ruins");
+        data.insert(REFRESH_AT.into(), Tag::String("future format".into()));
+        data.insert(DECAY_AT.into(), Tag::Int(123));
+        let before = data.clone();
+        assert!(matches!(
+            settings.visit(&host, &mut data, 100, Some("minecraft:overworld")),
+            Visit::Ready
+        ));
+        assert_eq!(data, before);
+    }
+
+    #[test]
+    fn automatic_timers_select_the_union_of_dimensions_tables_and_namespaces() {
+        let host = FakeHost::new();
+        let settings = Settings::parse(
+            "refresh_ticks=60\nrefresh_all=false\nrefresh_dimensions=minecraft:the_end\n\
+             refresh_loot_tables=minecraft:chests/simple_dungeon\nrefresh_modids=fixture\n\
+             decay_ticks=90\ndecay_all=false\ndecay_dimensions=minecraft:the_nether",
+        )
+        .unwrap();
+        for (dimension, table, expected) in [
+            ("minecraft:the_end", "example:ordinary", (Some(160), None)),
+            (
+                "minecraft:overworld",
+                "minecraft:chests/simple_dungeon",
+                (Some(160), None),
+            ),
+            (
+                "minecraft:overworld",
+                "fixture:chests/extras",
+                (Some(160), None),
+            ),
+            (
+                "minecraft:the_nether",
+                "example:ordinary",
+                (None, Some(190)),
+            ),
+            (
+                "minecraft:the_nether",
+                "fixture:chests/extras",
+                (Some(160), Some(190)),
+            ),
+            ("minecraft:overworld", "example:ordinary", (None, None)),
+        ] {
+            let mut data = timer_holder(table);
+            assert!(matches!(
+                settings.visit(&host, &mut data, 90, None),
+                Visit::Ready
+            ));
+            assert_eq!(deadlines(&data), (None, None));
+            settings.visit(&host, &mut data, 100, Some(dimension));
+            assert_eq!(deadlines(&data), expected, "{dimension} {table}");
+        }
+        assert!(Settings::parse(DEFAULT_CONFIG).is_some());
+        for invalid in [
+            "refresh_all=maybe",
+            "decay_dimensions=overworld",
+            "refresh_loot_tables=minecraft:chests/example,",
+            "decay_modids=minecraft:chests/example",
+            "refresh_dimensions=minecraft:overworld\nrefresh_dimensions=minecraft:the_end",
+        ] {
+            assert!(Settings::parse(invalid).is_none(), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn scope_changes_keep_saved_deadlines_and_explicit_operator_schedules() {
+        let host = FakeHost::new();
+        let legacy = Settings::parse("refresh_ticks=10\ndecay_ticks=20").unwrap();
+        let narrowed =
+            Settings::parse("refresh_ticks=10\nrefresh_all=false\ndecay_ticks=20\ndecay_all=false")
+                .unwrap();
+        let mut data = timer_holder("minecraft:chests/simple_dungeon");
+        crate::storage::set_inventory(&crate::api::testing::FakeHost::new(), &mut data, 7, &[])
+            .unwrap();
+        legacy.visit(&host, &mut data, 100, Some("minecraft:overworld"));
+        // Load the old payload unchanged under the narrowed policy.
+        let mut reloaded = data.clone();
+        assert_eq!(deadlines(&reloaded), (Some(110), Some(120)));
+        let visit = narrowed.visit(&host, &mut reloaded, 110, Some("minecraft:overworld"));
+        assert!(matches!(visit, Visit::Changed));
+        assert!(!crate::storage::has_inventory(&reloaded, 7));
+        assert_eq!(deadlines(&reloaded), (None, Some(120)));
+        assert!(matches!(
+            narrowed.visit(&host, &mut reloaded, 120, None),
+            Visit::Decayed
+        ));
+        // Explicit schedules are not subject to the automatic selection.
+        let mut excluded = timer_holder("example:unselected");
+        assert_eq!(
+            narrowed.schedule(&mut excluded, Timer::Refresh, 150),
+            Some(160)
+        );
+        assert_eq!(
+            narrowed.schedule(&mut excluded, Timer::Decay, 150),
+            Some(170)
+        );
+        assert!(matches!(
+            narrowed.visit(&host, &mut excluded, 160, None),
+            Visit::Changed
+        ));
+        assert_eq!(deadlines(&excluded), (None, Some(170)));
+    }
 
     #[test]
     fn overdue_refresh_waits_until_the_original_claim_is_readable() {
@@ -324,7 +517,7 @@ mod tests {
         let before = data.clone();
         for start in [false, true] {
             assert!(matches!(
-                settings.visit(&host, &mut data, 11, start),
+                settings.visit(&host, &mut data, 11, start.then_some("minecraft:overworld")),
                 Visit::Ready
             ));
             assert_eq!(data, before);
@@ -333,14 +526,14 @@ mod tests {
             .resolve_items([Identifier::parse("qa:missing_item").unwrap()])
             .unwrap();
         assert!(matches!(
-            settings.visit(&host, &mut data, 12, false),
+            settings.visit(&host, &mut data, 12, None),
             Visit::Changed
         ));
         assert_eq!(generation(&data), 43);
         assert_eq!(deadlines(&data).0, None);
         assert_eq!(crate::storage::claimed_players(&data), 0);
         assert!(matches!(
-            settings.visit(&host, &mut data, 13, false),
+            settings.visit(&host, &mut data, 13, None),
             Visit::Ready
         ));
         assert_eq!(generation(&data), 43);
@@ -436,20 +629,25 @@ mod tests {
             None
         );
         assert!(matches!(
-            settings.visit(&crate::api::testing::FakeHost::new(), &mut data, 114, true),
+            settings.visit(
+                &crate::api::testing::FakeHost::new(),
+                &mut data,
+                114,
+                Some("minecraft:overworld")
+            ),
             Visit::Ready
         ));
         assert_eq!(crate::storage::claimed_players(&data), 2);
         assert_eq!(generation(&data), 0);
         assert!(matches!(
-            settings.visit(&crate::api::testing::FakeHost::new(), &mut data, 115, false),
+            settings.visit(&crate::api::testing::FakeHost::new(), &mut data, 115, None),
             Visit::Changed
         ));
         assert_eq!(deadlines(&data), (None, Some(120)));
         assert_eq!(crate::storage::claimed_players(&data), 0);
         assert_eq!(generation(&data), 1);
         assert!(matches!(
-            settings.visit(&crate::api::testing::FakeHost::new(), &mut data, 120, false),
+            settings.visit(&crate::api::testing::FakeHost::new(), &mut data, 120, None),
             Visit::Decayed
         ));
     }
@@ -463,22 +661,37 @@ mod tests {
             Tag::Compound(Compound::new()),
         );
         assert!(matches!(
-            settings.visit(&crate::api::testing::FakeHost::new(), &mut data, 100, true),
+            settings.visit(
+                &crate::api::testing::FakeHost::new(),
+                &mut data,
+                100,
+                Some("minecraft:overworld")
+            ),
             Visit::Changed
         ));
         assert!(matches!(
-            settings.visit(&crate::api::testing::FakeHost::new(), &mut data, 109, false),
+            settings.visit(&crate::api::testing::FakeHost::new(), &mut data, 109, None),
             Visit::Ready
         ));
         assert!(crate::storage::has_inventory(&data, 1));
         assert!(matches!(
-            settings.visit(&crate::api::testing::FakeHost::new(), &mut data, 110, true),
+            settings.visit(
+                &crate::api::testing::FakeHost::new(),
+                &mut data,
+                110,
+                Some("minecraft:overworld")
+            ),
             Visit::Changed
         ));
         assert_eq!(generation(&data), 1);
         assert!(!crate::storage::has_inventory(&data, 1));
         assert!(matches!(
-            settings.visit(&crate::api::testing::FakeHost::new(), &mut data, 120, true),
+            settings.visit(
+                &crate::api::testing::FakeHost::new(),
+                &mut data,
+                120,
+                Some("minecraft:overworld")
+            ),
             Visit::Decayed
         ));
         assert_eq!(generation(&data), 1);
@@ -489,7 +702,12 @@ mod tests {
         let mut data = Compound::new();
         let settings = Settings::parse(DEFAULT_CONFIG).unwrap();
         assert!(matches!(
-            settings.visit(&crate::api::testing::FakeHost::new(), &mut data, 1, true),
+            settings.visit(
+                &crate::api::testing::FakeHost::new(),
+                &mut data,
+                1,
+                Some("minecraft:overworld")
+            ),
             Visit::Ready
         ));
         assert!(Settings::parse("decay_ticks = -1").is_none());

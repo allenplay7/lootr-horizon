@@ -26,3 +26,25 @@ unreadable. Repair only the test value and verify that the same overdue
 refresh can finish exactly once. Check that both owners' payouts, the
 original seed and an ordinary stocked chest are unchanged except for the
 intended refill. No private drops should appear.
+
+### Restrict new automatic deadlines
+
+Start a separate disposable world with the fixture's deterministic loot
+table and copies under separate IDs. Place three pending containers with
+distinct tables and a separate diamond-stocked vanilla chest. Use two
+separate player profiles. Give refresh and decay different nonzero durations,
+set both `_all` switches to `false` and select different tables. After both
+profiles open, confirm one holder has only refresh, one only decay, and
+the excluded holder has neither. Let one player take their own emeralds.
+
+Stop before either deadline and restart with all selection lists empty.
+The two original deadline ticks should match exactly. Advance to the
+refresh deadline without reopening. The refreshed holder should pay
+each player once on their next claim, and should not start a new deadline.
+The excluded holder's spent and stocked claims should still be separate.
+Advance to the original decay deadline and verify the decaying holder
+disappears without dropping any private contents. Use `schedule-refresh`
+and `schedule-decay` on the excluded private holder and check that those
+commands set deadlines without clearing a claim. The ordinary diamond
+chest should keep its item and reject both scheduling commands. Restart
+again and check that neither claim repeats before the deliberate deadlines.

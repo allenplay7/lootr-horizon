@@ -54,8 +54,62 @@ fn player_key(player: u128) -> String {
     format!("{PLAYER_PREFIX}{player:032x}")
 }
 
-pub fn remove_inventory(data: &mut Compound, player: u128) -> bool {
-    data.remove(&player_key(player).as_str().into()).is_some()
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TargetedReset {
+    Missing,
+    AmbiguousOwner,
+    Unreadable,
+    Removed,
+}
+
+/// Validate only the requested owner's record before deleting it. The SDK
+/// stack reader tolerates missing counts and unknown top-level fields, which
+/// is not sufficient grounds for discarding saved data and granting a refill.
+pub(crate) fn reset_owned_claim(
+    host: &dyn Host,
+    data: &mut Compound,
+    player: u128,
+) -> TargetedReset {
+    let key = player_key(player);
+    if data.keys().any(|stored| {
+        let stored = stored.to_string_lossy();
+        stored != key
+            && stored
+                .strip_prefix(PLAYER_PREFIX)
+                .is_some_and(|suffix| suffix.eq_ignore_ascii_case(&key[PLAYER_PREFIX.len()..]))
+    }) {
+        return TargetedReset::AmbiguousOwner;
+    }
+    let key = key.as_str().into();
+    let inventory = match data.get(&key) {
+        None => return TargetedReset::Missing,
+        Some(Tag::Compound(inventory)) => inventory,
+        Some(_) => return TargetedReset::Unreadable,
+    };
+    if !inventory.iter().all(|(key, value)| {
+        let key = key.to_string_lossy();
+        let Ok(slot) = key.parse::<usize>() else {
+            return false;
+        };
+        if slot >= SLOTS || slot.to_string() != key {
+            return false;
+        }
+        let Tag::Compound(stack) = value else {
+            return false;
+        };
+        stack.keys().all(|field| {
+            matches!(
+                field.to_string_lossy().as_str(),
+                "id" | "count" | "components"
+            )
+        }) && matches!(stack.get(&"id".into()), Some(Tag::String(id)) if id.to_string().is_ok())
+            && stack.contains_key(&"count".into())
+            && ItemStack::from_nbt(host, stack).is_some()
+    }) {
+        return TargetedReset::Unreadable;
+    }
+    data.remove(&key);
+    TargetedReset::Removed
 }
 
 pub fn claimed_players(data: &Compound) -> usize {
@@ -248,13 +302,98 @@ mod tests {
             Tag::String("minecraft:chests/simple_dungeon".into()),
         );
         assert_eq!(claimed_players(&data), 2);
-        assert!(remove_inventory(&mut data, 1));
-        assert!(!remove_inventory(&mut data, 1));
+        let host = FakeHost::new();
+        assert_eq!(
+            reset_owned_claim(&host, &mut data, 1),
+            TargetedReset::Removed
+        );
+        assert_eq!(
+            reset_owned_claim(&host, &mut data, 1),
+            TargetedReset::Missing
+        );
         assert!(!has_inventory(&data, 1));
         assert!(has_inventory(&data, 2));
         assert_eq!(claimed_players(&data), 1);
         clear_inventories(&mut data);
         assert_eq!(claimed_players(&data), 0);
         assert!(table(&data, TABLE).is_some());
+    }
+
+    #[test]
+    fn targeted_reset_preserves_an_unreadable_claim_byte_for_byte() {
+        let mut host = FakeHost::new();
+        host.registries
+            .resolve_items([Identifier::parse("minecraft:emerald").unwrap()])
+            .unwrap();
+        let valid = Tag::compound([
+            ("id", Tag::String("minecraft:emerald".into())),
+            ("count", Tag::Int(1)),
+        ]);
+        let cases = [
+            Tag::Int(9),
+            Tag::compound([("27", valid.clone())]),
+            Tag::compound([("00", valid.clone())]),
+            Tag::compound([(
+                "0",
+                Tag::compound([("id", Tag::String("minecraft:emerald".into()))]),
+            )]),
+            Tag::compound([(
+                "0",
+                Tag::compound([
+                    ("id", Tag::String("fixture:missing_item".into())),
+                    ("count", Tag::Int(1)),
+                ]),
+            )]),
+            Tag::compound([(
+                "0",
+                Tag::compound([
+                    ("id", Tag::String("minecraft:emerald".into())),
+                    ("count", Tag::Int(1)),
+                    ("fixture_future_field", Tag::Int(1)),
+                ]),
+            )]),
+        ];
+        for record in cases {
+            let mut data = Compound::from([
+                (player_key(1).as_str().into(), record),
+                (
+                    player_key(2).as_str().into(),
+                    Tag::compound([("26", valid.clone())]),
+                ),
+                (TABLE_SEED.into(), Tag::Long(-771)),
+                ("lootr_refresh_at".into(), Tag::Long(100_000)),
+            ]);
+            let before = data.clone();
+            assert_eq!(
+                reset_owned_claim(&host, &mut data, 1),
+                TargetedReset::Unreadable
+            );
+            assert_eq!(data, before);
+            // Refusal is per owner. A deliberate reset may still remove the
+            // neighbor's known claim without modifying the affected record.
+            assert_eq!(
+                reset_owned_claim(&host, &mut data, 2),
+                TargetedReset::Removed
+            );
+            let mut expected = before;
+            expected.remove(&player_key(2).as_str().into());
+            assert_eq!(data, expected);
+        }
+    }
+
+    #[test]
+    fn targeted_reset_never_chooses_between_aliased_owner_keys() {
+        let host = FakeHost::new();
+        let alias = format!("{PLAYER_PREFIX}{:032X}", 0xab_u128);
+        let mut data = Compound::from([(alias.as_str().into(), Tag::Compound(Compound::new()))]);
+        for _ in 0..2 {
+            let before = data.clone();
+            assert_eq!(
+                reset_owned_claim(&host, &mut data, 0xab),
+                TargetedReset::AmbiguousOwner
+            );
+            assert_eq!(data, before);
+            set_inventory(&host, &mut data, 0xab, &[]).unwrap();
+        }
     }
 }

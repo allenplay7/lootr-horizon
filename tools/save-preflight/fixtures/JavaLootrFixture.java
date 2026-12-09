@@ -92,6 +92,10 @@ public final class JavaLootrFixture implements FabricGameTest {
         var table = System.getProperty("lootr.fixture.table", "simple_dungeon");
         var extras = switch (table) {
             case "simple_dungeon" -> new String[0];
+            case "ancient_city" -> new String[]{"amethyst_shard", "candle", "disc_fragment_5",
+                "echo_shard", "lead", "sculk", "sculk_catalyst", "sculk_sensor",
+                "silence_armor_trim_smithing_template", "soul_torch", "ward_armor_trim_smithing_template",
+                "potion"};
             case "abandoned_mineshaft" -> new String[]{"activator_rail", "detector_rail",
                 "glow_berries", "iron_pickaxe", "lapis_lazuli", "powered_rail", "rail", "torch"};
             case "desert_pyramid" -> new String[]{"dune_armor_trim_smithing_template", "sand", "spider_eye"};
@@ -166,7 +170,12 @@ public final class JavaLootrFixture implements FabricGameTest {
             inventory.method_5447(8, new class_1799(class_1802.field_8550, 16));
             var book = new class_1799(class_1802.field_8598);
             var enchantments = new class_9304.class_9305(class_9304.field_49385);
-            enchantments.method_57547(efficiency, 3);
+            var bookEnchant = table.equals("ancient_city")
+                ? world.method_30349().method_46762(class_7924.field_41265)
+                    .method_46747(class_5321.method_29179(class_7924.field_41265,
+                        class_2960.method_60654("minecraft:swift_sneak")))
+                : efficiency;
+            enchantments.method_57547(bookEnchant, 3);
             class_1890.method_57530(book, enchantments.method_57549().method_58449(false));
             inventory.method_5447(9, book);
             var treasureMap = Boolean.getBoolean("lootr.fixture.treasure_map");
@@ -220,7 +229,21 @@ public final class JavaLootrFixture implements FabricGameTest {
                         sample.method_7974(77);
                     }
                 }
-                var stackCap = extras[i].equals("tipped_arrow") ? 64 : count;
+                if (table.equals("ancient_city")) {
+                    count = switch (extras[i]) {
+                        case "amethyst_shard", "soul_torch" -> 15;
+                        case "candle" -> 4;
+                        case "disc_fragment_5", "echo_shard", "sculk_sensor" -> 3;
+                        case "sculk_catalyst" -> 2;
+                        case "sculk" -> 10;
+                        default -> 1;
+                    };
+                    sample = extras[i].equals("potion")
+                        ? class_1844.method_57400(item, class_1847.field_8992) // Strong Regeneration
+                        : new class_1799(item, count);
+                }
+                var stackCap = (table.equals("ancient_city") && !extras[i].equals("potion"))
+                    || extras[i].equals("tipped_arrow") ? 64 : count;
                 if (sample.method_7960() || sample.method_7914() != stackCap
                     || sample.method_7947() != count) {
                     throw new IllegalStateException("unexpected source item or stack cap: " + id);

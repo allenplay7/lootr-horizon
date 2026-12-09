@@ -2584,6 +2584,62 @@ const TRIAL_CORRIDOR_SAMPLE: &[(&str, i32)] = &[
     ("minecraft:tuff", 64),
 ];
 
+const ANCIENT_CITY_SAMPLE: &[(&str, i32)] = &[
+    ("minecraft:amethyst_shard", 15),
+    ("minecraft:candle", 4),
+    ("minecraft:disc_fragment_5", 3),
+    ("minecraft:echo_shard", 3),
+    ("minecraft:lead", 1),
+    ("minecraft:sculk", 10),
+    ("minecraft:sculk_catalyst", 2),
+    ("minecraft:sculk_sensor", 3),
+    ("minecraft:silence_armor_trim_smithing_template", 1),
+    ("minecraft:soul_torch", 15),
+    ("minecraft:ward_armor_trim_smithing_template", 1),
+    ("minecraft:potion", 1),
+];
+
+#[test]
+fn ancient_city_subset_retains_exact_counts_and_the_strong_potion_profile() {
+    for &(id, count) in ANCIENT_CITY_SAMPLE {
+        if id == "minecraft:potion" {
+            continue;
+        }
+        let sample = plain_stack(id, count);
+        assert_eq!(stage::portable_stack(&sample), Ok(sample));
+        assert!(stage::portable_stack(&plain_stack(id, 65)).is_err());
+    }
+    let potion = standard_potion_stack("minecraft:potion", 1, "minecraft:strong_regeneration");
+    assert_eq!(stage::portable_stack(&potion), Ok(potion));
+    assert!(
+        stage::portable_stack(&standard_potion_stack(
+            "minecraft:potion",
+            2,
+            "minecraft:strong_regeneration"
+        ))
+        .is_err()
+    );
+    assert!(
+        stage::portable_stack(&standard_potion_stack(
+            "minecraft:tipped_arrow",
+            1,
+            "minecraft:strong_regeneration"
+        ))
+        .is_err()
+    );
+    assert!(
+        stage::portable_stack(&standard_potion_stack(
+            "minecraft:potion",
+            1,
+            "minecraft:long_regeneration"
+        ))
+        .is_err()
+    );
+    for id in ["minecraft:diamond_hoe", "minecraft:diamond_leggings"] {
+        assert!(stage::portable_stack(&plain_stack(id, 1)).is_err());
+    }
+}
+
 const TRIAL_SUPPLY_SAMPLE: &[(&str, i32)] = &[
     ("minecraft:arrow", 64),
     ("minecraft:tipped_arrow", 8),
@@ -4038,6 +4094,7 @@ fn upstream_java_gametest_then_lootr_overlay() {
     let source = PathBuf::from(std::env::var_os("LOOTR_JAVA_FIXTURE").unwrap());
     let (table, extra_stacks) = match std::env::var("LOOTR_FIXTURE_TABLE").as_deref() {
         Ok("simple_dungeon") => (TABLE, &[][..]),
+        Ok("ancient_city") => ("minecraft:chests/ancient_city", ANCIENT_CITY_SAMPLE),
         Ok("abandoned_mineshaft") => ("minecraft:chests/abandoned_mineshaft", MINESHAFT_SAMPLE),
         Ok("desert_pyramid") => ("minecraft:chests/desert_pyramid", DESERT_PYRAMID_SAMPLE),
         Ok("buried_treasure") => ("minecraft:chests/buried_treasure", BURIED_TREASURE_SAMPLE),
@@ -4724,6 +4781,11 @@ fn upstream_java_gametest_then_lootr_overlay() {
             };
             patch.insert("minecraft:damage".into(), Tag::Int(damage));
             assert_eq!(stack, &expected, "saved trial corridor tool at slot {slot}");
+        } else if table == "minecraft:chests/ancient_city" && id == "minecraft:potion" {
+            assert_eq!(
+                stack,
+                &standard_potion_stack(id, 1, "minecraft:strong_regeneration")
+            );
         } else if id == "minecraft:potion" {
             assert_eq!(
                 stack,
@@ -4797,7 +4859,11 @@ fn upstream_java_gametest_then_lootr_overlay() {
     let components = book.get("components").unwrap();
     assert_eq!(
         components.get("minecraft:stored_enchantments"),
-        Some(&Tag::compound([("minecraft:efficiency", Tag::Int(3)),]))
+        Some(&if table == "minecraft:chests/ancient_city" {
+            Tag::compound([("minecraft:swift_sneak", Tag::Int(3))])
+        } else {
+            Tag::compound([("minecraft:efficiency", Tag::Int(3))])
+        })
     );
     assert_eq!(
         components.get("minecraft:tooltip_display"),

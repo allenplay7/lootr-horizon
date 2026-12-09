@@ -10,6 +10,26 @@ use std::sync::{Arc, Mutex};
 pub(crate) const CONTROL: &str = "lootr_storage_probe:sync_control";
 const LOOTR_ENTITY: &str = "lootr:personal_loot";
 const CANARY: &str = "storage_probe_marker";
+const LOOK_TOKEN: &str = "lootr_look_token";
+
+#[derive(PartialEq, Eq)]
+enum TargetTag {
+    Empty,
+    OpaqueToken,
+    Unexpected,
+}
+
+fn target_tag(tag: &Compound) -> TargetTag {
+    if tag.is_empty() {
+        TargetTag::Empty
+    } else if tag.len() == 1
+        && matches!(tag.get(&LOOK_TOKEN.into()), Some(Tag::Long(token)) if *token > 0)
+    {
+        TargetTag::OpaqueToken
+    } else {
+        TargetTag::Unexpected
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Scope {
@@ -76,7 +96,9 @@ pub(crate) struct Evidence {
     control_chunk: Option<BlockEntityRef>,
     control_update: bool,
     target_at_load: Option<BlockEntityRef>,
-    nonempty_lootr_tag: bool,
+    pending_chunk_token: Option<BlockEntityRef>,
+    target_chunk_token: bool,
+    unexpected_lootr_tag: bool,
     malformed_control: bool,
 }
 
@@ -102,7 +124,12 @@ impl Evidence {
             return;
         }
         if !control {
-            self.nonempty_lootr_tag |= !tag.is_empty();
+            let policy = target_tag(tag);
+            self.unexpected_lootr_tag |= policy == TargetTag::Unexpected;
+            if source == BlockEntityDataSource::Chunk {
+                self.pending_chunk_token =
+                    (policy == TargetTag::OpaqueToken).then_some(site.entity);
+            }
         } else if tag.len() == 1 && tag.get(&CANARY.into()) == Some(&Tag::Byte(1)) {
             match source {
                 BlockEntityDataSource::Chunk => {
@@ -123,11 +150,15 @@ impl Evidence {
         self.target_at_load = visible
             .filter(|(control, _)| Some(*control) == self.control_chunk)
             .map(|(_, target)| target);
+        self.target_chunk_token = self
+            .pending_chunk_token
+            .take()
+            .is_some_and(|entity| Some(entity) == self.target_at_load);
     }
 
     pub(crate) fn report(self, visible: Option<(BlockEntityRef, BlockEntityRef)>) -> &'static str {
-        if self.nonempty_lootr_tag {
-            "FAIL: accepted a nonempty Lootr block-entity tag"
+        if self.unexpected_lootr_tag {
+            "FAIL: accepted a Lootr block-entity tag outside the public allowlist"
         } else if self.malformed_control {
             "FAIL: sync control received an unexpected tag"
         } else if self.scope.is_none() {
@@ -137,7 +168,11 @@ impl Evidence {
                 Some(control) == self.control_chunk && Some(target) == self.target_at_load
             })
         {
-            "PASS: scoped chunk and control update verified; no nonempty target tags observed"
+            if self.target_chunk_token {
+                "PASS: scoped chunk and control update verified; opaque target chunk token observed"
+            } else {
+                "PASS: scoped chunk and control update verified; no target chunk token observed"
+            }
         } else {
             "INCONCLUSIVE: need the target and control in one guest chunk load and a control update"
         }
@@ -258,7 +293,11 @@ mod tests {
         evidence.after_chunk(visible);
         assert!(evidence.report(visible).starts_with("INCONCLUSIVE"));
         evidence.observe(true, control, UpdatePacket, &canary());
-        assert!(evidence.report(visible).starts_with("PASS"));
+        assert!(
+            evidence
+                .report(visible)
+                .ends_with("no target chunk token observed")
+        );
         evidence.observe(
             false,
             target,
@@ -267,6 +306,79 @@ mod tests {
         );
         evidence.observe(false, target, UpdatePacket, &empty);
         assert!(evidence.report(visible).starts_with("FAIL"));
+    }
+
+    #[test]
+    fn only_the_positive_single_long_is_allowed_on_either_route() {
+        let (armed, control, target, _) = fixture();
+        let visible = Some((control.entity, target.entity));
+        let token = Compound::from([(LOOK_TOKEN.into(), Tag::Long(i64::MAX))]);
+        assert!(target_tag(&Compound::new()) == TargetTag::Empty);
+
+        for source in [Chunk, UpdatePacket] {
+            let mut evidence = armed;
+            evidence.observe(true, control, Chunk, &canary());
+            evidence.observe(false, target, source, &token);
+            evidence.after_chunk(visible);
+            evidence.observe(true, control, UpdatePacket, &canary());
+            assert!(evidence.report(visible).starts_with("PASS"));
+            assert_eq!(
+                evidence
+                    .report(visible)
+                    .ends_with("opaque target chunk token observed"),
+                matches!(source, Chunk)
+            );
+
+            for value in [Tag::Long(0), Tag::Long(-1), Tag::Int(1)] {
+                let mut rejected = evidence;
+                rejected.observe(
+                    false,
+                    target,
+                    source,
+                    &Compound::from([(LOOK_TOKEN.into(), value)]),
+                );
+                assert!(rejected.report(visible).starts_with("FAIL"));
+            }
+            let mut mixed = token.clone();
+            mixed.insert("lootr_table_seed".into(), Tag::Long(123));
+            evidence.observe(false, target, source, &mixed);
+            evidence.observe(false, target, source, &token);
+            assert!(evidence.report(visible).starts_with("FAIL"));
+        }
+    }
+
+    #[test]
+    fn token_receipt_needs_the_scoped_target_in_this_chunk_load() {
+        let (mut evidence, control, target, unrelated) = fixture();
+        let visible = Some((control.entity, target.entity));
+        let replacement = Site {
+            entity: unrelated.entity,
+            ..target
+        };
+        let token = Compound::from([(LOOK_TOKEN.into(), Tag::Long(1))]);
+        evidence.observe(false, replacement, Chunk, &token);
+        evidence.observe(true, control, Chunk, &canary());
+        evidence.after_chunk(visible);
+        evidence.observe(true, control, UpdatePacket, &canary());
+        assert!(
+            evidence
+                .report(visible)
+                .ends_with("no target chunk token observed")
+        );
+
+        evidence.observe(false, target, Chunk, &token);
+        evidence.after_chunk(visible);
+        assert!(
+            evidence
+                .report(visible)
+                .ends_with("opaque target chunk token observed")
+        );
+        evidence.after_chunk(visible);
+        assert!(
+            evidence
+                .report(visible)
+                .ends_with("no target chunk token observed")
+        );
     }
 
     #[test]

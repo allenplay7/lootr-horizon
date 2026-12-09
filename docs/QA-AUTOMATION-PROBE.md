@@ -9,7 +9,10 @@ python tools/storage_probe.py --cli C:\path\to\cargo-horizon-mod.exe
 ```
 
 Install `dist/lootr_storage_probe.hmod` on the fixture server along with the
-candidate Lootr package. Give the observer operator level 2. Use
+candidate Lootr package. For a fixture host that runs WebAssembly, add
+`--wasm` to the same build command and install
+`dist/lootr_storage_probe-wasm.hmod` instead. Install only one probe variant
+per instance. Give the observer operator level 2. Use
 `/lootr-storage-probe <pos>` on each target. It reports pass or fail, never
 the item types, UUIDs, or inventory contents.
 
@@ -81,10 +84,13 @@ Horizon capability consumers and are not exercised by this probe.
 Install the same probe on the host and on the **remote guest**. The probe
 listens to accepted block-entity tags after decoding. It stores flags and
 the fixture positions and handles, never tags, private items, or UUIDs. It does not
-capture menu traffic, wire bytes, or malformed packets dropped by the host.
-Current Lootr publishes no block-entity tag fields, so the expected result
-for its blocks is no accepted nonempty tag. A golden control block proves
-both tested routes are active instead of assuming silence means isolation.
+capture menu traffic, custom appearance payloads, wire bytes, or malformed
+packets dropped by the host. Older Lootr sends an empty tag. With the
+per-viewer appearance feature, the only permitted nonempty tag is exactly
+`lootr_look_token` as a positive NBT Long. This is an opaque holder identity,
+not a claim state. An extra key, a wrong type, or a nonpositive value fails
+on either observed route. A golden control block proves both routes are
+active instead of assuming silence means isolation.
 
 1. In a disposable world, the host places
    `/setblock <pos> lootr_storage_probe:sync_control` beside the Lootr target,
@@ -100,6 +106,10 @@ both tested routes are active instead of assuming silence means isolation.
    the chunk and update routes, the target's block entity present at the
    end of that same chunk load, and both entities still present at report.
    Tags at other positions or in another dimension cannot satisfy this check.
+   On builds with appearance enabled, require the report to say
+   `opaque target chunk token observed` for an already initialized holder.
+   A pass with `no target chunk token observed` still checks the allowlist but
+   does not positively exercise the token on the target's chunk route.
    If the report remains inconclusive, fix the fixture setup before drawing
    any privacy conclusion.
 3. With the guest still watching, the host creates a claim and takes

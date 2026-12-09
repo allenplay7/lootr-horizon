@@ -384,6 +384,38 @@ fn unknown_owner_record_never_produces_a_partial_export() {
 }
 
 #[test]
+fn reference_inventory_markers_are_refused_without_exposing_payloads() {
+    let expected = "Java reference inventory requires separate migration";
+    let name = format!("{}.dat", uuid_key(ID));
+    let baseline = claim_file(vec![
+        inventory(11, None),
+        inventory(22, Some(vec![item(7)])),
+    ]);
+    assert!(parse_claim(&baseline, Path::new(&name)).is_ok());
+    for (key, value) in [
+        ("newType", text("lootr:inventory")),
+        ("reference", text("not a public claim")),
+        ("referenceSize", Tag::Int(27)),
+    ] {
+        let mut file = baseline.clone();
+        let Some(Tag::Compound(data)) = file.get_mut("data") else {
+            unreachable!()
+        };
+        data.insert(key.into(), value);
+        assert_eq!(
+            parse_claim(&file, Path::new(&name)).err().as_deref(),
+            Some(expected)
+        );
+    }
+    let mut other = baseline;
+    *other.get_mut("data").unwrap().get_mut("size").unwrap() = Tag::Int(54);
+    assert_eq!(
+        parse_claim(&other, Path::new(&name)).err().as_deref(),
+        Some("unsupported Java inventory size"),
+    );
+}
+
+#[test]
 fn claim_envelope_refuses_unrecognized_or_conflicting_metadata_without_writing() {
     let holder = block("lootr:lootr_chest", ID, SEED);
     for (at_root, field, value, expected) in [
@@ -4088,6 +4120,76 @@ fn verify_retained_java_entity_regions(
     );
 }
 
+fn verify_real_java_reference_refusal(
+    source: &Path,
+    upgraded: &Path,
+    dimension: &str,
+    neighbor: [i32; 3],
+    before: &BTreeMap<PathBuf, Vec<u8>>,
+    fixed: &BTreeMap<PathBuf, Vec<u8>>,
+) {
+    let source = source.canonicalize().unwrap();
+    let upgraded = upgraded.canonicalize().unwrap();
+    let (region, slot) = region::address(dimension, neighbor).unwrap();
+    let java_chunk = region::Region::open(&source, &source.join(region))
+        .unwrap()
+        .chunk_version(slot, VERSION)
+        .unwrap();
+    let custom = block_entity(&java_chunk, neighbor).unwrap();
+    let id = uuid(custom.get("LootrId")).unwrap();
+    let path = PathBuf::from(format!("data/lootr/{}.dat", uuid_key(id)));
+    let java_file = saved(&source, &source.join(&path)).unwrap();
+    let data = java_file.get("data").unwrap();
+    // The real custom chest still uses the ordinary chest type ID.
+    // Reference metadata, not this ID alone, distinguishes its save.
+    assert_eq!(string(data, "newType").as_deref(), Ok("lootr:chest"));
+    assert_eq!(int(data, "referenceSize"), Ok(27));
+    assert!(data.get("table").is_none());
+    let stack = &list(data.get("reference").unwrap(), "Items").unwrap()[0];
+    assert_eq!(string(stack, "id").as_deref(), Ok("minecraft:iron_ingot"));
+    assert_eq!(int(stack, "count"), Ok(2));
+    assert_eq!(inspect_inventories(data), Ok([1, 1, 0]));
+
+    let (region, slot) = region::upgraded_address(dimension, neighbor).unwrap();
+    let target = region::Region::open(&upgraded, &upgraded.join(region))
+        .unwrap()
+        .chunk_version(slot, horizon_core::version::DATA_VERSION)
+        .unwrap();
+    assert_eq!(
+        uuid(block_entity(&target, neighbor).unwrap().get("LootrId")),
+        Ok(id)
+    );
+    assert_eq!(before[&path], fixed[&path]);
+
+    let output = Scratch::new();
+    let stage = output.0.join("claims.lootr-stage");
+    let overlay = output.0.join("overlay");
+    assert_eq!(audit(&source, io::sink()), Ok(false));
+    let mut report = Vec::new();
+    assert_eq!(stage_claims(&source, &stage, &mut report), Ok(false));
+    let summary = String::from_utf8(report).unwrap();
+    assert!(
+        summary.contains("Java reference inventory requires separate migration"),
+        "{summary}"
+    );
+    assert!(summary.contains("matched=1 blocked="), "{summary}");
+    assert!(!summary.contains("minecraft:iron_ingot"), "{summary}");
+    assert_eq!(
+        build_region_overlay(&source, &upgraded, &overlay, io::sink()),
+        Ok(false)
+    );
+    assert!(!stage.exists() && !overlay.exists());
+    let mut source_after = BTreeMap::new();
+    fixture_files(&source, &source, &mut source_after);
+    assert_eq!(&source_after, before);
+    let mut upgraded_after = BTreeMap::new();
+    fixture_files(&upgraded, &upgraded, &mut upgraded_after);
+    assert_eq!(&upgraded_after, fixed);
+    println!(
+        "Real custom-chest reference and a spent owner survived the offline upgrade; both exporters refused the mixed save and left both inputs byte-identical."
+    );
+}
+
 #[test]
 #[ignore = "requires the opt-in upstream Java GameTest harness and pinned DataFixer"]
 fn upstream_java_gametest_then_lootr_overlay() {
@@ -4260,6 +4362,17 @@ fn upstream_java_gametest_then_lootr_overlay() {
 
     let mut fixed = BTreeMap::new();
     fixture_files(&upgraded.0, &upgraded.0, &mut fixed);
+    if std::env::var("LOOTR_FIXTURE_REFERENCE_REFUSAL").as_deref() == Ok("yes") {
+        verify_real_java_reference_refusal(
+            &source,
+            &upgraded.0,
+            dimension,
+            neighbor,
+            &before,
+            &fixed,
+        );
+        return;
+    }
     let scratch = Scratch::new();
     let output = scratch.0.join("overlay");
     let mut report = Vec::new();

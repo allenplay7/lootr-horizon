@@ -77,3 +77,27 @@ independent profiles. Use operator level 2 for the application commands.
    and restart again. The other profile's loot stays stocked, the spent
    profile cannot get another emerald and the ordinary diamond stays in
    normal shared storage. Check that neither phase spawned loose items.
+
+## Upstream reference-inventory operations
+
+On the pinned Java revision, `custom-chest` takes the existing stock
+from a supported container with **no** loot table and saves that stock
+as the template for new personal claims. `custom-area` applies the
+operation within a selection, and `custom-map <level>` enqueues it across
+a dimension. The latter does not create a filled map item. These are
+not equivalents of Horizon's `prepare` or loaded-chunk recheck commands,
+which act on **pending loot tables** and leave ordinary stocked containers
+alone. [Upstream command entry points](https://github.com/LootrMinecraft/Lootr/blob/fef3d548482ce08ba43fa9acaeaac71bc842e9ed/common/src/main/java/noobanidus/mods/lootr/common/command/CommandLootr.java#L479)
+and [reference handoff](https://github.com/LootrMinecraft/Lootr/blob/fef3d548482ce08ba43fa9acaeaac71bc842e9ed/common/src/main/java/noobanidus/mods/lootr/common/command/CommandLootr.java#L736).
+
+The current SDK can journal saved block-entity data, but the general
+`LevelRef::set_block` contract only includes a transactional replacement
+for opted-in water cauldrons. A stocked chest-to-Lootr handoff is not
+covered by that guarantee. A safe implementation needs an atomic
+snapshot-and-replace operation for stocked holders, or a verified equivalent
+that restores the exact original holder and stock on a failed write and
+cannot publish or spill anything during an abort. It also needs a saved
+owner-private template that is independent of spent claims. Do not widen
+the existing preparation command to stocked containers while those
+guarantees are missing. [Pinned block write API](https://gitlab.com/horizon-rust/horizon/-/blob/11cd4438f756aa5ed1fb90802dfde0cf7a9e38be/crates/horizon-mod-vocab/src/host/levels.rs#L1016)
+and [Java saved-reference refusal fixture](JAVA-SAVE-PREFLIGHT.md#verify-refusal-of-a-real-java-reference-inventory).

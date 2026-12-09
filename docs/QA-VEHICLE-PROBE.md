@@ -9,7 +9,10 @@ Do not include it in a Lootr release or install it in a save you intend to keep.
 python tools/vehicle_probe.py --cli C:\path\to\cargo-horizon-mod.exe
 ```
 
-Install `dist/lootr_vehicle_probe.hmod` on a disposable authority launched with
+Add `--wasm` to build `dist/lootr_vehicle_probe-wasm.hmod` instead of the native
+source archive. Install only one probe backend in the disposable instance.
+
+Install the chosen probe archive on a disposable authority launched with
 `--game-tests`. Connect a distinct remote TCP LAN player. The probe listens only
 on the server and only for main-hand clicks on marked vanilla storage vehicles.
 It writes one codec-backed, non-synced integer on the target and reports the
@@ -66,6 +69,36 @@ to open after either failure.
    open an ordinary empty cart. Neither player should receive the emerald
    from this test.
 
+## Check tick, removal and player-open fill receipts on the December host
+
+Use an Overworld disposable fixture with the same one-emerald table and
+`--game-tests`. Force-load the test area and place lime wool at `0 100 0`.
+Build a solid floor at y=99 and keep the three vehicle sites apart.
+All pending vehicles use `LootTable:"lootr_qa:chests/sample"` and
+`LootTableSeed:-802L`. Read the bounded, process-local receipts with the operator command
+`/lootr-vehicle-fill-receipts`. Check that it reports `armed=true` and
+`count=0` before starting. The probe reads the rolled list without changing it
+and reports no entity or player ID.
+
+| Test vehicle and site | What to do | Expected receipt |
+| --- | --- | --- |
+| Hopper cart at `2.5 100 2.5` | Spawn it above a solid floor and do not open it. Once it ticks, verify the emerald is in its shared inventory and the table is absent. | `site=tick opener=false single_count=1` |
+| Chest boat and chest cart at `5.5 -129 2.5` and `5.5 -129 4.5` | Spawn each under the Overworld removal threshold. Confirm each disappears without a click. | One `site=void opener=false single_count=1` per vehicle |
+| Chest cart at `8.5 100 2.5` | Verify the pending table, then add a hopper directly below. Check that the hopper takes the one emerald, while the cart is empty and has no table. | `site=access opener=false single_count=1` |
+| Chest cart at `8.5 100 5.5` | Have B open it and take the emerald. A can then open the same cart but must get nothing. | `site=access opener=true single_count=1` |
+
+Use a separate eligible chest to exercise Lootr itself. A leaves their
+personal emerald untouched and B takes theirs. Keep a separate ordinary chest
+with one diamond. Save, stop the process and restart the same fixture with
+both original identities. The hopper, ticked cart, ordinary chest and A's
+private claim still retain their items, the two spent inventories stay spent,
+and the probe produces no new vehicle fill receipt. Confirm it is still
+armed by spawning a separate new pending hopper cart at `2.5 100 4.5` after
+checking the old save. The new cart must produce one positive tick receipt. Do not infer pre-fill
+access from any of these receipts. They happen after the engine consumed the
+pending metadata and rolled the table. Do not infer that an item spilled
+below the world was collectable merely from the roll or vehicle removal.
+
 ## Observed on the pinned host
 
 On native Linux Horizon 26.3 at `0b14f8a`, both players resolved correctly on
@@ -79,17 +112,27 @@ the marker from zero. This is evidence about vanilla controls and probe markers,
 not about player-private loot. The Windows and Linux CI jobs compile and test
 the separate probe, not an installed world. The Windows world rerun is pending.
 
+On the signed December `11cd4438` Linux server with exact merged v0.4.5
+WebAssembly, two separate offline TCP clients repeated all four receipt
+routes above. Tick, void and hopper access all rolled without an opener.
+Actor counters persisted and remained private. The ordinary cart's emerald
+was shared and could only be withdrawn once. The guest also withdrew their
+one separate private chest emerald. After a full server restart neither
+stock refilled, the other player's private chest stayed stocked, and the
+ordinary chest retained its diamond and the private chest its signed seed.
+A new hopper cart produced a fresh tick receipt while old vehicles produced
+none. The below-world observation establishes a roll and removal, not a
+collectable spill. This was not a Windows native run.
+
 ## What needs to change
 
-An acting player and durable mod attachment are available, but there is no
-safe handoff at the interaction seam. The pinned host's
-[automation lookup](https://github.com/Cha0sCollective/Horizon/blob/0b14f8acfd97fa2c750e42795249dcc981178ca4/crates/horizon-client/src/game/blocks/machines/mod.rs#L1805-L1829)
-unpacks cart or boat loot before lending its vanilla slots, without a player
-interaction. The same hazard applies to the hopper cart's
-[own tick path](https://github.com/Cha0sCollective/Horizon/blob/0b14f8acfd97fa2c750e42795249dcc981178ca4/crates/horizon-client/src/game/world/container_loot.rs#L29-L59)
-and to [below-world removal](https://github.com/Cha0sCollective/Horizon/blob/0b14f8acfd97fa2c750e42795249dcc981178ca4/crates/horizon-client/src/game/entities/boats/below_world.rs#L17-L53),
-which unpacks before dropping contents. The latter routes are source findings,
-not additional live fixture results. Compare upstream's
+An acting player and durable mod attachment are available, but the December
+host consumes the pending table and seed in its [vehicle unpack path](https://gitlab.com/horizon-rust/horizon/-/blob/11cd4438f756aa5ed1fb90802dfde0cf7a9e38be/crates/horizon-client/src/game/world/container_loot.rs#L66)
+before invoking the fill callback. Hopper access, the cart's own tick and
+[below-world disposal](https://gitlab.com/horizon-rust/horizon/-/blob/11cd4438f756aa5ed1fb90802dfde0cf7a9e38be/crates/horizon-client/src/game/entities/boats/below_world.rs#L20)
+can do so without a player interaction. The callback can edit an already
+rolled output list, not recover the original metadata and atomically claim
+the holder before ordinary access. Compare upstream's
 [private chest minecart](https://github.com/LootrMinecraft/Lootr/blob/fef3d548482ce08ba43fa9acaeaac71bc842e9ed/common/src/main/java/noobanidus/mods/lootr/common/entity/LootrChestMinecartEntity.java#L67-L85),
 which overrides vanilla unpack entirely.
 

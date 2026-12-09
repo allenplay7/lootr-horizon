@@ -20,3 +20,5 @@ jobs:
         run: rustup toolchain install 1.99.1 --profile minimal --component rustfmt --component clippy --target wasm32-unknown-unknown
       - name: Check standalone probe
         run: python tools/storage_probe.py
+      - name: Check the loopback appearance receipt fixture
+        run: python -m unittest discover -s tools -p test_appearance_wire_probe.py

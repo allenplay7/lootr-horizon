@@ -1,6 +1,6 @@
 id = "lootr"
 name = "Lootr for Horizon"
-version = "0.4.3"
+version = "0.4.5"
 description = "Unofficial native port of Lootr's per-player structure loot."
 authors = ["allenplay7"]
 api = "0.2"
@@ -9,5 +9,5 @@ capabilities = ["registries"]
 
 [native]
 game = "26.3"
-horizon = "0b14f8acfd97fa2c750e42795249dcc981178ca4"
+horizon = "11cd4438f756aa5ed1fb90802dfde0cf7a9e38be"
 mixins = "e59da9094f0c2fdda6c627fe9eff22dec6a906f0"

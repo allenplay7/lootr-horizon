@@ -3,7 +3,8 @@ from pathlib import Path
 from subprocess import CalledProcessError, CompletedProcess
 from unittest.mock import patch
 
-from check_pinned_upgrade import DECEMBER_HORIZON, REV, timer_evidence, verify_horizon_source
+from check_pinned_upgrade import (DECEMBER_HORIZON, NOVEMBER_HORIZON, REV, VALIDATION_REVISIONS,
+                                  timer_evidence, verify_horizon_source)
 from java_save_fixture import default_owners, fixture_receipt, offline_uuid, opener_controls
 
 
@@ -57,6 +58,10 @@ class FixtureReceiptTest(unittest.TestCase):
 
 
 class HostPinTest(unittest.TestCase):
+    def test_current_sdk_is_a_supported_unambiguous_default(self):
+        self.assertEqual(len(set(VALIDATION_REVISIONS)), 2)
+        self.assertIn(REV, VALIDATION_REVISIONS)
+
     @patch("check_pinned_upgrade.run")
     def test_selecting_december_requires_exact_clean_source(self, run):
         checkout = Path("disposable-source")
@@ -65,7 +70,7 @@ class HostPinTest(unittest.TestCase):
         verify_horizon_source(checkout, DECEMBER_HORIZON)
         self.assertEqual(run.call_args.args, (["git", "diff", "--quiet", "HEAD", "--"], checkout))
         run.reset_mock(side_effect=True)
-        run.return_value = CompletedProcess([], 0, REV + "\n")
+        run.return_value = CompletedProcess([], 0, NOVEMBER_HORIZON + "\n")
         with self.assertRaisesRegex(SystemExit, "selected revision"):
             verify_horizon_source(checkout, DECEMBER_HORIZON)
         self.assertEqual(run.call_count, 1)

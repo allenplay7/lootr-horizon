@@ -6,6 +6,44 @@ on:
   pull_request:
 
 jobs:
+  windows-trapped-fixture:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test the trapped-chest driver and Windows loopback ownership
+        run: python -m unittest discover -s tools -p test_check_trapped_multiplayer.py
+
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install 1.99.1 --profile minimal --component rustfmt --component clippy --target wasm32-unknown-unknown
+      - name: Install pinned Horizon SDK
+        run: python3 tools/sdk.py
+      - name: Check format
+        run: rustfmt +1.99.1 --check --edition 2024 src/lib.rs
+      - name: Check lints
+        run: cargo +1.99.1 clippy --all-targets --locked -- -D warnings
+      - name: Run tests
+        run: cargo +1.99.1 test --locked
+      - name: Test the trapped-chest LAN fixture driver
+        run: python3 -m unittest discover -s tools -p test_check_trapped_multiplayer.py
+      - name: Check block asset references
+        run: python3 -m unittest discover -s tools -p test_assets.py
+      - name: Check WebAssembly
+        run: cargo +1.99.1 check --locked --target wasm32-unknown-unknown
+      - name: Check Java save preflight format
+        run: cargo +1.99.1 fmt --manifest-path tools/save-preflight/Cargo.toml -- --check
+      - name: Check Java save preflight lints
+        run: cargo +1.99.1 clippy --manifest-path tools/save-preflight/Cargo.toml --all-targets --locked -- -D warnings
+      - name: Test Java save preflight
+        run: cargo +1.99.1 test --manifest-path tools/save-preflight/Cargo.toml --locked
+
+
   release-verifier:
     strategy:
       matrix:
@@ -18,31 +56,6 @@ jobs:
           python-version: '3.12'
       - name: Test the published asset verifier
         run: python -m unittest discover -s tools -p test_check_published_release.py
-
-  check:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install pinned Rust toolchain
-        run: rustup toolchain install 1.99.1 --profile minimal --component rustfmt --component clippy --target wasm32-unknown-unknown
-      - name: Install pinned Horizon SDK
-        run: python3 tools/sdk.py
-      - name: Test Java fixture timer evidence
-        run: python3 -m unittest discover -s tools -p test_check_pinned_upgrade.py
-      - name: Check format
-        run: rustfmt +1.99.1 --check --edition 2024 src/lib.rs
-      - name: Check lints
-        run: cargo +1.99.1 clippy --all-targets --locked -- -D warnings
-      - name: Run tests
-        run: cargo +1.99.1 test --locked
-      - name: Check WebAssembly
-        run: cargo +1.99.1 check --locked --target wasm32-unknown-unknown
-      - name: Check Java save preflight format
-        run: cargo +1.99.1 fmt --manifest-path tools/save-preflight/Cargo.toml -- --check
-      - name: Check Java save preflight lints
-        run: cargo +1.99.1 clippy --manifest-path tools/save-preflight/Cargo.toml --all-targets --locked -- -D warnings
-      - name: Test Java save preflight
-        run: cargo +1.99.1 test --manifest-path tools/save-preflight/Cargo.toml --locked
 
   save-preflight-windows:
     runs-on: windows-latest

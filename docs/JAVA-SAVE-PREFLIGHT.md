@@ -379,14 +379,13 @@ available. Set `HORIZON_RESOURCES` to the pinned prepared resources directory,
 including `datafix-tables.json`, to repeat with Horizon's exported tables.
 These offline tests do not resolve all item types or load a world in the host.
 
-For the December v0.4.4 gameplay candidate, use a clean checkout at
-`11cd4438f756aa5ed1fb90802dfde0cf7a9e38be` and explicitly pass
-`--horizon-revision 11cd4438f756aa5ed1fb90802dfde0cf7a9e38be`. This selects
-that exact checkout's DataFixer and locked dependencies. It does not
-retarget the standalone migration tool's source SDK. The default remains
-the original November revision. Use the selected revision's prepared
-resources, and do not take an export as proof of compatibility with any
-other host. The export records the selected validation revision.
+Current `main` defaults to the December Horizon revision
+`11cd4438f756aa5ed1fb90802dfde0cf7a9e38be`. To repeat a historical November
+result, explicitly pass `--horizon-revision 0b14f8acfd97fa2c750e42795249dcc981178ca4`
+and use the matching clean checkout and prepared resources. The selector
+chooses the exact DataFixer and its locked dependencies. It does not retarget
+the migration tool's source SDK. The export records the selected revision
+and is not proof of compatibility with another host.
 
 ### Reproduce with an upstream Java save
 

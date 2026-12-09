@@ -9,7 +9,10 @@ python tools/storage_probe.py --cli C:\path\to\cargo-horizon-mod.exe
 ```
 
 Install `dist/lootr_storage_probe.hmod` on the fixture server along with the
-candidate Lootr package. Give the observer operator level 2. Use
+candidate Lootr package. For a fixture host that runs WebAssembly, add
+`--wasm` to the same build command and install
+`dist/lootr_storage_probe-wasm.hmod` instead. Install only one probe variant
+per instance. Give the observer operator level 2. Use
 `/lootr-storage-probe <pos>` on each target. It reports pass or fail, never
 the item types, UUIDs, or inventory contents.
 
@@ -81,10 +84,13 @@ Horizon capability consumers and are not exercised by this probe.
 Install the same probe on the host and on the **remote guest**. The probe
 listens to accepted block-entity tags after decoding. It stores flags and
 the fixture positions and handles, never tags, private items, or UUIDs. It does not
-capture menu traffic, wire bytes, or malformed packets dropped by the host.
-Current Lootr publishes no block-entity tag fields, so the expected result
-for its blocks is no accepted nonempty tag. A golden control block proves
-both tested routes are active instead of assuming silence means isolation.
+capture menu traffic, custom appearance payloads, wire bytes, or malformed
+packets dropped by the host. Older Lootr sends an empty tag. With the
+per-viewer appearance feature, the only permitted nonempty tag is exactly
+`lootr_look_token` as a positive NBT Long. This is an opaque holder identity,
+not a claim state. An extra key, a wrong type, or a nonpositive value fails
+on either observed route. A golden control block proves both routes are
+active instead of assuming silence means isolation.
 
 1. In a disposable world, the host places
    `/setblock <pos> lootr_storage_probe:sync_control` beside the Lootr target,
@@ -100,6 +106,10 @@ both tested routes are active instead of assuming silence means isolation.
    the chunk and update routes, the target's block entity present at the
    end of that same chunk load, and both entities still present at report.
    Tags at other positions or in another dimension cannot satisfy this check.
+   On builds with appearance enabled, require the report to say
+   `opaque target chunk token observed` for an already initialized holder.
+   A pass with `no target chunk token observed` still checks the allowlist but
+   does not positively exercise the token on the target's chunk route.
    If the report remains inconclusive, fix the fixture setup before drawing
    any privacy conclusion.
 3. With the guest still watching, the host creates a claim and takes
@@ -115,6 +125,52 @@ both tested routes are active instead of assuming silence means isolation.
    not all network packet types or every third-party integration. Repeat for
    each Lootr block type. Disconnecting or explicitly resetting the probe
    clears any previous evidence.
+
+## Per-viewer appearance receipts
+
+Use two distinct TCP clients on a disposable offline-mode Horizon 26.3 server
+bound to loopback. The pinned host's `client_packet` hook does not see negotiated
+mod payloads, which are consumed by the raw dispatcher before that hook. The
+separate test relay observes just `lootr:appearance_v1` on the exact installed
+packages. It binds and connects only to IPv4 loopback and forwards the original
+bytes without changes. It writes one summary per connection, never a capture,
+holder token, UUID, or item. Use the shared-tag check above independently.
+
+Create the same control and single Lootr holder in one fixture chunk. Before
+starting the relays, let A claim the holder and withdraw its loot without B
+opening the holder. Leave both players outside the chunk and disconnect them.
+From the repository, compile the standalone decoder:
+
+```powershell
+rustc +1.99.1 --edition 2024 tests/fixtures/appearance_receipt.rs -o C:\Fixtures\appearance-receipt.exe
+```
+
+Run the following in two terminals, one relay per client. Use different
+`--listen-port` and `--report` values for the second. Change the server port
+and target coordinates to match the disposable fixture.
+
+```powershell
+python tools/appearance_wire_probe.py --server-port 25565 --listen-port 25566 --target 137 100 4 --decoder C:\Fixtures\appearance-receipt.exe --report C:\Fixtures\appearance-a.txt
+```
+
+1. Connect each client to its own relay and approach from opposite sides.
+   A must report a target snapshot and B must report `appearance empty only`.
+   `INCONCLUSIVE` is not a pass. If B also saw the target, an empty snapshot
+   arriving later cannot hide it.
+2. Let B open their own claim. Both latest snapshots must now contain the
+   target. Verify the ordinary storage control, withdraw independently and
+   check that depleted claims still receive a target snapshot.
+3. Save and fully stop the server, then restart it with the same fixture.
+   Start fresh relays with fresh reports, rejoin outside the chunk, and
+   check that both still receive the target. Verify that reopening does not
+   duplicate items, then reset A's claim. A must receive an empty snapshot
+   while B must still report `appearance target only` for this connection.
+
+An unexpected scoped row, a second row, extra bytes or a paginated frame fails
+the one-holder fixture. Unrelated well-headed snapshots do not count. This
+is not a validator for large paginated snapshots, rendered artwork, or
+unrelated channels. Use the relay only for this local offline test, not for a
+real save, an authenticated server, or an Internet-facing connection.
 
 ## Verified scope
 

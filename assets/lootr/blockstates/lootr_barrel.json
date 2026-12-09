@@ -1,26 +1,26 @@
 {
   "variants": {
     "facing=north": {
-      "model": "lootr:block/lootr_barrel"
+      "model": "lootr:block/lootr_barrel_world"
     },
     "facing=east": {
-      "model": "lootr:block/lootr_barrel",
+      "model": "lootr:block/lootr_barrel_world",
       "y": 90
     },
     "facing=south": {
-      "model": "lootr:block/lootr_barrel",
+      "model": "lootr:block/lootr_barrel_world",
       "y": 180
     },
     "facing=west": {
-      "model": "lootr:block/lootr_barrel",
+      "model": "lootr:block/lootr_barrel_world",
       "y": 270
     },
     "facing=up": {
-      "model": "lootr:block/lootr_barrel",
+      "model": "lootr:block/lootr_barrel_world",
       "x": 270
     },
     "facing=down": {
-      "model": "lootr:block/lootr_barrel",
+      "model": "lootr:block/lootr_barrel_world",
       "x": 90
     }
   }

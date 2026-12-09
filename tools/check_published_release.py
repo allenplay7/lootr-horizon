@@ -6,7 +6,9 @@ import io
 import json
 from pathlib import Path
 import re
+import subprocess
 import sys
+import tempfile
 import tomllib
 from urllib.error import URLError
 from urllib.parse import quote, urlsplit
@@ -130,7 +132,40 @@ def check_archive(data, version, manifest, *, wasm):
             raise ValueError("Native package does not match the intended Horizon build")
 
 
-def verify(version, manifest, native_digest, wasm_digest, read):
+def check_registry(cli, data, name, version, manifest, digest, *, wasm):
+    kind = "mod" if wasm else "native-mod"
+    # Check exactly the bytes that just passed SHA-256, never a second read of a
+    # mutable staging file or a second download from the published URL.
+    with tempfile.TemporaryDirectory(prefix="lootr-registry-") as directory:
+        package = Path(directory) / name
+        package.write_bytes(data)
+        try:
+            result = subprocess.run(
+                [str(cli), "check", str(package), "--kind", kind, "--json"],
+                capture_output=True, text=True, encoding="utf-8", timeout=60, check=False,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise ValueError(f"Horizon registry check timed out: {name}") from exc
+    try:
+        response = json.loads(result.stdout)
+    except (ValueError, TypeError) as exc:
+        raise ValueError(f"Horizon registry checker did not return JSON: {name}") from exc
+    if not isinstance(response, dict):
+        raise ValueError(f"Horizon registry checker did not return a report: {name}")
+    if result.returncode or response.get("ok") is not True:
+        reason = response.get("error") or f"checker exited {result.returncode}"
+        raise ValueError(f"Horizon registry rejected {name}: {reason}")
+    report = response.get("report")
+    expected = {"id": manifest["id"], "version": version, "kind": kind,
+                "wasm": wasm, "sha256": digest, "size": len(data)}
+    if not wasm:
+        expected["game"] = manifest["native"]["game"]
+    if not isinstance(report, dict) or any(report.get(key) != value for key, value in expected.items()):
+        raise ValueError(f"Horizon registry checker reported different package facts: {name}")
+    return report
+
+
+def verify(version, manifest, native_digest, wasm_digest, read, *, registry_cli=None):
     if not VERSION.fullmatch(version) or manifest.get("version") != version:
         raise ValueError("Use the version from the verified release source manifest")
     if manifest.get("id") != "lootr":
@@ -151,9 +186,13 @@ def verify(version, manifest, native_digest, wasm_digest, read):
         if actual != want:
             raise ValueError(f"Package SHA-256 differs from the verified pre-upload digest: {name}")
         check_archive(data, version, manifest, wasm=variant == "wasm")
-        verified[variant] = {"asset": release_url(version, name),
-                             "checksum": release_url(version, f"{name}.sha256"),
-                             "sha256": actual, "bytes": len(data)}
+        facts = {"asset": release_url(version, name),
+                 "checksum": release_url(version, f"{name}.sha256"),
+                 "sha256": actual, "bytes": len(data)}
+        if registry_cli is not None:
+            facts["registry"] = check_registry(registry_cli, data, name, version, manifest, actual,
+                                               wasm=variant == "wasm")
+        verified[variant] = facts
     return verified
 
 
@@ -162,6 +201,8 @@ def main(argv=None):
     parser.add_argument("--version", required=True, help="Release version without its leading v")
     parser.add_argument("--native-sha256", required=True, help="Recorded digest of the verified build")
     parser.add_argument("--wasm-sha256", help="Recorded digest if WebAssembly was also published")
+    parser.add_argument("--registry-cli", type=Path,
+                        help="cargo-horizon-mod executable built at the Horizon registry's pin")
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--download", action="store_true", help="Fetch fresh assets from GitHub")
     source.add_argument("--directory", type=Path, help="Verify files already downloaded together")
@@ -169,7 +210,9 @@ def main(argv=None):
     try:
         manifest = tomllib.loads((ROOT / "horizon-mod.toml").read_text(encoding="utf-8"))
         read = download if args.download else directory_reader(args.directory)
-        assets = verify(args.version, manifest, args.native_sha256, args.wasm_sha256, read)
+        registry_cli = args.registry_cli.resolve(strict=True) if args.registry_cli else None
+        assets = verify(args.version, manifest, args.native_sha256, args.wasm_sha256, read,
+                        registry_cli=registry_cli)
     except (OSError, KeyError, AttributeError, ValueError, zipfile.BadZipFile) as exc:
         print(f"Release asset verification failed: {exc}", file=sys.stderr)
         return 1

@@ -138,9 +138,10 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "lootr-horizon"
-version = "0.4.3"
+version = "0.4.5"
 dependencies = [
  "horizon-mod-api",
+ "serde_json",
 ]
 
 [[package]]

@@ -8,6 +8,8 @@ use api::{
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+#[cfg(test)]
+mod drop_table_tests;
 mod lifecycle;
 mod storage;
 
@@ -62,6 +64,7 @@ struct Session {
     window: i32,
     generation: i64,
     container: Container,
+    redstone_live: bool,
 }
 
 type MenuSessions = Arc<Mutex<HashMap<u128, Session>>>;
@@ -72,7 +75,9 @@ fn opener_count(sessions: &MenuSessions, dimension: &str, pos: [i32; 3]) -> i32 
         .unwrap()
         .values()
         .filter(|session| {
-            session.container.level.dimension_id() == dimension && session.container.pos == pos
+            session.redstone_live
+                && session.container.level.dimension_id() == dimension
+                && session.container.pos == pos
         })
         .count()
         .min(15) as i32
@@ -243,6 +248,7 @@ impl Lootr {
                     Session {
                         window,
                         generation,
+                        redstone_live: true,
                         container,
                     },
                 );
@@ -278,6 +284,24 @@ impl Lootr {
 
 #[api::horizon_mod]
 impl Hooks for Lootr {
+    fn block_changed(&self, level: &dyn api::LevelHost, event: &mut api::BlockChangedEvent) {
+        if event.old.block() == event.new.block()
+            || level.state_block(event.old) != Some(TRAPPED_CHEST)
+        {
+            return;
+        }
+        // The committed block change arrives before neighbour updates but
+        // cannot close windows. Stop old viewers driving redstone now and
+        // leave their actual retirement to the writable menu/tick path.
+        let dimension = event.dimension.key().id();
+        let pos = [event.pos.x, event.pos.y, event.pos.z];
+        for session in self.menus.lock().unwrap().values_mut() {
+            if session.container.level.dimension_id() == dimension && session.container.pos == pos {
+                session.redstone_live = false;
+            }
+        }
+    }
+
     fn register(&self, registrar: &mut dyn Registrar, _: &RegistrationContext) {
         let kind = registrar
             .block_entity_type("lootr:personal_loot")
@@ -908,5 +932,174 @@ mod command_tests {
         ] {
             assert_eq!(parse_player_uuid(invalid), None);
         }
+    }
+}
+
+#[cfg(test)]
+mod trapped_redstone_tests {
+    use super::*;
+    use api::prelude::BlockEntitiesHost;
+    use api::testing::{FakeHost, FakeLevel};
+
+    const POS: [i32; 3] = [10, 64, -2];
+
+    fn container(host: &mut FakeHost, pos: [i32; 3]) -> Container {
+        let level = host.level.level();
+        host.level.block_entity(pos);
+        Container {
+            entity: host.block_entity(level, pos).unwrap(),
+            level,
+            pos,
+        }
+    }
+
+    fn open_session(lootr: &Lootr, player: u128, window: i32, container: Container) {
+        lootr.menus.lock().unwrap().insert(
+            player,
+            Session {
+                window,
+                generation: 0,
+                redstone_live: true,
+                container,
+            },
+        );
+    }
+
+    #[test]
+    fn simultaneous_viewers_close_and_disconnect_independently() {
+        let mut host = FakeHost::new();
+        let chest = container(&mut host, POS);
+        let lootr = Lootr::default();
+        let count = || opener_count(&lootr.menus, chest.level.dimension_id(), POS);
+        let close = |host: &mut FakeHost, uuid, window| {
+            lootr.menu_closed(host, &mut MenuClosedEvent { uuid, window });
+        };
+
+        assert_eq!(count(), 0);
+        open_session(&lootr, 1, 3, chest);
+        assert_eq!(count(), 1);
+        open_session(&lootr, 2, 3, chest); // Window IDs are per player.
+        assert_eq!(count(), 2);
+
+        // A queued close for an older window must not affect either current menu.
+        close(&mut host, 1, 2);
+        assert_eq!(count(), 2);
+        close(&mut host, 1, 3);
+        assert_eq!(count(), 1);
+
+        lootr.player_logged_out(
+            &mut host,
+            &mut api::PlayerLoggedOutEvent {
+                player: 2,
+                name: "Guest",
+            },
+        );
+        assert_eq!(count(), 0);
+        close(&mut host, 2, 3); // A close after logout is harmless.
+        assert_eq!(count(), 0);
+    }
+
+    #[test]
+    fn removed_trap_stops_powering_before_the_stale_menus_retire() {
+        struct FixtureStates;
+        impl api::LevelHost for FixtureStates {
+            fn state_block(&self, state: api::BlockState) -> Option<&str> {
+                match state.ordinal() {
+                    0 | 1 => Some(TRAPPED_CHEST),
+                    2 => Some("minecraft:air"),
+                    3 => Some("minecraft:trapped_chest"),
+                    _ => None,
+                }
+            }
+        }
+        let state = |value| {
+            api::BlockState::from(api::BlockStateRecord::new(
+                api::__private::parts_installation::block_key(if value < 2 {
+                    0
+                } else {
+                    u32::from(value)
+                }),
+                value,
+            ))
+        };
+        let mut host = FakeHost::new();
+        let mut nether = FakeHost::new();
+        nether.level = FakeLevel::new("minecraft:the_nether");
+        let trap = container(&mut host, POS);
+        let other_pos = [11, 64, -2];
+        let neighbor = container(&mut host, other_pos);
+        let elsewhere = container(&mut nether, POS);
+        let lootr = Lootr::default();
+        open_session(&lootr, 1, 3, trap);
+        open_session(&lootr, 2, 3, trap);
+        open_session(&lootr, 3, 3, neighbor);
+        open_session(&lootr, 4, 3, elsewhere);
+        let power = || opener_count(&lootr.menus, trap.level.dimension_id(), POS);
+        let observe = |old, new| {
+            lootr.block_changed(
+                &FixtureStates,
+                &mut api::BlockChangedEvent {
+                    dimension: api::LevelDimension::Overworld,
+                    pos: api::BlockPos::new(POS[0], POS[1], POS[2]),
+                    old: state(old),
+                    new: state(new),
+                },
+            )
+        };
+        // An unrelated vanilla removal or an in-kind change keeps the viewers.
+        observe(3, 2);
+        observe(0, 1);
+        assert_eq!(power(), 2);
+        // Horizon emits these two notifications before neighbour updates.
+        observe(1, 2);
+        observe(2, 0);
+        assert_eq!(power(), 0);
+        assert_eq!(
+            opener_count(&lootr.menus, trap.level.dimension_id(), other_pos),
+            1
+        );
+        assert_eq!(
+            opener_count(&lootr.menus, elsewhere.level.dimension_id(), POS),
+            1
+        );
+        assert_eq!(
+            lootr.menus.lock().unwrap().len(),
+            4,
+            "read-only hook cannot close the windows"
+        );
+        open_session(&lootr, 5, 4, trap);
+        assert_eq!(power(), 1, "only a new viewer powers the replacement");
+    }
+
+    #[test]
+    fn signal_counts_only_the_matching_dimension_and_position_and_caps_at_fifteen() {
+        let mut host = FakeHost::new();
+        let mut nether = FakeHost::new();
+        nether.level = FakeLevel::new("minecraft:the_nether");
+        let chest = container(&mut host, POS);
+        let neighbor = container(&mut host, [11, 64, -2]);
+        let same_pos_nether = container(&mut nether, POS);
+        let lootr = Lootr::default();
+
+        open_session(&lootr, 100, 1, neighbor);
+        open_session(&lootr, 101, 1, same_pos_nether);
+        for player in 1..=14 {
+            open_session(&lootr, player, 1, chest);
+        }
+        assert_eq!(
+            opener_count(&lootr.menus, chest.level.dimension_id(), POS),
+            14
+        );
+        for player in 15..=16 {
+            open_session(&lootr, player, 1, chest);
+        }
+        assert_eq!(
+            opener_count(&lootr.menus, chest.level.dimension_id(), POS),
+            15
+        );
+        assert_eq!(
+            opener_count(&lootr.menus, nether.level.level().dimension_id(), POS),
+            1
+        );
     }
 }

@@ -37,7 +37,8 @@ fn install_pools(table_id: &str, table: &mut Value) -> bool {
             "entries": [{
                 "type": "minecraft:item", "name": "minecraft:emerald",
                 "conditions": [{"type": CONDITION, "allow": true}],
-                "functions": [{"type": FUNCTION, "amount": 3}]
+                // Table load edits Horizon JSON, after pack translation.
+                "modifier": [{"type": FUNCTION, "amount": 3}]
             }]
         }),
         json!({
@@ -127,6 +128,9 @@ mod tests {
         assert_eq!(table["pools"][0], source["pools"][0]);
         assert_eq!(table["random_sequence"], source["random_sequence"]);
         assert_eq!(table["pools"].as_array().unwrap().len(), 4);
+        let gated = &table["pools"][2]["entries"][0];
+        assert_eq!(gated["modifier"][0], json!({"type": FUNCTION, "amount": 3}));
+        assert!(gated.get("functions").is_none());
 
         let mut malformed = json!({"pools": false});
         assert!(!install_pools(TABLE, &mut malformed));

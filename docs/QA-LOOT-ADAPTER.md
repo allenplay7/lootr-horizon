@@ -9,7 +9,9 @@ The data pack's `lootr_adapter_qa:chests/contract` table has one plain iron
 nugget before any hook. The probe's `loot_table_load` listener appends a
 diamond control, an emerald gated by its custom condition and changed
 from one to three by its custom function, and a gold nugget denied by that
-condition. No other table is changed. The level-two
+condition. The table-load callback receives Horizon loot JSON after pack
+translation. Insert custom function entries under `modifier`, not the
+Minecraft source pack field `functions`. No other table is changed. The level-two
 `/lootr-adapter-report` command reports aggregate callback counts only.
 It does not print any item, UUID, or saved slot. This is a fixture for
 standard Horizon extensions, not an extension API added to Lootr.

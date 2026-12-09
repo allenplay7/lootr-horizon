@@ -1,8 +1,12 @@
 #![forbid(unsafe_code)]
 
 use mod_api as api;
+use std::sync::Mutex;
 
 const COMMAND: &str = "lootr-team-identity-probe";
+const LIFETIME: &str = "lootr-team-lifetime-probe";
+const TARGET: &str = "qa_team";
+const CONTROL: &str = "qa_other";
 const MARKER: [i32; 3] = [0, 100, 0];
 
 fn may_probe(permission: u8, game_tests: impl FnOnce() -> bool) -> bool {
@@ -29,6 +33,25 @@ fn distinct(left: u128, right: u128) -> bool {
     left != right
 }
 
+fn marked_world(host: &dyn api::ServerHost, event: &api::RunModCommandEvent<'_>) -> Option<()> {
+    let level = host.level(host.dimension())?;
+    (level.dimension() == event.command.dimension
+        && level.is_loaded(host, MARKER)
+        && fixture(level.dimension_id(), &level.block(host, MARKER)?.id(host)))
+    .then_some(())
+}
+
+fn compare_handle<T: Eq>(saved: Option<&T>, current: Option<&T>) -> &'static str {
+    match (saved, current) {
+        (None, _) => "Lootr team lifetime probe: no checkpoint.",
+        (Some(_), None) => "Lootr team lifetime probe: no current team.",
+        (Some(saved), Some(current)) if saved == current => {
+            "Lootr team lifetime probe: same handle."
+        }
+        (Some(_), Some(_)) => "Lootr team lifetime probe: distinct handle.",
+    }
+}
+
 fn observe(
     host: &mut dyn api::ServerHost,
     event: &api::RunModCommandEvent<'_>,
@@ -42,14 +65,10 @@ fn observe(
     let api::CommandArgumentValue::Player(right) = event.command.argument("right")? else {
         return None;
     };
-    let level = host.level(host.dimension())?;
-    if !distinct(left.uuid(), right.uuid())
-        || level.dimension() != event.command.dimension
-        || !level.is_loaded(host, MARKER)
-        || !fixture(level.dimension_id(), &level.block(host, MARKER)?.id(host))
-    {
+    if !distinct(left.uuid(), right.uuid()) {
         return None;
     }
+    marked_world(host, event)?;
     // This only asks the policy predicate. No hit, claim, inventory or team changes.
     let left = left.entity();
     let right = right.entity();
@@ -60,7 +79,40 @@ fn observe(
 }
 
 #[derive(Default)]
-struct TeamIdentityProbe;
+struct TeamIdentityProbe {
+    checkpoint: Mutex<Option<api::TeamRef>>,
+}
+
+impl TeamIdentityProbe {
+    fn lifetime(
+        &self,
+        host: &dyn api::ServerHost,
+        event: &api::RunModCommandEvent<'_>,
+    ) -> Option<&'static str> {
+        marked_world(host, event)?;
+        let api::CommandArgumentValue::String(action) = event.command.argument("checkpoint")?
+        else {
+            return None;
+        };
+        match action.as_str() {
+            "remember" => {
+                let Some(current) = host.team(TARGET) else {
+                    return Some("Lootr team lifetime probe: no current team.");
+                };
+                *self.checkpoint.lock().unwrap() = Some(current);
+                Some("Lootr team lifetime probe: checkpoint remembered.")
+            }
+            "compare" | "control" => {
+                let current = host.team(if action == "control" { CONTROL } else { TARGET });
+                Some(compare_handle(
+                    self.checkpoint.lock().unwrap().as_ref(),
+                    current.as_ref(),
+                ))
+            }
+            _ => None,
+        }
+    }
+}
 
 #[api::horizon_mod]
 impl api::Hooks for TeamIdentityProbe {
@@ -73,6 +125,14 @@ impl api::Hooks for TeamIdentityProbe {
             "lootr-team-identity-probe <left:player> <right:player>",
             2,
         ));
+        event.commands.push(api::Command::op(
+            "lootr-team-lifetime-probe <checkpoint:word>",
+            2,
+        ));
+    }
+
+    fn server_stopped(&self, _: &mut dyn api::ServerHost, _: &mut api::ServerStoppedEvent) {
+        *self.checkpoint.lock().unwrap() = None;
     }
 
     fn run_mod_command(
@@ -80,13 +140,19 @@ impl api::Hooks for TeamIdentityProbe {
         host: &mut dyn api::ServerHost,
         event: &mut api::RunModCommandEvent<'_>,
     ) -> api::Flow {
-        if event.command.literals != [COMMAND] {
+        let lifetime = event.command.literals == [LIFETIME];
+        if !lifetime && event.command.literals != [COMMAND] {
             return api::Flow::Continue;
         }
         let message = if may_probe(event.source.permission().level(), || {
             host.game_tests_enabled()
         }) {
-            observe(host, event).unwrap_or("Lootr team probe fixture is unavailable.")
+            let result = if lifetime {
+                self.lifetime(host, event)
+            } else {
+                observe(host, event)
+            };
+            result.unwrap_or("Lootr team probe fixture is unavailable.")
         } else {
             "Lootr team probe requires operator level 2 and --game-tests."
         };
@@ -130,5 +196,13 @@ mod tests {
         }
         assert!(!may_probe(2, || false));
         assert!(may_probe(2, || true));
+    }
+
+    #[test]
+    fn lifetime_comparison_distinguishes_unavailable_and_unequal_handles() {
+        assert!(compare_handle(None, Some(&"other")).contains("no checkpoint"));
+        assert!(compare_handle(Some(&"target"), None).contains("no current team"));
+        assert!(compare_handle(Some(&"target"), Some(&"target")).contains("same handle"));
+        assert!(compare_handle(Some(&"target"), Some(&"other")).contains("distinct handle"));
     }
 }

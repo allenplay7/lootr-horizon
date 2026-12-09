@@ -506,6 +506,7 @@ impl Hooks for Lootr {
             ),
             api::Command::op("lootr prepare <pos:block_pos>", 2),
             api::Command::op("lootr force-chunk <pos:block_pos>", 2),
+            api::Command::op("lootr force-radius <pos:block_pos> <radius:integer>", 2),
             api::Command::op("lootr inspect-area <from:block_pos> <to:block_pos>", 2),
             api::Command::op("lootr prepare-area <from:block_pos> <to:block_pos>", 2),
             api::Command::op("lootr schedule-refresh <pos:block_pos>", 2),
@@ -553,7 +554,7 @@ impl Hooks for Lootr {
             );
             return Flow::Cancel;
         }
-        if action == "force-chunk"
+        if matches!(action.as_str(), "force-chunk" | "force-radius")
             && !matches!(
                 event.source,
                 api::CommandSource::Player { .. } | api::CommandSource::Console { .. }
@@ -561,7 +562,7 @@ impl Hooks for Lootr {
         {
             respond(
                 host,
-                "Lootr force-chunk requires player chat or the server console.".into(),
+                format!("Lootr {action} requires player chat or the server console."),
             );
             return Flow::Cancel;
         }
@@ -646,6 +647,40 @@ impl Hooks for Lootr {
             respond(host, "A block position is required.".into());
             return Flow::Cancel;
         };
+        if action == "force-radius" {
+            let candidates = match event.command.argument("radius") {
+                Some(api::CommandArgumentValue::Integer(radius)) => {
+                    chunk_conversion::radius_chunks(*pos, *radius)
+                }
+                _ => None,
+            };
+            let message = if !self.settings.lock().unwrap().conversion_enabled() {
+                "Lootr conversion is disabled. Nothing was queued.".into()
+            } else if let Some(chunks) = candidates {
+                let loaded: Vec<_> = chunks
+                    .filter(|&at| {
+                        level
+                            .chunk_ref(host, at)
+                            .is_some_and(|chunk| chunk.loaded(host))
+                    })
+                    .collect();
+                if loaded.is_empty() {
+                    "No chunks in the radius are loaded. Nothing was queued.".into()
+                } else {
+                    let count = loaded.len();
+                    match self.chunk_recheck.queue_operator_batch(&dimension, loaded) {
+                        Ok(added) => format!(
+                            "Queued {added} new Lootr rechecks in {dimension} ({count} loaded in range). No claims were changed."
+                        ),
+                        Err(_) => "Lootr recheck queue is full. Nothing was queued.".into(),
+                    }
+                }
+            } else {
+                "Lootr force-radius requires a radius of 1 or 2 chunks.".into()
+            };
+            respond(host, message);
+            return Flow::Cancel;
+        }
         if action == "force-chunk" {
             let [x, z] = chunk_conversion::chunk_at(*pos);
             let message = if !self.settings.lock().unwrap().conversion_enabled() {
@@ -1335,7 +1370,7 @@ mod command_tests {
                 commands: &mut commands,
             },
         );
-        assert_eq!(commands.len(), 16);
+        assert_eq!(commands.len(), 17);
         assert!(commands.iter().all(|command| command.level == 2));
         assert!(
             commands.iter().any(
@@ -1362,6 +1397,7 @@ mod command_tests {
             "lootr reset-area-uuid <from:block_pos> <to:block_pos> <uuid:word>",
             "lootr prepare <pos:block_pos>",
             "lootr force-chunk <pos:block_pos>",
+            "lootr force-radius <pos:block_pos> <radius:integer>",
             "lootr inspect-area <from:block_pos> <to:block_pos>",
             "lootr prepare-area <from:block_pos> <to:block_pos>",
         ] {
@@ -1406,6 +1442,7 @@ mod command_tests {
                 "preview-reset-area",
                 "reset-area-uuid",
                 "force-chunk",
+                "force-radius",
             ] {
                 let command = api::CommandInvocation::new(
                     vec!["lootr".into(), action.into()],
@@ -1431,6 +1468,9 @@ mod command_tests {
                         }
                         "force-chunk" => {
                             "Lootr force-chunk requires player chat or the server console."
+                        }
+                        "force-radius" => {
+                            "Lootr force-radius requires player chat or the server console."
                         }
                         _ => denial,
                     }

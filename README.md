@@ -39,6 +39,7 @@ These commands require operator level 2. The position is in the command's execut
 /lootr reset-area-uuid <from> <to> <player-uuid>
 /lootr prepare <pos>
 /lootr force-chunk <pos>
+/lootr force-radius <pos> <1|2>
 /lootr inspect-area <from> <to>
 /lootr prepare-area <from> <to>
 /lootr schedule-refresh <pos>
@@ -54,7 +55,7 @@ Use `preview-reset-area` from operator chat or the server console to count one p
 
 Use `prepare` to convert a supported loaded vanilla container that still has its pending loot table. It preserves the signed seed, facing, supported state and any literal custom title without rolling loot or creating a claim. Stocked, locked, paired, styled-name and otherwise unsupported containers stay vanilla. `inspect-area` lists up to eight candidates without changing anything. `prepare-area` rechecks and converts up to 32 eligible blocks across at most 4,096 loaded positions. An unexpected write failure stops the batch and reports any earlier conversions. The host does not roll back earlier block swaps. [Disposable preparation fixture](docs/QA-CLAIM-INSPECTION.md#prepare-pending-vanilla-storage).
 
-Use `force-chunk` to queue one already-loaded chunk for a conservative recheck on the next level tick. This is an explicit operator action and works with automatic conversion on chunk load off. It still honors the global conversion switch and dimension, table and namespace filters. It never loads or generates chunks, rolls loot, resets claims or converts stocked storage. [Disposable queue fixture](docs/QA-FORCE-CHUNK.md).
+Use `force-chunk` to queue one already-loaded chunk for a conservative recheck. Use `force-radius` to include loaded chunks up to one or two chunks away, including diagonals. The queue processes up to four operator requests per level tick and refuses an entire request if it would exceed 25 outstanding operator chunks. This is an explicit operator action and works with automatic conversion on chunk load off. It still honors the global conversion switch and dimension, table and namespace filters. It never loads or generates chunks, rolls loot, resets claims or converts stocked storage. [Disposable queue fixture](docs/QA-FORCE-CHUNK.md).
 
 `schedule-refresh` and `schedule-decay` save or replace just the selected deadline using the current `refresh_ticks` or `decay_ticks` duration. The command is refused when that duration is zero. Scheduling does not change any loot or close any menus before the deadline. The existing `decay` command remains immediate.
 

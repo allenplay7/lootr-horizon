@@ -110,6 +110,8 @@ public final class JavaLootrFixture implements FabricGameTest {
                 "torch", "potion", "potion", "stone_pickaxe", "milk_bucket"};
             case "pillager_outpost" -> new String[]{"arrow", "crossbow", "dark_oak_log", "experience_bottle",
                 "goat_horn", "sentry_armor_trim_smithing_template", "tripwire_hook"};
+            case "shipwreck_map" -> new String[]{"compass", "map", "clock", "paper",
+                "feather", "book", "coast_armor_trim_smithing_template"};
             case "shipwreck_supply" -> new String[]{"bamboo", "carrot", "coast_armor_trim_smithing_template",
                 "moss_block", "paper", "poisonous_potato", "potato", "pumpkin", "suspicious_stew",
                 "leather_helmet", "leather_chestplate", "leather_leggings", "leather_boots"};

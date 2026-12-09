@@ -93,7 +93,7 @@ team identities into individual accounts.
 
 Staging accepts supported plain items from the 1.21.1 `simple_dungeon`,
 `abandoned_mineshaft`, `desert_pyramid`, `buried_treasure`,
-`shipwreck_supply`, `underwater_ruin_big`, `underwater_ruin_small`,
+`shipwreck_supply`, `shipwreck_map`, `underwater_ruin_big`, `underwater_ruin_small`,
 `village/village_weaponsmith`, `pillager_outpost`, `nether_bridge`,
 `stronghold_library`, `stronghold_corridor`, and `trial_chambers/corridor` loot tables, the standard Water Breathing potion from
 buried treasure, single-effect shipwreck stew, standard enchanted books, plain emeralds
@@ -592,6 +592,17 @@ Java fixture saves the decoration through the vanilla map API. The pinned
 offline tests require both the new item ID and the original target and
 pixels. This is not the Java `custom-map` operator job or a test of
 structure location and generation.
+
+Use `--fixture-table shipwreck_map --fixture-treasure-map` to check a
+shipwreck map chest. It keeps its own signed loot-table seed, the ordinary
+compass, empty map, clock, paper, feather, book and Coast trim stacks, and
+the separate bound treasure map. The empty map does not allocate an ID or
+depend on the world map store. Clock and feather accept the same literal
+name handling as other plain stacks. Counts outside the vanilla stack
+limit and arbitrary components, including a map ID attached to any of
+the ordinary stacks, still refuse the export. The GameTest uses the real
+Java Lootr save API and vanilla map API. It does not generate a shipwreck
+or locate a buried-treasure structure.
 
 ### Generate a Nether or End fixture
 

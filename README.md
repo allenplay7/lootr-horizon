@@ -22,6 +22,8 @@ Converted blocks expose zero shared item slots to hoppers and other automation. 
 
 The native package uses the supplied Treasurework unclaimed or claimed design for each viewer independently, including barrels. A saved personal claim counts as claimed even when it is empty; resetting or refreshing that claim restores its unclaimed appearance. The private appearance channel sends only the receiving player's claimed positions, bound to an opaque holder token. Shared block-entity updates contain that token and no claimant UUIDs, loot tables or private items. The original [Treasurework resource pack](resourcepacks/Lootr-Treasurework-Horizon-26.3.zip) is available separately. Its art is retained byte-for-byte, and block item models provide inventory and overlay icons.
 
+A private menu refuses unreadable saved claims instead of replacing them. Withdrawals move only what fits in the player's main inventory, leaving the rest in the claim. [Disposable private-claim checks](docs/QA-PRIVATE-CLAIMS.md).
+
 ## Operator commands
 
 These commands require operator level 2. The position is in the command's execution dimension and must refer to a loaded, converted Lootr container. They work from chat, functions, and the server console.

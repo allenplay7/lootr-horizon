@@ -71,42 +71,14 @@ pub(crate) fn reset_owned_claim(
     player: u128,
 ) -> TargetedReset {
     let key = player_key(player);
-    if data.keys().any(|stored| {
-        let stored = stored.to_string_lossy();
-        stored != key
-            && stored
-                .strip_prefix(PLAYER_PREFIX)
-                .is_some_and(|suffix| suffix.eq_ignore_ascii_case(&key[PLAYER_PREFIX.len()..]))
-    }) {
+    if has_owner_alias(data, &key) {
         return TargetedReset::AmbiguousOwner;
     }
     let key = key.as_str().into();
-    let inventory = match data.get(&key) {
+    match data.get(&key) {
         None => return TargetedReset::Missing,
-        Some(Tag::Compound(inventory)) => inventory,
-        Some(_) => return TargetedReset::Unreadable,
-    };
-    if !inventory.iter().all(|(key, value)| {
-        let key = key.to_string_lossy();
-        let Ok(slot) = key.parse::<usize>() else {
-            return false;
-        };
-        if slot >= SLOTS || slot.to_string() != key {
-            return false;
-        }
-        let Tag::Compound(stack) = value else {
-            return false;
-        };
-        stack.keys().all(|field| {
-            matches!(
-                field.to_string_lossy().as_str(),
-                "id" | "count" | "components"
-            )
-        }) && matches!(stack.get(&"id".into()), Some(Tag::String(id)) if id.to_string().is_ok())
-            && stack.contains_key(&"count".into())
-            && ItemStack::from_nbt(host, stack).is_some()
-    }) {
-        return TargetedReset::Unreadable;
+        Some(Tag::Compound(inventory)) if decode(host, inventory).is_ok() => {}
+        _ => return TargetedReset::Unreadable,
     }
     data.remove(&key);
     TargetedReset::Removed
@@ -126,16 +98,53 @@ pub fn has_inventory(data: &Compound, player: u128) -> bool {
     data.contains_key(&player_key(player).as_str().into())
 }
 
+fn has_owner_alias(data: &Compound, key: &str) -> bool {
+    if !key.as_bytes()[PLAYER_PREFIX.len()..]
+        .iter()
+        .any(u8::is_ascii_alphabetic)
+    {
+        return false;
+    }
+    data.keys().any(|name| {
+        name.0.len() == key.len()
+            && name
+                .0
+                .iter()
+                .zip(key.bytes())
+                .enumerate()
+                .all(|(index, (&saved, expected))| {
+                    saved == u16::from(expected)
+                        || (index >= PLAYER_PREFIX.len()
+                            && saved == u16::from(expected.to_ascii_uppercase()))
+                })
+            && name.0.iter().copied().ne(key.encode_utf16())
+    })
+}
+
 fn decode(host: &dyn Host, inventory: &Compound) -> Result<Vec<Option<ItemStack>>, ()> {
-    (0..SLOTS)
-        .map(
-            |slot| match inventory.get(&slot.to_string().as_str().into()) {
-                Some(Tag::Compound(stack)) => ItemStack::from_nbt(host, stack).map(Some).ok_or(()),
-                None => Ok(None),
-                _ => Err(()),
-            },
-        )
-        .collect()
+    let mut slots = vec![None; SLOTS];
+    for (key, value) in inventory {
+        let key = key.to_string_lossy();
+        let slot = key.parse::<usize>().map_err(|_| ())?;
+        if slot >= SLOTS || slot.to_string() != key {
+            return Err(());
+        }
+        let Tag::Compound(stack) = value else {
+            return Err(());
+        };
+        if !stack.keys().all(|field| {
+            matches!(
+                field.to_string_lossy().as_str(),
+                "id" | "count" | "components"
+            )
+        }) || !matches!(stack.get(&"id".into()), Some(Tag::String(id)) if id.to_string().is_ok())
+            || !stack.contains_key(&"count".into())
+        {
+            return Err(());
+        }
+        slots[slot] = Some(ItemStack::from_nbt(host, stack).ok_or(())?);
+    }
+    Ok(slots)
 }
 
 pub fn clear_inventories(data: &mut Compound) {
@@ -147,15 +156,69 @@ pub fn clear_inventories(data: &mut Compound) {
     });
 }
 
+/// An absent claim may roll loot. An unreadable or aliased claim may not.
+pub(crate) fn load_inventory(
+    host: &dyn Host,
+    data: &Compound,
+    player: u128,
+) -> Result<Option<Vec<Option<ItemStack>>>, ()> {
+    let key = player_key(player);
+    if has_owner_alias(data, &key) {
+        return Err(());
+    }
+    match data.get(&key.as_str().into()) {
+        None => Ok(None),
+        Some(Tag::Compound(inventory)) => decode(host, inventory).map(Some),
+        Some(_) => Err(()),
+    }
+}
+
 pub fn read_inventory(
     host: &dyn Host,
     data: &Compound,
     player: u128,
 ) -> Result<Vec<Option<ItemStack>>, ()> {
-    let Some(Tag::Compound(inventory)) = data.get(&player_key(player).as_str().into()) else {
+    load_inventory(host, data, player)?.ok_or(())
+}
+
+/// Debit the selected slot from the same validated snapshot used for the
+/// menu. Keep the original count width and all other saved fields intact.
+pub(crate) fn withdraw_slot(
+    host: &dyn Host,
+    data: &mut Compound,
+    player: u128,
+    slot: usize,
+    expected: &ItemStack,
+    taken: u32,
+) -> Result<(), ()> {
+    let remaining = expected.count().checked_sub(taken).ok_or(())?;
+    if taken == 0 || slot >= SLOTS {
+        return Err(());
+    }
+    let Some(Tag::Compound(inventory)) = data.get_mut(&player_key(player).as_str().into()) else {
         return Err(());
     };
-    decode(host, inventory)
+    let key = slot.to_string();
+    let key = key.as_str().into();
+    let Some(Tag::Compound(stack)) = inventory.get_mut(&key) else {
+        return Err(());
+    };
+    if ItemStack::from_nbt(host, stack).as_ref() != Some(expected) {
+        return Err(());
+    }
+    if remaining == 0 {
+        inventory.remove(&key);
+    } else {
+        let count = match stack.get(&"count".into()) {
+            Some(Tag::Byte(_)) => Tag::Byte(i8::try_from(remaining).map_err(|_| ())?),
+            Some(Tag::Short(_)) => Tag::Short(i16::try_from(remaining).map_err(|_| ())?),
+            Some(Tag::Int(_)) => Tag::Int(i32::try_from(remaining).map_err(|_| ())?),
+            Some(Tag::Long(_)) => Tag::Long(i64::from(remaining)),
+            _ => return Err(()),
+        };
+        stack.insert("count".into(), count);
+    }
+    Ok(())
 }
 
 fn encode(host: &dyn Host, slots: &[Option<ItemStack>]) -> Result<Compound, ()> {
@@ -395,5 +458,78 @@ mod tests {
             assert_eq!(data, before);
             set_inventory(&host, &mut data, 0xab, &[]).unwrap();
         }
+    }
+
+    #[test]
+    fn only_a_truly_missing_claim_can_open_with_a_new_roll() {
+        let host = FakeHost::new();
+        let alias = format!("{PLAYER_PREFIX}{:032X}", 0xab_u128);
+        let mut data = Compound::new();
+        assert_eq!(load_inventory(&host, &data, 0xab), Ok(None));
+        data.insert(alias.as_str().into(), Tag::Compound(Compound::new()));
+        assert!(load_inventory(&host, &data, 0xab).is_err());
+        set_inventory(&host, &mut data, 0xab, &[]).unwrap();
+        assert!(read_inventory(&host, &data, 0xab).is_err());
+        let other = 0xcd;
+        data.insert(
+            player_key(other).as_str().into(),
+            Tag::compound([("27", Tag::String("unknown fixture slot".into()))]),
+        );
+        assert!(load_inventory(&host, &data, other).is_err());
+        set_inventory(&host, &mut data, 1, &[]).unwrap();
+        assert!(
+            read_inventory(&host, &data, 1)
+                .unwrap()
+                .iter()
+                .all(Option::is_none)
+        );
+    }
+
+    #[test]
+    fn debit_changes_only_the_selected_saved_slot_count() {
+        let mut host = FakeHost::new();
+        let id = Identifier::parse("minecraft:emerald").unwrap();
+        host.registries.resolve_items([id]).unwrap();
+        let owner = player_key(1);
+        let untouched = Tag::compound([
+            ("id", Tag::String("minecraft:emerald".into())),
+            ("count", Tag::Short(2)),
+            (
+                "components",
+                Tag::compound([("minecraft:custom_data", Tag::Int(71))]),
+            ),
+        ]);
+        let mut data = Compound::from([(
+            owner.as_str().into(),
+            Tag::compound([
+                (
+                    "0",
+                    Tag::compound([
+                        ("id", Tag::String("minecraft:emerald".into())),
+                        ("count", Tag::Byte(4)),
+                    ]),
+                ),
+                ("12", untouched.clone()),
+            ]),
+        )]);
+        let selected = read_inventory(&host, &data, 1).unwrap().remove(0).unwrap();
+        let before = data.clone();
+        assert!(withdraw_slot(&host, &mut data, 1, 0, &selected, 5).is_err());
+        assert_eq!(data, before);
+        withdraw_slot(&host, &mut data, 1, 0, &selected, 1).unwrap();
+        let Tag::Compound(saved) = data.get(&owner.as_str().into()).unwrap() else {
+            panic!("expected compound")
+        };
+        assert_eq!(saved.get(&"12".into()), Some(&untouched));
+        assert_eq!(
+            saved.get(&"0".into()),
+            Some(&Tag::compound([
+                ("id", Tag::String("minecraft:emerald".into())),
+                ("count", Tag::Byte(3))
+            ]))
+        );
+        let after = data.clone();
+        assert!(withdraw_slot(&host, &mut data, 1, 0, &selected, 1).is_err());
+        assert_eq!(data, after);
     }
 }

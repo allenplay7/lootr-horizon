@@ -14,6 +14,7 @@ mod chunk_conversion;
 #[cfg(test)]
 mod drop_table_tests;
 mod lifecycle;
+mod private_transfer;
 mod storage;
 
 use lifecycle::{Settings, Timer, Visit};
@@ -783,18 +784,26 @@ impl Hooks for Lootr {
             } else {
                 stack.count()
             };
-            let split = stack.split(amount);
-            let mut updated = slots.clone();
-            updated[slot] = split.remainder;
-            let result = host.transaction(|host, _| {
-                storage::set_inventory(host, &mut data, event.uuid, &updated)?;
+            let result: Result<_, ()> = host.transaction(|host, _| {
+                let inventory = player.inventory_slots(host).ok_or(())?;
+                let limit = private_transfer::stack_limit(host, &stack).ok_or(())?;
+                let transfer = private_transfer::plan(&stack, amount, limit, inventory);
+                if transfer.taken == 0 {
+                    return Ok(0);
+                }
+                storage::withdraw_slot(host, &mut data, event.uuid, slot, &stack, transfer.taken)?;
                 storage::replace(host, session.container.entity, data)?;
-                player
-                    .give_stack(host, split.taken.ok_or(())?)
-                    .map_err(|_| ())
+                for (slot, stack) in transfer.writes {
+                    player
+                        .set_inventory_slot(host, slot, Some(stack))
+                        .map_err(|_| ())?;
+                }
+                Ok(transfer.taken)
             });
-            if result.is_ok() {
-                slots = updated;
+            if let Ok(taken) = result
+                && taken != 0
+            {
+                slots[slot] = stack.shrink(taken);
             }
         }
         // Send the authoritative contents, including the carried stack and player inventory.
@@ -967,9 +976,10 @@ fn open(
         return Ok(None);
     };
     let table = storage::table(&data, storage::TABLE).ok_or(())?;
-    let claimed = storage::has_inventory(&data, player);
-    let slots = if claimed {
-        storage::read_inventory(host, &data, player)?
+    let prior = storage::load_inventory(host, &data, player)?;
+    let claimed = prior.is_some();
+    let slots = if let Some(slots) = prior {
+        slots
     } else {
         let stacks = container
             .level

@@ -19,7 +19,7 @@ This matrix describes development toward v0.4.5 on Horizon revision `11cd4438f75
 | Existing Java Lootr saves | No migration | [Issue #4](https://github.com/allenplay7/lootr-horizon/issues/4); back up worlds before enabling this port. |
 | Treasurework models and textures | Per-player claimed/unclaimed rendering | All four models use the viewer's own claim. Private chunk snapshots carry no other claimant UUIDs or item data; shared tags contain only an opaque holder token. Item models provide inventory/overlay icons. [New fixture](QA-FORK-FEATURES.md). The supplied artwork and standalone pack are retained unchanged. |
 | Advancements, map commands, particles, and notifications | Pending | [Issue #16](https://github.com/allenplay7/lootr-horizon/issues/16). |
-| Other mods and custom adapters | Standard item capabilities expose no private loot on converted blocks | Use the [third-party storage fixture](QA-AUTOMATION-PROBE.md) for the four converted block types. Data-pack tables work through Horizon's host roll. Java Create/Jade/Sherds integrations need Horizon equivalents and remain open under [#8](https://github.com/allenplay7/lootr-horizon/issues/8). |
+| Other mods and custom adapters | Standard item capabilities expose no private loot on converted blocks | Use the [third-party storage fixture](QA-AUTOMATION-PROBE.md) for the four converted block types and the [private-claim fixture](QA-PRIVATE-CLAIMS.md) for withdrawn stacks and unreadable saves. Data-pack tables work through Horizon's host roll. Java Create/Jade/Sherds integrations need Horizon equivalents and remain open under [#8](https://github.com/allenplay7/lootr-horizon/issues/8). |
 
 ## Pinned host gaps
 

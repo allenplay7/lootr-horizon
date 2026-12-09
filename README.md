@@ -46,6 +46,8 @@ These commands require operator level 2. The position is in the command's execut
 
 `schedule-refresh` and `schedule-decay` save or replace just the selected deadline using the current `refresh_ticks` or `decay_ticks` duration. The command is refused when that duration is zero. Scheduling does not change any loot or close any menus before the deadline. The existing `decay` command remains immediate.
 
+`reset-all` and overdue refresh preserve the saved generation if any claim is unreadable or if the saved generation has an unsupported format. An overdue refresh retains its existing deadline so it can run after the data or an unavailable item has been restored. [Disposable generation check](docs/QA-SCHEDULED-COMMANDS.md#refuse-to-erase-an-unreadable-generation).
+
 ## Refresh and decay
 
 Edit `config/lootr-server.conf` for the instance or put a world-specific copy in that world's `serverconfig` folder. Both options are disabled by default. Values are whole server ticks. At 20 ticks per second, the example refreshes after 20 minutes and decays after one hour.

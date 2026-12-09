@@ -1,4 +1,4 @@
-use crate::api::{Compound, Identifier, Tag};
+use crate::api::{Compound, Host, Identifier, Tag};
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -183,7 +183,7 @@ impl Settings {
         (ticks > 0).then(|| set_deadline(data, field, now, ticks))
     }
 
-    pub fn visit(&self, data: &mut Compound, now: i64, start: bool) -> Visit {
+    pub fn visit(&self, host: &dyn Host, data: &mut Compound, now: i64, start: bool) -> Visit {
         let decay_at = read_tick(data, DECAY_AT);
         if self.decay_ticks > 0 && decay_at.is_some_and(|at| now >= at) {
             return Visit::Decayed;
@@ -193,9 +193,11 @@ impl Settings {
         let refreshed = self.refresh_ticks > 0 && refresh_at.is_some_and(|at| now >= at);
         let mut changed = refreshed;
         if refreshed {
-            crate::storage::clear_inventories(data);
-            let next = generation(data).wrapping_add(1);
-            data.insert(GENERATION.into(), Tag::Long(next));
+            if !try_reset_claims(host, data) {
+                // Leave the overdue deadline available for an exact retry
+                // after the saved shape or missing item has been restored.
+                return Visit::Ready;
+            }
             data.remove(&REFRESH_AT.into());
         }
         if start && self.decay_ticks > 0 && decay_at.is_none() {
@@ -261,11 +263,18 @@ pub fn generation(data: &Compound) -> i64 {
     read_tick(data, GENERATION).unwrap_or_default()
 }
 
-pub fn advance_generation(data: &mut Compound) {
+pub(super) fn try_reset_claims(host: &dyn Host, data: &mut Compound) -> bool {
+    if !matches!(data.get(&GENERATION.into()), None | Some(Tag::Long(_)))
+        || !crate::storage::claims_are_readable(host, data)
+    {
+        return false;
+    }
+    crate::storage::clear_inventories(data);
     data.insert(
         GENERATION.into(),
         Tag::Long(generation(data).wrapping_add(1)),
     );
+    true
 }
 
 pub fn deadlines(data: &Compound) -> (Option<i64>, Option<i64>) {
@@ -288,6 +297,81 @@ fn set_deadline(data: &mut Compound, field: &str, now: i64, ticks: i64) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn overdue_refresh_waits_until_the_original_claim_is_readable() {
+        let mut host = crate::api::testing::FakeHost::new();
+        let settings = Settings::parse("refresh_ticks=10").unwrap();
+        let unreadable = "lootr_player_00000000000000000000000000000002";
+        let mut data = Compound::from([
+            (REFRESH_AT.into(), Tag::Long(10)),
+            (GENERATION.into(), Tag::Long(42)),
+            (
+                "lootr_player_00000000000000000000000000000001".into(),
+                Tag::Compound(Compound::new()),
+            ),
+            (
+                unreadable.into(),
+                Tag::Compound(Compound::from([(
+                    "0".into(),
+                    Tag::Compound(Compound::from([
+                        ("id".into(), Tag::String("qa:missing_item".into())),
+                        ("count".into(), Tag::Int(1)),
+                    ])),
+                )])),
+            ),
+        ]);
+        let before = data.clone();
+        for start in [false, true] {
+            assert!(matches!(
+                settings.visit(&host, &mut data, 11, start),
+                Visit::Ready
+            ));
+            assert_eq!(data, before);
+        }
+        host.registries
+            .resolve_items([Identifier::parse("qa:missing_item").unwrap()])
+            .unwrap();
+        assert!(matches!(
+            settings.visit(&host, &mut data, 12, false),
+            Visit::Changed
+        ));
+        assert_eq!(generation(&data), 43);
+        assert_eq!(deadlines(&data).0, None);
+        assert_eq!(crate::storage::claimed_players(&data), 0);
+        assert!(matches!(
+            settings.visit(&host, &mut data, 13, false),
+            Visit::Ready
+        ));
+        assert_eq!(generation(&data), 43);
+    }
+
+    #[test]
+    fn bulk_clear_rejects_unsupported_generation_and_aliases_without_writing() {
+        let host = crate::api::testing::FakeHost::new();
+        let mut data = Compound::from([
+            (GENERATION.into(), Tag::String("future".into())),
+            (DECAY_AT.into(), Tag::Long(100)),
+            (
+                "lootr_player_0000000000000000000000000000000a".into(),
+                Tag::Compound(Compound::new()),
+            ),
+        ]);
+        let snapshot = data.clone();
+        assert!(!try_reset_claims(&host, &mut data));
+        assert_eq!(data, snapshot);
+        data.remove(&GENERATION.into());
+        let alias = "lootr_player_0000000000000000000000000000000A";
+        data.insert(alias.into(), Tag::Compound(Compound::new()));
+        let snapshot = data.clone();
+        assert!(!try_reset_claims(&host, &mut data));
+        assert_eq!(data, snapshot);
+        data.remove(&alias.into());
+        assert!(try_reset_claims(&host, &mut data));
+        assert_eq!(generation(&data), 1);
+        assert_eq!(deadlines(&data).1, Some(100));
+        assert_eq!(crate::storage::claimed_players(&data), 0);
+    }
 
     #[test]
     fn automatic_conversion_can_be_disabled_without_disabling_manual_conversion() {
@@ -351,18 +435,21 @@ mod tests {
             Settings::default().schedule(&mut data, Timer::Decay, 106),
             None
         );
-        assert!(matches!(settings.visit(&mut data, 114, true), Visit::Ready));
+        assert!(matches!(
+            settings.visit(&crate::api::testing::FakeHost::new(), &mut data, 114, true),
+            Visit::Ready
+        ));
         assert_eq!(crate::storage::claimed_players(&data), 2);
         assert_eq!(generation(&data), 0);
         assert!(matches!(
-            settings.visit(&mut data, 115, false),
+            settings.visit(&crate::api::testing::FakeHost::new(), &mut data, 115, false),
             Visit::Changed
         ));
         assert_eq!(deadlines(&data), (None, Some(120)));
         assert_eq!(crate::storage::claimed_players(&data), 0);
         assert_eq!(generation(&data), 1);
         assert!(matches!(
-            settings.visit(&mut data, 120, false),
+            settings.visit(&crate::api::testing::FakeHost::new(), &mut data, 120, false),
             Visit::Decayed
         ));
     }
@@ -376,22 +463,22 @@ mod tests {
             Tag::Compound(Compound::new()),
         );
         assert!(matches!(
-            settings.visit(&mut data, 100, true),
+            settings.visit(&crate::api::testing::FakeHost::new(), &mut data, 100, true),
             Visit::Changed
         ));
         assert!(matches!(
-            settings.visit(&mut data, 109, false),
+            settings.visit(&crate::api::testing::FakeHost::new(), &mut data, 109, false),
             Visit::Ready
         ));
         assert!(crate::storage::has_inventory(&data, 1));
         assert!(matches!(
-            settings.visit(&mut data, 110, true),
+            settings.visit(&crate::api::testing::FakeHost::new(), &mut data, 110, true),
             Visit::Changed
         ));
         assert_eq!(generation(&data), 1);
         assert!(!crate::storage::has_inventory(&data, 1));
         assert!(matches!(
-            settings.visit(&mut data, 120, true),
+            settings.visit(&crate::api::testing::FakeHost::new(), &mut data, 120, true),
             Visit::Decayed
         ));
         assert_eq!(generation(&data), 1);
@@ -401,7 +488,10 @@ mod tests {
     fn config_defaults_to_disabled_and_refuses_invalid_durations() {
         let mut data = Compound::new();
         let settings = Settings::parse(DEFAULT_CONFIG).unwrap();
-        assert!(matches!(settings.visit(&mut data, 1, true), Visit::Ready));
+        assert!(matches!(
+            settings.visit(&crate::api::testing::FakeHost::new(), &mut data, 1, true),
+            Visit::Ready
+        ));
         assert!(Settings::parse("decay_ticks = -1").is_none());
         assert!(Settings::parse("decay_ticks=2\ndecay_ticks=3").is_none());
         assert!(settings.power_comparators());

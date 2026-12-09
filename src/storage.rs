@@ -245,6 +245,23 @@ pub fn clear_inventories(data: &mut Compound) {
     });
 }
 
+pub(super) fn claims_are_readable(host: &dyn Host, data: &Compound) -> bool {
+    data.iter().all(|(key, value)| {
+        let key = key.to_string_lossy();
+        let Some(id) = key.strip_prefix(PLAYER_PREFIX) else {
+            return true;
+        };
+        if id.len() != 32
+            || !id
+                .bytes()
+                .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+        {
+            return false;
+        }
+        matches!(value, Tag::Compound(slots) if decode(host, slots).is_ok())
+    })
+}
+
 /// An absent claim may roll loot. An unreadable or aliased claim may not.
 pub(crate) fn load_inventory(
     host: &dyn Host,

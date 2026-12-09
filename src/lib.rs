@@ -229,7 +229,7 @@ impl api::BlockEntityPart for TimerPart {
         };
         let settings = self.settings.lock().unwrap().clone();
         let power_changed = settings.sync_comparator_power(&mut event.entity.nbt);
-        let visit = settings.visit(&mut event.entity.nbt, now, false);
+        let visit = settings.visit(host, &mut event.entity.nbt, now, false);
         let appearance_changed = !matches!(visit, Visit::Decayed)
             && self
                 .appearance
@@ -606,8 +606,13 @@ impl Hooks for Lootr {
                 );
             }
             "reset-all" => {
-                storage::clear_inventories(&mut data);
-                lifecycle::advance_generation(&mut data);
+                if !lifecycle::try_reset_claims(host, &mut data) {
+                    respond(
+                        host,
+                        "Lootr reset refused because saved claim data is unreadable.".into(),
+                    );
+                    return Flow::Cancel;
+                }
                 if storage::replace(host, entity, data).is_ok() {
                     self.close_container_menus(host, container, None);
                     respond(host, format!("Reset all personal loot at {location}."));
@@ -1026,7 +1031,7 @@ fn active_data(
 ) -> Result<Option<(api::Compound, bool)>, ()> {
     let mut data = container.entity.data(host).ok_or(())?;
     let now = container.level.game_time(host).ok_or(())?;
-    match settings.visit(&mut data, now, opening) {
+    match settings.visit(host, &mut data, now, opening) {
         Visit::Decayed => container
             .level
             .remove_block(host, container.pos, false)

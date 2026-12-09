@@ -26,6 +26,8 @@ fn install_pools(table_id: &str, table: &mut Value) -> bool {
     let Some(pools) = table.get_mut("pools").and_then(Value::as_array_mut) else {
         return false;
     };
+    // The server hook sees Horizon JSON, after pack translation.
+    // Singular condition and modifier work in both the world and items engines.
     pools.extend([
         // Positive control for the independent load-time hook.
         json!({
@@ -36,8 +38,7 @@ fn install_pools(table_id: &str, table: &mut Value) -> bool {
             "rolls": 1,
             "entries": [{
                 "type": "minecraft:item", "name": "minecraft:emerald",
-                "conditions": [{"type": CONDITION, "allow": true}],
-                // Table load edits Horizon JSON, after pack translation.
+                "condition": {"type": CONDITION, "allow": true},
                 "modifier": [{"type": FUNCTION, "amount": 3}]
             }]
         }),
@@ -45,7 +46,7 @@ fn install_pools(table_id: &str, table: &mut Value) -> bool {
             "rolls": 1,
             "entries": [{
                 "type": "minecraft:item", "name": "minecraft:gold_nugget",
-                "conditions": [{"type": CONDITION, "allow": false}]
+                "condition": {"type": CONDITION, "allow": false}
             }]
         }),
     ]);
@@ -130,7 +131,16 @@ mod tests {
         assert_eq!(table["pools"].as_array().unwrap().len(), 4);
         let gated = &table["pools"][2]["entries"][0];
         assert_eq!(gated["modifier"][0], json!({"type": FUNCTION, "amount": 3}));
+        assert_eq!(
+            gated["condition"],
+            json!({"type": CONDITION, "allow": true})
+        );
+        assert!(gated.get("conditions").is_none());
         assert!(gated.get("functions").is_none());
+        assert_eq!(
+            table["pools"][3]["entries"][0]["condition"],
+            json!({"type": CONDITION, "allow": false})
+        );
 
         let mut malformed = json!({"pools": false});
         assert!(!install_pools(TABLE, &mut malformed));

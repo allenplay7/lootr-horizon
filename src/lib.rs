@@ -560,16 +560,29 @@ impl Hooks for Lootr {
                     };
                     uuid
                 };
-                if !storage::remove_inventory(&mut data, uuid) {
-                    respond(host, "That player has not claimed this container.".into());
-                } else if storage::replace(host, entity, data).is_ok() {
-                    self.close_container_menus(host, container, Some(uuid));
-                    respond(
+                match storage::reset_owned_claim(host, &mut data, uuid) {
+                    storage::TargetedReset::Missing => {
+                        respond(host, "That player has not claimed this container.".into());
+                    }
+                    storage::TargetedReset::AmbiguousOwner => respond(
                         host,
-                        format!("Reset that player's personal loot at {location}."),
-                    );
-                } else {
-                    respond(host, "The Lootr reset could not be saved.".into());
+                        "The saved Lootr owner key is ambiguous. No claim was reset.".into(),
+                    ),
+                    storage::TargetedReset::Unreadable => respond(
+                        host,
+                        "Lootr reset refused because saved claim data is unreadable.".into(),
+                    ),
+                    storage::TargetedReset::Removed => {
+                        if storage::replace(host, entity, data).is_ok() {
+                            self.close_container_menus(host, container, Some(uuid));
+                            respond(
+                                host,
+                                format!("Reset that player's personal loot at {location}."),
+                            );
+                        } else {
+                            respond(host, "The Lootr reset could not be saved.".into());
+                        }
+                    }
                 }
             }
             "schedule-refresh" | "schedule-decay" => {
@@ -1034,7 +1047,10 @@ mod command_tests {
         let mut data = api::Compound::new();
         storage::set_inventory(&FakeHost::new(), &mut data, id, &[]).unwrap();
         assert!(storage::has_inventory(&data, id));
-        assert!(storage::remove_inventory(&mut data, id));
+        assert_eq!(
+            storage::reset_owned_claim(&FakeHost::new(), &mut data, id),
+            storage::TargetedReset::Removed,
+        );
         assert!(!storage::has_inventory(&data, id));
         for invalid in [
             "123e4567-e89b-12d3-a456-42661417400",

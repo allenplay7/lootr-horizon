@@ -1,6 +1,6 @@
 # Feature and integration matrix
 
-This matrix describes v0.4.3 on Horizon revision `0b14f8acfd97fa2c750e42795249dcc981178ca4` (mod API 0.2). The comparison source is Lootr's `1.21.1` branch at `fef3d548`. Minecraft versions differ, so a supported item here means the Horizon behavior was checked against the port's intended policy, not a byte-for-byte match with Java Lootr.
+This matrix describes the v0.4.4 prerelease on Horizon revision `11cd4438f756aa5ed1fb90802dfde0cf7a9e38be`, Minecraft 26.3 and mod API 0.2. The comparison source is Lootr's `1.21.1` branch at `fef3d548`. Minecraft versions differ, so a supported item here means the Horizon behavior was checked against the port's intended policy, not a byte-for-byte match with Java Lootr. Earlier integration evidence is retained below; the v0.4.4 Windows checks and their limits are stated separately.
 
 | Area | Horizon port | Evidence or next step |
 | --- | --- | --- |
@@ -8,7 +8,7 @@ This matrix describes v0.4.3 on Horizon revision `0b14f8acfd97fa2c750e42795249dc
 | Active data-pack loot tables | Supported by table ID | See the [custom table fixture](QA-CUSTOM-LOOT.md). New conversions preserve an explicit seed as metadata, but seeded rolls, opener luck and full entity predicates remain [open](https://github.com/allenplay7/lootr-horizon/issues/5). |
 | Hopper and item capability access | Zero shared slots on converted blocks | Native Horizon checks of extraction and insertion, including after restart. |
 | Comparator output | 1 by default; 0 with `power_comparators = false` | [Native Horizon reload fixture](QA-COMPARATOR-RELOAD.md). Ticking containers wake already placed comparators without a manual neighbor update. |
-| Trapped chest redstone | Opener count, capped at 15 | Native Horizon lamp checks for open, close, and reset. The [live multiplayer fixture](QA-TRAPPED-MULTIPLAYER.md) is pending verification under [#6](https://github.com/allenplay7/lootr-horizon/issues/6). Same-tick replacement must not borrow the old holder’s viewer count. [Fixture](QA-TRAPPED-MULTIPLAYER.md#replace-a-viewed-trap-within-one-server-tick). |
+| Trapped chest redstone | Opener count, capped at 15 | Windows local split-screen with distinct UUIDs passed 0 → 1 → 2 → 1 → 0, disconnect/reconnect and a full host-process restart. Same-tick replacement invalidated old viewer power and closed displaced menus. The authenticated two-process integrated-LAN and paired-half observer [fixture](QA-TRAPPED-MULTIPLAYER.md) remains unverified under [#6](https://github.com/allenplay7/lootr-horizon/issues/6); the owner has one licensed account. |
 | Refresh and decay | Supported for loaded blocks and overdue unloaded blocks | Native Horizon checks across deadlines, chunk return, and restart. |
 | Operator commands | Status, reset all, reset online player, reset by UUID, scheduled refresh and decay, immediate decay | Native Horizon checks of command behavior and online/offline UUID claim resets. See the [scheduled command fixture](QA-SCHEDULED-COMMANDS.md). Additional upstream commands are [tracked](https://github.com/allenplay7/lootr-horizon/issues/17). |
 | Chest and hopper minecarts, chest boats | Pending | [Vehicle API fixture](QA-VEHICLE-PROBE.md) for actor lookup, attachments and the pre-unpack gap. [Issue #2](https://github.com/allenplay7/lootr-horizon/issues/2). |
@@ -17,7 +17,8 @@ This matrix describes v0.4.3 on Horizon revision `0b14f8acfd97fa2c750e42795249dc
 | Team-shared claims | Pending | The [scoreboard fixture](QA-TEAM-IDENTITY.md) distinguishes damage policy from membership and durable identity. [Issue #14](https://github.com/allenplay7/lootr-horizon/issues/14). |
 | Dimension and loot-table conversion filters | Supported on first manual open | Rust policy tests and native Horizon checks on built-in and custom tables, including restart. The [structure-policy fixture](QA-STRUCTURE-POLICY.md) compares saved piece bounds and automatic fill. Structure generation policy is [still tracked](https://github.com/allenplay7/lootr-horizon/issues/15). |
 | Existing Java Lootr saves | No migration | [Issue #4](https://github.com/allenplay7/lootr-horizon/issues/4); back up worlds before enabling this port. |
-| Advancements, map commands, textures, particles, and notifications | Pending | [Issue #16](https://github.com/allenplay7/lootr-horizon/issues/16). |
+| Treasurework models and textures | Included | Windows rendering checked for all four container designs. Defaults use the static unclaimed appearance; claimed artwork is bundled for customization, without automatic per-player appearance switching. The original resource pack is also supplied separately. |
+| Advancements, map commands, particles, and notifications | Pending | [Issue #16](https://github.com/allenplay7/lootr-horizon/issues/16). |
 | Other mods and custom adapters | Standard item capabilities expose no private loot on converted blocks | Use the [third-party storage fixture](QA-AUTOMATION-PROBE.md) for the four converted block types. Data-pack tables work through Horizon's host roll. Java Create/Jade/Sherds integrations need Horizon equivalents and remain open under [#8](https://github.com/allenplay7/lootr-horizon/issues/8). |
 
 ## Pinned host gaps
@@ -32,6 +33,8 @@ Player claims are saved in the Lootr block entity under player-specific keys. Th
 An ordinary vanilla container is unaffected until it converts on a player's first eligible open. A container that has already unpacked its loot table remains vanilla and retains its normal automation behavior. Breaking a converted block discards its private contents. The published v0.4.3 drop tables use an older condition format and can yield no container on 26.3. The [break fixture](QA-TRAPPED-MULTIPLAYER.md#restart-and-check-for-duplication) checks the corrected tables for exactly one empty vanilla container and no private loot.
 
 ## Integration checks
+
+The v0.4.4 Windows candidate passed private claims and simultaneous viewers using Horizon's official local split-screen guest profile with a distinct UUID, ordinary shared storage, disconnect/reconnect, durable claims and signed seed metadata after a full host-process restart, exact stocked/depleted survival drops for all four container types, empty recovered storage, and a controlled v0.4.3-save upgrade from a stopped snapshot. Split-screen is not a two-process integrated-LAN result. The original interrupted upgrade's depleted-claim failure is preserved separately; its cause remains unproven. The same-tick check verifies invalidation and closure, not the full documented replacement-reopen-and-restart sequence. The owner requested this prerelease with those coverage limits disclosed.
 
 - Native Horizon redstone check: opening a converted trapped chest lights an adjacent lamp; closing the menu or resetting it turns the lamp off. A comparator beside the chest powers with the default setting and remains off with `power_comparators = false`.
 - Native Horizon timer check: refresh and decay run at saved deadlines while loaded, and overdue deadlines apply after a chunk returns or a world restarts.

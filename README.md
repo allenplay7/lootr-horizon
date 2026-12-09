@@ -4,17 +4,19 @@ An unofficial native Rust port of Lootr's personal structure loot for Horizon's 
 
 ## Install and play
 
-Download the `.hmod` from Releases, add it to a Horizon instance, and build its native mods. Use Horizon revision `0b14f8acfd97fa2c750e42795249dcc981178ca4` and mod API 0.2. Multiplayer clients and servers need the same mod and Horizon build. Back up an existing world before enabling the mod because converted containers use this mod's block and block-entity IDs. [Horizon mod guide](https://playhorizon.dev/docs/make-a-mod) · [Pinned SDK inputs](reference/horizon-sdk/README.md)
+Download the `.hmod` from Releases, add it to a Horizon instance, and build its native mods. Use Horizon revision `11cd4438f756aa5ed1fb90802dfde0cf7a9e38be` and mod API 0.2. Multiplayer clients and servers need the same mod and Horizon build. Back up an existing world before enabling the mod because converted containers use this mod's block and block-entity IDs. [Horizon mod guide](https://playhorizon.dev/docs/make-a-mod) · [Pinned SDK inputs](reference/horizon-sdk/README.md)
 
 Open an untouched, unlocked chest, trapped chest, barrel, or shulker box with a pending loot table. It converts at that position on first use. Eligible halves of a double chest convert individually, following Java Lootr's single-chest replacement behavior. Waterlogged chests retain their water. Colored shulkers use the shared Lootr shulker block, which drops an empty undyed shulker box. A converted trapped chest emits redstone power equal to its number of open personal menus, capped at 15. Converted containers give comparators a signal of 1 by default, matching upstream Lootr.
 
 Each player rolls the same table separately when they first open that container. Click an item to move its stack to your inventory. Right-click takes one item. When a personal inventory is empty, reopening it stays empty unless refresh is enabled. Items cannot be deposited into the loot menu. Breaking a converted block drops an empty container and destroys its unclaimed loot.
 
-Published v0.4.3 has a drop-table bug on the pinned Horizon build. Breaking a converted container can yield no container item. The corrected tables are covered by the [disposable-world drop fixture](docs/QA-TRAPPED-MULTIPLAYER.md#restart-and-check-for-duplication).
+Published v0.4.3 has a drop-table bug on its November 18 Horizon build. Breaking a converted container can yield no container item. The corrected tables are covered by the [disposable-world drop fixture](docs/QA-TRAPPED-MULTIPLAYER.md#restart-and-check-for-duplication).
 
 Ordinary storage and containers whose loot has already generated keep their vanilla behavior. New conversions preserve a saved vanilla loot seed when present, but the host cannot use that seed or the opener's luck. It rolls the active data-pack table using the table's random sequence or the world's RNG. Existing player claims are not rerolled. [Open issues](https://github.com/allenplay7/lootr-horizon/issues) track Java save migration, entity and brushable loot, and integrations.
 
 Converted blocks expose zero shared item slots to hoppers and other automation. Personal loot is available only through its owner's menu. See the [feature and integration matrix](docs/PARITY.md) for tested behavior and remaining gaps.
+
+The native package includes the supplied Treasurework models and textures. Its default appearance uses the unclaimed designs. Claimed designs are included for resource-pack customization. The original [Treasurework resource pack](resourcepacks/Lootr-Treasurework-Horizon-26.3.zip) is available separately.
 
 ## Operator commands
 
@@ -74,16 +76,16 @@ python tools/sdk.py
 cargo fmt -- --check
 cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
-cargo install --locked --debug --git https://github.com/Cha0sCollective/Horizon --rev 0b14f8acfd97fa2c750e42795249dcc981178ca4 cargo-horizon-mod
+cargo install --locked --debug --git https://gitlab.com/horizon-rust/horizon --rev 11cd4438f756aa5ed1fb90802dfde0cf7a9e38be cargo-horizon-mod
 python tools/package.py
 ```
 
-The package command writes `dist/lootr-0.4.3.hmod` and its SHA-256. Pass `--cli PATH` to use an existing build of the pinned CLI. The script validates the actual archive and checks the extracted source for native and WebAssembly builds.
+The package command writes `dist/lootr-0.4.4.hmod` and its SHA-256. Pass `--cli PATH` to use an existing build of the pinned CLI. The script validates the actual archive and checks the extracted source for native and WebAssembly builds.
 
 ### Verify assets after publication
 
 Record the checksums from the verified build **before** uploading. From the
-release source checkout, run the following after publication and retain the
+matching release source checkout, run the following after publication and retain the
 JSON result with the release evidence. This example verifies the published
 v0.4.3 native package against its previously verified digest.
 

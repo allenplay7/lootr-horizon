@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "build": {
-    "commit": "0b14f8acfd97fa2c750e42795249dcc981178ca4",
+    "commit": "11cd4438f756aa5ed1fb90802dfde0cf7a9e38be",
     "game": "26.3",
-    "date": "2026-11-18"
+    "date": "2026-12-06"
   },
   "package_format": 6,
   "toolchain": {
@@ -11,124 +11,100 @@
   },
   "content_api": "0.2",
   "surface": {
-    "hash": "72aaa95c202eab29e6ae1de93f8179fc"
+    "hash": "c29e23458b3acddd87c25a24d7699b97"
   },
   "mixins": {
     "rev": "e59da9094f0c2fdda6c627fe9eff22dec6a906f0",
     "patch": "52eaeef7cac10d894066635dc46b12f76d877416317f06eaf385f176de5e1c35"
   },
   "assets": {
-    "api-aarch64-apple-darwin.tar.xz": {
-      "sha256": "5e58663981ecbef5e7a47c8cbb8f77ed238d887cc4b3d086d0e7bd805278e7e9",
-      "size": 29664584,
-      "kind": "api",
-      "codec": "xz",
-      "target": "aarch64-apple-darwin",
-      "side": "client"
-    },
     "api-source.tar.xz": {
-      "sha256": "adc9463456ce33b35839fed2e13ba76f76a4ecc0b0f98cc7bad0092bdf6a80b8",
-      "size": 1464072,
+      "sha256": "0699894c505dcabcc6e56b473c132d5763583d2bc08c58cb4e91a511de29985c",
+      "size": 1678540,
       "kind": "api-source",
       "codec": "xz"
     },
     "api-x86_64-pc-windows-gnu.tar.xz": {
-      "sha256": "dc8c8b250777f3abf0e3cdb5ca18b6b8ea572bb88784ed671380ee50edf281cc",
-      "size": 30631328,
+      "sha256": "38208fe9e393bf9f3912d4caff128163dff99f4fa25846e8aaa90c9c089f55d3",
+      "size": 19813792,
       "kind": "api",
       "codec": "xz",
       "target": "x86_64-pc-windows-gnu",
       "side": "client"
     },
     "api-x86_64-unknown-linux-gnu-server.tar.xz": {
-      "sha256": "d2ff5680d5383f07e4fc461ba0af8c40e0278ebdd5e3722473fa56bb326eb23f",
-      "size": 29860792,
+      "sha256": "a853a9bfd86d99b73c47026228cf2b191c5c1647bfe26532394dd4ba93fd16af",
+      "size": 18858788,
       "kind": "api",
       "codec": "xz",
       "target": "x86_64-unknown-linux-gnu",
       "side": "server"
     },
     "api-x86_64-unknown-linux-gnu.tar.xz": {
-      "sha256": "d2ff5680d5383f07e4fc461ba0af8c40e0278ebdd5e3722473fa56bb326eb23f",
-      "size": 29860792,
+      "sha256": "f152fc28151d6d59358e850b01119966789f2d1eedf606d486e1b1dc786a1bbf",
+      "size": 18856076,
       "kind": "api",
       "codec": "xz",
       "target": "x86_64-unknown-linux-gnu",
       "side": "client"
     },
     "build-data.tar.xz": {
-      "sha256": "c6266541de3866ae68769da1c83128b13a697efc74c4822ddcdb0ee04d5b1e50",
-      "size": 2470596,
+      "sha256": "deb9c560d285b7a731fd48d45ada9021a68fe480c2130e40080febdf265ba6dc",
+      "size": 2095244,
       "kind": "build-data",
       "codec": "xz"
     },
-    "engine-aarch64-apple-darwin.tar.xz": {
-      "sha256": "f5ca318851911637eeb894bdcd2833b0b09f150af96cf438690f640b97e75544",
-      "size": 155304856,
-      "kind": "engine",
-      "codec": "xz",
-      "target": "aarch64-apple-darwin",
-      "side": "client"
-    },
     "engine-x86_64-pc-windows-gnu.tar.xz": {
-      "sha256": "91865f6b76f78650ed716baa09948694b9a5f7cf825bd6a708c1bf70c61a8be5",
-      "size": 187560484,
+      "sha256": "c711f8794a6064011f9e6868b868a4e3e2aa8cc1efdd613f3182a51ea06bc4fb",
+      "size": 187283976,
       "kind": "engine",
       "codec": "xz",
       "target": "x86_64-pc-windows-gnu",
       "side": "client"
     },
     "engine-x86_64-unknown-linux-gnu-server.tar.xz": {
-      "sha256": "2f674e18ebca66dc26082721b8aa0e832ab82958745b1e5959452b0bb2533498",
-      "size": 169778264,
+      "sha256": "d282cfbd7fe26b066c2e2bc078cbbb726792316f315a209c58a0e88a981eca1b",
+      "size": 168285552,
       "kind": "engine",
       "codec": "xz",
       "target": "x86_64-unknown-linux-gnu",
       "side": "server"
     },
     "engine-x86_64-unknown-linux-gnu.tar.xz": {
-      "sha256": "ddd17b17a39941096d9ae885cf49075abb5c2cae41024810f9fb171925cd2cf7",
-      "size": 173430172,
+      "sha256": "793c978bb654898ca0e614d485a43f498dd0b006f1478d4bd028109aced2aeec",
+      "size": 171109844,
       "kind": "engine",
       "codec": "xz",
       "target": "x86_64-unknown-linux-gnu",
       "side": "client"
     },
-    "runtime-aarch64-apple-darwin.tar.xz": {
-      "sha256": "20718f54d46f0b9e4fcb391e9119ae4a903f6f73c58b020b1c369fdb045026fb",
-      "size": 60764828,
-      "kind": "runtime",
-      "codec": "xz",
-      "target": "aarch64-apple-darwin",
-      "side": "client"
-    },
     "runtime-x86_64-pc-windows-gnu.tar.xz": {
-      "sha256": "72f908fbaf75ee8277f8c4c4ab44ca369992a9394cd236a96137a0bc1bf6693d",
-      "size": 68549252,
+      "sha256": "3b699a88718b02967eab173555a0351d03b6b0388627f78a804f9dab19c5131e",
+      "size": 57608256,
       "kind": "runtime",
       "codec": "xz",
       "target": "x86_64-pc-windows-gnu",
       "side": "client"
     },
     "runtime-x86_64-unknown-linux-gnu-server.tar.xz": {
-      "sha256": "4dd540090c234f2e54ffb41ce21da5150e3f4c5cd04b09d4a1d1b94cb3d605e8",
-      "size": 69545760,
+      "sha256": "19bb43f03f63305185269310594f3d57d5139c9af570cfa2d2afade781f2dc0e",
+      "size": 55571872,
       "kind": "runtime",
       "codec": "xz",
       "target": "x86_64-unknown-linux-gnu",
       "side": "server"
     },
     "runtime-x86_64-unknown-linux-gnu.tar.xz": {
-      "sha256": "3e883c0b8eeb03342cee0db1116cb8eb6c070a9721a1ad21ae6f9854a95bd9f5",
-      "size": 70017944,
+      "sha256": "e131f65c428a355a62e7b64e5081fe111f82f66518c8f6e6d235b4cb9d6c8079",
+      "size": 56311036,
       "kind": "runtime",
       "codec": "xz",
       "target": "x86_64-unknown-linux-gnu",
       "side": "client"
     },
     "surface.json": {
-      "sha256": "7df546f7bf1c914ae7d8aec4d0118f7092b6887ce275cce4727a884052cdafc4",
-      "size": 6751298,
+      "sha256": "6a64c07622e6852a7f448657c4092ba3a074b7eeffce2d835fb277c0acbbe2e2",
+      "size": 7586809,
       "kind": "surface",
       "codec": "none"
     }

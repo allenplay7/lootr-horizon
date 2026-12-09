@@ -1,8 +1,11 @@
 #![forbid(unsafe_code)]
 
 use mod_api as api;
+use std::sync::Mutex;
 
 const COMMAND: &str = "lootr-archaeology-probe";
+const REMOVALS: &str = "lootr-pot-removal-receipts";
+const MARKER: [i32; 3] = [0, 100, 12];
 
 fn brushable(id: &str) -> bool {
     matches!(
@@ -54,8 +57,35 @@ fn shape(host: &mut dyn api::ServerHost, pos: [i32; 3]) -> Option<String> {
     ))
 }
 
+fn removal_site(kind: &str, pos: [i32; 3]) -> Option<&'static str> {
+    match (kind, pos) {
+        ("minecraft:decorated_pot", [8, 100, 0]) => Some("fresh-pot"),
+        ("minecraft:decorated_pot", [8, 100, 4]) => Some("saved-pot"),
+        ("minecraft:chest", [12, 100, 4]) => Some("chest-control"),
+        _ => None,
+    }
+}
+
+fn snapshot_flags(data: Option<&api::Compound>) -> [bool; 4] {
+    [
+        data.is_some_and(|m| matches!(m.get(&"LootTable".into()), Some(api::Tag::String(_)))),
+        data.is_some_and(|m| matches!(m.get(&"LootTableSeed".into()), Some(api::Tag::Long(_)))),
+        data.is_some_and(|m| matches!(m.get(&"sherds".into()), Some(api::Tag::Compound(_)))),
+        data.is_some_and(|m| matches!(m.get(&"Items".into()), Some(api::Tag::List(_)))),
+    ]
+}
+
+fn removal_level(host: &dyn api::ServerHost) -> Option<api::LevelRef> {
+    let level = host.level(host.dimension())?;
+    (level.dimension_id() == "minecraft:overworld"
+        && level.block(host, MARKER)?.id(host).as_str() == "minecraft:lime_wool")
+        .then_some(level)
+}
+
 #[derive(Default)]
-struct ArchaeologyProbe;
+struct ArchaeologyProbe {
+    removals: Mutex<Vec<String>>,
+}
 
 #[api::horizon_mod]
 impl api::Hooks for ArchaeologyProbe {
@@ -68,6 +98,7 @@ impl api::Hooks for ArchaeologyProbe {
             "lootr-archaeology-probe <pos:block_pos>",
             2,
         ));
+        event.commands.push(api::Command::op(REMOVALS, 2));
     }
 
     fn run_mod_command(
@@ -75,6 +106,26 @@ impl api::Hooks for ArchaeologyProbe {
         host: &mut dyn api::ServerHost,
         event: &mut api::RunModCommandEvent<'_>,
     ) -> api::Flow {
+        if event.command.literals == [REMOVALS] {
+            if may_probe(event.source.permission().level(), || {
+                host.game_tests_enabled()
+            }) && removal_level(host).is_some()
+            {
+                let lines = self.removals.lock().unwrap().clone();
+                let _ = host.commands().feedback(api::Text::literal(format!(
+                    "Lootr removal receipts count={}",
+                    lines.len()
+                )));
+                for line in lines {
+                    let _ = host.commands().feedback(api::Text::literal(line));
+                }
+            } else {
+                let _ = host
+                    .commands()
+                    .feedback(api::Text::literal("Lootr removal fixture is unavailable."));
+            }
+            return api::Flow::Cancel;
+        }
         if event.command.literals != [COMMAND] {
             return api::Flow::Continue;
         }
@@ -94,6 +145,36 @@ impl api::Hooks for ArchaeologyProbe {
         };
         let _ = host.commands().feedback(api::Text::literal(message));
         api::Flow::Cancel
+    }
+
+    fn server_stopped(&self, _: &mut dyn api::ServerHost, _: &mut api::ServerStoppedEvent) {
+        self.removals.lock().unwrap().clear();
+    }
+
+    fn player_destroyed_block(
+        &self,
+        host: &mut dyn api::ServerHost,
+        event: &mut api::PlayerDestroyedBlockEvent,
+    ) {
+        if !host.game_tests_enabled() {
+            return;
+        }
+        let Some(site) = removal_site(&event.state.block().id(host), event.pos) else {
+            return;
+        };
+        let Some(level) = removal_level(host) else {
+            return;
+        };
+        let removed = level
+            .block(host, event.pos)
+            .is_some_and(|block| block.id(host).as_str() == "minecraft:air");
+        let actor = host.players().acting_player().is_some();
+        let saved = event.block_entity.as_ref();
+        let [table, seed, sherds, items] = snapshot_flags(saved);
+        let mut receipts = self.removals.lock().unwrap();
+        if receipts.len() < 12 {
+            receipts.push(format!("Lootr removal site={site} after_air={removed} actor={actor} snapshot={} table={table} seed={seed} sherds={sherds} items={items}", saved.is_some()));
+        }
     }
 
     fn loot_drops(&self, host: &mut dyn api::ServerHost, event: &mut api::LootDropsEvent<'_>) {
@@ -140,6 +221,42 @@ impl api::Hooks for ArchaeologyProbe {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_fixed_pot_and_chest_sites_can_report_removals() {
+        assert_eq!(
+            removal_site("minecraft:decorated_pot", [8, 100, 0]),
+            Some("fresh-pot")
+        );
+        assert_eq!(
+            removal_site("minecraft:decorated_pot", [8, 100, 4]),
+            Some("saved-pot")
+        );
+        assert_eq!(
+            removal_site("minecraft:chest", [12, 100, 4]),
+            Some("chest-control")
+        );
+        assert_eq!(removal_site("minecraft:decorated_pot", [8, 101, 4]), None);
+        assert_eq!(removal_site("minecraft:chest", [8, 100, 4]), None);
+    }
+
+    #[test]
+    fn snapshot_presence_uses_typed_metadata_without_inspecting_items() {
+        use api::Tag;
+        assert_eq!(snapshot_flags(None), [false; 4]);
+        let mut data = api::Compound::from([
+            (
+                "LootTable".into(),
+                Tag::String("lootr_qa:chests/sample".into()),
+            ),
+            ("LootTableSeed".into(), Tag::Long(-771)),
+            ("sherds".into(), Tag::Compound(api::Compound::new())),
+            ("Items".into(), Tag::String("not an inventory".into())),
+        ]);
+        assert_eq!(snapshot_flags(Some(&data)), [true, true, true, false]);
+        data.insert("LootTableSeed".into(), Tag::Int(-771));
+        assert_eq!(snapshot_flags(Some(&data)), [true, false, true, false]);
+    }
 
     #[test]
     fn fixture_binds_world_height_and_target_kinds() {

@@ -23,6 +23,23 @@ Use Minecraft 26.3 and the exact Horizon revision in the [probe manifest](../tes
 
 A disposable native Linux LAN run on the November `0b14f8a` host using the published v0.4.3 package returned vanilla emerald totals of `1, 1, 1, 1, 64`. Luck `-1` produced one emerald and luck `1` produced one diamond in vanilla. Each 12-roll SDK sample included both items despite the valid opener handle and verified effective luck. Eight Lootr chests saved the same signed seed and had emerald totals of `38, 51, 23, 12, 7, 12, 32, 23`. After a guest emptied one claim and the host process restarted, the spent claim was still empty, the other player's slots were unchanged, and the vanilla chest still held its original shared contents. No items were duplicated. The Windows rerun is still pending.
 
+The signed December `11cd4438` Linux server reproduced the gap with the exact
+merged v0.4.5 WebAssembly package and two distinct offline TCP clients:
+
+| Control | Vanilla chest | SDK diagnostic |
+| --- | --- | --- |
+| Same opener swaps wooden sword for golden sword | One emerald, then one diamond | One emerald with either sword |
+| Effective luck changes from -1 to +1 | One emerald, then one diamond | Both items appeared in each 12-roll sample |
+| Fixed negative seed and its positive counterpart | Three negative controls each gave one emerald. The positive seed gave 64. | No seed argument. The six draws varied from 13 to 57. |
+
+The operator-only diagnostic did not put items in clients' inventories, and
+a level-0 guest could not call it. With conversion turned back on, the same
+fixture retained the negative seed and separate equipment-table claims. Only
+the withdrawing guest received one emerald. After a full restart their
+spent claim paid nothing, the other claim remained stocked, the ordinary
+chest retained its one diamond, and no dropped items were found. This is a
+Linux WebAssembly result, not a new Windows native install.
+
 ## What needs to change
 
 The SDK fixture uses vanilla as its positive control, not as an assertion that Java Lootr always reuses the source seed. Upstream randomizes by default, and treats seeds `0` and `-1` as requests for a randomized seed even with that policy disabled. When randomization is off and the source seed is explicit, upstream can feed that seed into a chest-context roll with the opener and their effective luck. [Upstream Lootr chest filler](https://github.com/LootrMinecraft/Lootr/blob/fef3d548482ce08ba43fa9acaeaac71bc842e9ed/common/src/main/java/noobanidus/mods/lootr/common/api/data/DefaultLootFiller.java) · [Seed policy](https://github.com/LootrMinecraft/Lootr/blob/fef3d548482ce08ba43fa9acaeaac71bc842e9ed/neoforge/src/main/java/noobanidus/mods/lootr/neoforge/impl/LootrAPIImpl.java#L41-L47)

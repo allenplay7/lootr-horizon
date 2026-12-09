@@ -9,6 +9,9 @@ to keep or include it in the Lootr release.
 python tools/archaeology_probe.py --cli C:\path\to\cargo-horizon-mod.exe
 ```
 
+Add `--wasm` for `dist/lootr_archaeology_probe-wasm.hmod`. Install only one
+probe backend on the disposable authority.
+
 Install `dist/lootr_archaeology_probe.hmod` in a disposable instance with the
 [one-emerald table](../tests/fixtures/custom-loot-pack). Launch the authority
 with `--game-tests` and connect a distinct TCP LAN guest. Build a solid floor
@@ -65,6 +68,37 @@ A level-zero guest must be refused.
    step 3. The fresh pot must roll and drop exactly one shared emerald under
    vanilla removal. Removing or reopening the same position again must not
    add an emerald. The ordinary pot remains a separate one-diamond control.
+
+## Test the December player-removal snapshot
+
+In a separate disposable Overworld, force-load both sides of the test area.
+The operator-only `/lootr-pot-removal-receipts` command should refuse before
+the lime-wool fixture marker is placed at `0 100 12`. The new witness records
+only fixed sites and presence flags, never raw item, seed, player, or table
+values. It resets on a full host stop and does not change the event.
+
+1. Place pending west-facing pots at `8 100 0` and `8 100 4` with the
+   one-emerald table, signed seed `-771L`, and a non-default back sherd.
+   Verify the pending tags with `/data get block`, and check their
+   generic block-entity and slot discovery with the original probe.
+   Put a stocked ordinary chest at `12 100 4` as the positive control.
+2. Have B mine the first pot in Survival using an actual player input.
+   Verify the pot is gone, B can collect the one vanilla emerald, and
+   A did not collect it. Inspect the removal receipt's actor, post-remove
+   air, snapshot, table, seed and sherd flags. Remove a separate empty
+   pot at the same position with `/setblock`. It must not add a player
+   removal receipt.
+3. Have A mine the stocked chest. Its post-removal receipt should show
+   an acting player and a saved snapshot with an `Items` list. Check
+   normal pickup. Leave the second pot pending.
+4. With an independent Lootr chest, A leaves their emerald and B takes
+   theirs. Stop and restart the whole host. The receipt command starts
+   at zero. Verify the second pot's pending table, seed and sherd
+   survived before A mines it, collects one shared emerald, and checks
+   the receipt. Reopen the private chest with both users and ensure A's
+   stored emerald and B's spent claim are unchanged. Keep a separate
+   ordinary diamond chest as a surviving control. Verify inventory
+   counts, the signed private seed, and no extra drops.
 
 ## Observed on the pinned host
 

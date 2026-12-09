@@ -1,6 +1,6 @@
 id = "lootr"
 name = "Lootr for Horizon"
-version = "0.4.4"
+version = "0.4.5"
 description = "Unofficial native port of Lootr's per-player structure loot."
 authors = ["allenplay7"]
 api = "0.2"

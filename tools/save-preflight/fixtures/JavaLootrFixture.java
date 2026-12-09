@@ -218,7 +218,9 @@ public final class JavaLootrFixture implements FabricGameTest {
                         sample.method_7974(77);
                     }
                 }
-                if (sample.method_7960() || sample.method_7914() != count) {
+                var stackCap = extras[i].equals("tipped_arrow") ? 64 : count;
+                if (sample.method_7960() || sample.method_7914() != stackCap
+                    || sample.method_7947() != count) {
                     throw new IllegalStateException("unexpected source item or stack cap: " + id);
                 }
                 if (table.equals("trial_chambers/corridor")) {

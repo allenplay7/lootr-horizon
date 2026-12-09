@@ -450,3 +450,29 @@ and stop the host before changing any saved claim.
    The host can take exactly one new emerald after the intentional reset.
    A repeat open yields nothing, the guest's claim is still depleted,
    and the signed seed and ordinary diamond are unchanged.
+
+## Refuse a targeted reset of an unreadable claim
+
+1. In a new disposable world install the matching Lootr candidate and its
+   single-emerald QA loot data pack. Prepare an east-facing barrel with
+   `LootTable:"lootr_qa:chests/sample"` and `LootTableSeed:-771L`. Keep a plain
+   vanilla chest with one diamond nearby. Keep automatic timers disabled and,
+   after both players open the barrel, set the converted holder's
+   `lootr_refresh_at` and `lootr_decay_at` to distinct future Long deadlines.
+2. A leaves their emerald in the menu. B takes their original emerald,
+   leaving an empty saved claim and an open menu. From the console add a
+   synthetic String under slot key `"27"` in B's claim. Use only the
+   disposable save. With both menus still open, target B using both
+   `reset-player` and `reset-uuid`. Both must refuse with a generic message,
+   without revealing the raw tag or either owner's key. Neither menu closes,
+   both saved claims and both deadlines are unchanged, and retrying B's
+   menu inputs pays nothing.
+3. Save, stop the host process, and restart the same world. Reconnect both
+   original player identities. Verify the refusal still holds and A's stored
+   emerald is untouched. Delete only the artificial slot. A takes their
+   original emerald and B retries the depleted menu and receives nothing.
+   Now a deliberate `reset-player` for B succeeds, closes only B's menu,
+   and permits exactly one new roll for B.
+4. Save and restart again. Confirm both claims stayed empty and repeat pickup
+   inputs pay nothing. The original signed seed, deadlines, and the ordinary
+   chest's one diamond remain unchanged. Confirm there are no loose items.

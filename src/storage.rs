@@ -66,6 +66,22 @@ pub enum ResetClaim {
     AmbiguousOwner,
 }
 
+/// Reset one readable claim without touching its neighbors. Never treat
+/// an unsupported slot or an item the host cannot decode as permission to
+/// discard that owner's saved state and grant a fresh roll.
+pub(crate) fn reset_owned_claim(
+    host: &dyn Host,
+    data: &mut Compound,
+    player: u128,
+) -> Result<ResetClaim, SavedClaimError> {
+    match inspect_inventory(host, data, player) {
+        Ok(()) => Ok(remove_inventory(data, player)),
+        Err(SavedClaimError::Missing) => Ok(ResetClaim::Missing),
+        Err(SavedClaimError::OwnerKey) => Ok(ResetClaim::AmbiguousOwner),
+        Err(error) => Err(error),
+    }
+}
+
 pub fn remove_inventory(data: &mut Compound, player: u128) -> ResetClaim {
     let key = player_key(player);
     // A targeted reset cannot safely choose between two spellings of the
@@ -1215,5 +1231,67 @@ mod tests {
         clear_inventories(&mut data);
         assert_eq!(claimed_players(&data), 0);
         assert!(table(&data, TABLE).is_some());
+    }
+
+    #[test]
+    fn targeted_reset_cannot_discard_an_unreadable_claim() {
+        let host = crate::api::testing::FakeHost::new();
+        let owner = 0xab;
+        let key = player_key(owner);
+        let mut data = Compound::from([
+            (
+                key.as_str().into(),
+                Tag::compound([("27", Tag::String("opaque".into()))]),
+            ),
+            (
+                player_key(2).as_str().into(),
+                Tag::Compound(Compound::new()),
+            ),
+            ("lootr_table_seed".into(), Tag::Long(-771)),
+            ("lootr_refresh_at".into(), Tag::Long(100_000)),
+            ("lootr_generation".into(), Tag::Long(42)),
+        ]);
+        let original = data.clone();
+        assert!(matches!(
+            reset_owned_claim(&host, &mut data, owner),
+            Err(SavedClaimError::Slots)
+        ));
+        assert_eq!(data, original);
+
+        // Also preserve valid-shaped records the current registry cannot load.
+        data.insert(
+            key.as_str().into(),
+            Tag::compound([(
+                "0",
+                Tag::compound([
+                    ("id", Tag::String("fixture:unavailable_item".into())),
+                    ("count", Tag::Int(1)),
+                ]),
+            )]),
+        );
+        let original = data.clone();
+        assert!(matches!(
+            reset_owned_claim(&host, &mut data, owner),
+            Err(SavedClaimError::ItemRegistry)
+        ));
+        assert_eq!(data, original);
+
+        // Someone else's unreadable claim does not block a deliberate reset
+        // of a known depleted claim and the wrong owner is still absent.
+        assert_eq!(
+            reset_owned_claim(&host, &mut data, 3),
+            Ok(ResetClaim::Missing)
+        );
+        assert_eq!(
+            reset_owned_claim(&host, &mut data, 2),
+            Ok(ResetClaim::Removed)
+        );
+        assert_eq!(
+            data.get(&key.as_str().into()),
+            original.get(&key.as_str().into())
+        );
+        for field in ["lootr_table_seed", "lootr_refresh_at", "lootr_generation"] {
+            assert_eq!(data.get(&field.into()), original.get(&field.into()));
+        }
     }
 }

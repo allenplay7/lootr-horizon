@@ -1318,15 +1318,15 @@ impl Hooks for Lootr {
                     let status = claim_status(host, &data, uuid);
                     respond(host, status.into());
                 } else {
-                    match storage::remove_inventory(&mut data, uuid) {
-                        storage::ResetClaim::Missing => {
+                    match storage::reset_owned_claim(host, &mut data, uuid) {
+                        Ok(storage::ResetClaim::Missing) => {
                             respond(host, "That player has not claimed this container.".into());
                         }
-                        storage::ResetClaim::AmbiguousOwner => respond(
+                        Ok(storage::ResetClaim::AmbiguousOwner) => respond(
                             host,
                             "The saved Lootr owner key is ambiguous. No claim was reset.".into(),
                         ),
-                        storage::ResetClaim::Removed => {
+                        Ok(storage::ResetClaim::Removed) => {
                             if storage::replace(host, entity, data).is_ok() {
                                 self.close_container_menus(host, container, Some(uuid));
                                 respond(
@@ -1337,6 +1337,10 @@ impl Hooks for Lootr {
                                 respond(host, "The Lootr reset could not be saved.".into());
                             }
                         }
+                        Err(_) => respond(
+                            host,
+                            "Lootr reset refused because saved claim data is unreadable.".into(),
+                        ),
                     }
                 }
             }

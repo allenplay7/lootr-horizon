@@ -29,8 +29,9 @@ In a new disposable world with the same fixture and two identities, use the
 console or level-2 operator chat. Do not run this procedure on a real save.
 
 1. Place two converted barrels in a fully loaded area with an ordinary stocked
-   chest and a named vanilla chest with a pending loot table between them. Put
-   another converted barrel outside the area. Both players claim all three
+   chest and a vanilla chest with a styled name and a pending loot table between
+   them. The styled name keeps the unopened control ineligible for background
+   conversion. Put another converted barrel outside the area. Both players claim all three
    barrels. One player takes the emerald from each and keeps it. The other
    player leaves their emeralds in their private inventories.
 2. Keep both players in the first barrel's menu. Set the spent player's saved

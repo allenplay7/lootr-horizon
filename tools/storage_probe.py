@@ -35,6 +35,7 @@ def run(cli, wasm=False):
             with zipfile.ZipFile(archive) as package:
                 for required in (
                     "src/lib.rs",
+                    "src/appearance.rs",
                     "src/packets.rs",
                     "src/rollback.rs",
                     "data/lootr_storage_probe/horizon/block/sync_control.json",

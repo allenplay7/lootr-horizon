@@ -126,6 +126,36 @@ active instead of assuming silence means isolation.
    each Lootr block type. Disconnecting or explicitly resetting the probe
    clears any previous evidence.
 
+## Per-viewer appearance receipts
+
+The same remote fixture can independently observe the decoded play channel
+`lootr:appearance_v1` on each guest. This is separate from the shared tag
+check above. The probe records only an empty/target receipt history, the
+newest scoped sequence, and a failure flag. It does not retain or print
+payload bytes, tokens, player UUIDs, or private items.
+
+Use a disposable chunk with exactly one Lootr holder and the adjacent
+sync control. Before arming, let A claim and withdraw its loot without B
+opening the holder. Arm both clients outside the chunk, approach from opposite
+sides, and complete the shared tag check. Then run `/lootr-packet-probe appearance`
+locally on each guest:
+
+1. A must report a target snapshot and B must report `appearance empty only`.
+   `INCONCLUSIVE` is not a pass. If B also saw the target, an empty snapshot
+   arriving later cannot turn that into a pass.
+2. Let B open their own claim. Both latest snapshots must now contain the
+   target. Withdraw independently and verify the ordinary storage control.
+3. Fully stop and restart the server. Re-arm both clients outside the fixture
+   chunk, revisit and verify both still receive the target, including for
+   depleted claims. After checking that reopening does not duplicate items,
+   reset A's claim. A must receive an empty snapshot, while B must still
+   report `appearance target only` for this connection.
+
+An unexpected scoped row, a second row, extra bytes or a paginated frame fails
+the one-holder fixture. Unrelated well-headed chunk packets do not count.
+This is a one-holder receive-side privacy assertion, not a validator for
+large paginated snapshots, rendered artwork, or unrelated channels.
+
 ## Verified scope
 
 The installed disposable Linux LAN fixture on Horizon 26.3 at `0b14f8a`

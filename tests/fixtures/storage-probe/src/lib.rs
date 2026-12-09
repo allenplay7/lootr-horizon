@@ -1,10 +1,11 @@
 use api::{
-    BlockEntityItemError, ClientChunkLoadEvent, ClientDisconnectingEvent, ClientHost, Command,
-    CommandArgumentValue, CommandEvent, Direction, Flow, Hooks, ITEMS, ItemResource, LevelRef,
-    RegisterClientCommandsEvent, RegisterCommandsEvent, Registrar, RegistrationContext,
-    RunModCommandEvent, STORAGE, ServerHost, StoragePage, Text,
+    BlockEntityItemError, ClientChunkLoadEvent, ClientDisconnectingEvent, ClientHost,
+    ClientPacketEvent, Command, CommandArgumentValue, CommandEvent, Direction, Flow, Hooks, ITEMS,
+    ItemResource, LevelRef, RegisterClientCommandsEvent, RegisterCommandsEvent, Registrar,
+    RegistrationContext, RunModCommandEvent, STORAGE, ServerHost, StoragePage, Text,
 };
 
+mod appearance;
 mod packets;
 mod rollback;
 use mod_api as api;
@@ -221,6 +222,7 @@ impl Hooks for Fixture {
         event.commands.extend([
             Command::new("lootr-packet-probe reset"),
             Command::new("lootr-packet-probe report"),
+            Command::new("lootr-packet-probe appearance"),
             Command::new("lootr-packet-probe arm <control:block_pos> <target:block_pos>"),
         ]);
     }
@@ -246,10 +248,26 @@ impl Hooks for Fixture {
                     .and_then(|scope| scope.visible(host, remote_level(host)?));
                 seen.report(visible)
             }
+            ["lootr-packet-probe", "appearance"] => {
+                let level = remote_level(host);
+                self.0.lock().unwrap().appearance_report(level)
+            }
             _ => return Flow::Continue,
         };
         let _ = host.chat_line(Text::literal(line));
         Flow::Cancel
+    }
+
+    fn client_packet(&self, host: &mut dyn ClientHost, event: &mut ClientPacketEvent<'_>) {
+        if let Some(payload) = &event.packet.custom_payload
+            && payload.channel == appearance::CHANNEL
+            && let Some(level) = remote_level(host)
+        {
+            self.0
+                .lock()
+                .unwrap()
+                .observe_appearance(level, &payload.data);
+        }
     }
 
     fn client_chunk_load(&self, host: &mut dyn ClientHost, event: &mut ClientChunkLoadEvent<'_>) {

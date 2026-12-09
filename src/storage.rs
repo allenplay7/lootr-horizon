@@ -1,10 +1,12 @@
 use crate::api::{BlockEntityRef, Compound, Host, Identifier, ItemStack, ServerHost, Tag};
+use std::collections::BTreeSet;
 
 pub const TABLE: &str = "lootr_table";
 const TABLE_SEED: &str = "lootr_table_seed";
 pub const TITLE: &str = "lootr_title";
 pub const SLOTS: usize = 27;
 const PLAYER_PREFIX: &str = "lootr_player_";
+const CLAIM_PAGE_SIZE: usize = 8;
 
 pub fn table(data: &Compound, field: &str) -> Option<String> {
     let Tag::String(value) = data.get(&field.into())? else {
@@ -127,6 +129,62 @@ pub fn claimed_players(data: &Compound) -> usize {
 
 pub fn has_inventory(data: &Compound, player: u128) -> bool {
     data.contains_key(&player_key(player).as_str().into())
+}
+
+pub(super) fn claim_status(data: &Compound, uuid: u128) -> &'static str {
+    let key = player_key(uuid);
+    if has_owner_alias(data, &key) {
+        return "The saved Lootr owner key is ambiguous.";
+    }
+    match data.get(&key.as_str().into()) {
+        Some(Tag::Compound(_)) => "That UUID has a saved Lootr claim.",
+        Some(_) => "That UUID has an unreadable saved Lootr claim marker.",
+        None => "That UUID does not have a saved Lootr claim.",
+    }
+}
+
+pub(super) struct ClaimPage {
+    pub total: usize,
+    pub owners: Vec<u128>,
+    pub has_more: bool,
+}
+
+/// Read only canonical compound markers. Slot data is not interpreted.
+/// Keep one page and one lookahead, regardless of the holder's owner count.
+pub(super) fn claim_page(data: &Compound, after: Option<u128>) -> ClaimPage {
+    let mut total = 0;
+    let mut owners = BTreeSet::new();
+    for (key, value) in data {
+        if !matches!(value, Tag::Compound(_)) {
+            continue;
+        }
+        let Ok(key) = key.to_string() else { continue };
+        let Some(id) = key.strip_prefix(PLAYER_PREFIX) else {
+            continue;
+        };
+        if id.len() != 32
+            || !id
+                .bytes()
+                .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+        {
+            continue;
+        }
+        let Ok(uuid) = u128::from_str_radix(id, 16) else {
+            continue;
+        };
+        total += 1;
+        if after.is_none_or(|cursor| uuid > cursor) {
+            owners.insert(uuid);
+            if owners.len() > CLAIM_PAGE_SIZE + 1 {
+                owners.pop_last();
+            }
+        }
+    }
+    ClaimPage {
+        total,
+        has_more: owners.len() > CLAIM_PAGE_SIZE,
+        owners: owners.into_iter().take(CLAIM_PAGE_SIZE).collect(),
+    }
 }
 
 fn has_owner_alias(data: &Compound, key: &str) -> bool {
@@ -294,6 +352,63 @@ pub fn replace(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn claim_inspection_does_not_resolve_slots_or_treat_aliases_as_missing() {
+        let mut data = Compound::from([
+            (
+                player_key(1).as_str().into(),
+                Tag::Compound(Compound::new()),
+            ),
+            (player_key(2).as_str().into(), Tag::Int(77)),
+            (
+                "lootr_player_0000000000000000000000000000000A".into(),
+                Tag::Compound(Compound::new()),
+            ),
+        ]);
+        assert_eq!(claim_status(&data, 1), "That UUID has a saved Lootr claim.");
+        assert!(claim_status(&data, 2).contains("unreadable"));
+        assert!(claim_status(&data, 3).contains("does not have"));
+        assert!(claim_status(&data, 10).contains("ambiguous"));
+        data.insert(
+            player_key(10).as_str().into(),
+            Tag::Compound(Compound::new()),
+        );
+        assert!(claim_status(&data, 10).contains("ambiguous"));
+    }
+
+    #[test]
+    fn claim_pages_are_bounded_exclusive_and_do_not_decode_or_modify_values() {
+        let mut data = Compound::new();
+        for id in (0..19).rev().chain([u128::MAX]) {
+            data.insert(
+                player_key(id).as_str().into(),
+                Tag::Compound(Compound::from([(
+                    "unsupported_slot".into(),
+                    Tag::String("private payload".into()),
+                )])),
+            );
+        }
+        data.insert(player_key(20).as_str().into(), Tag::Int(1));
+        data.insert("lootr_player_bad".into(), Tag::Compound(Compound::new()));
+        data.insert(
+            "lootr_player_0000000000000000000000000000000A".into(),
+            Tag::Compound(Compound::new()),
+        );
+        let before = data.clone();
+        for (after, expected, more) in [
+            (None, (0..8).collect::<Vec<_>>(), true),
+            (Some(7), (8..16).collect(), true),
+            (Some(15), vec![16, 17, 18, u128::MAX], false),
+            (Some(u128::MAX), vec![], false),
+        ] {
+            let page = claim_page(&data, after);
+            assert_eq!(page.total, 20);
+            assert_eq!(page.owners, expected);
+            assert_eq!(page.has_more, more);
+        }
+        assert_eq!(data, before);
+    }
 
     #[test]
     fn converting_a_literal_title_never_uses_a_lossy_name_projection() {

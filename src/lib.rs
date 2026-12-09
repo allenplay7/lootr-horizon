@@ -8,6 +8,7 @@ use api::{
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+mod advancements;
 mod appearance;
 mod appearance_light;
 mod area_reset;
@@ -317,6 +318,13 @@ impl Lootr {
                     notify_trapped_change(host, previous.container.level, previous.container.pos);
                 }
                 notify_trapped_change(host, container.level, container.pos);
+                if host.menu(player.uuid(), window).is_some()
+                    && host.block_entity(container.level, container.pos) == Some(container.entity)
+                    && let Some(block) = container.level.block(host, container.pos)
+                {
+                    let kind = block.id(host);
+                    advancements::opened(host, player, &kind);
+                }
             }
             Ok(None) => {}
             Err(()) => {

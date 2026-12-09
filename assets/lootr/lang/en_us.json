@@ -2,5 +2,15 @@
   "block.lootr.lootr_chest": "Personal Loot Chest",
   "block.lootr.lootr_trapped_chest": "Personal Loot Trapped Chest",
   "block.lootr.lootr_barrel": "Personal Loot Barrel",
-  "block.lootr.lootr_shulker": "Personal Loot Shulker Box"
+  "block.lootr.lootr_shulker": "Personal Loot Shulker Box",
+  "lootr.advancements.root.title": "Lootr",
+  "lootr.advancements.root.description": "Open a personal loot container.",
+  "lootr.advancements.1chest.title": "Personal Chest",
+  "lootr.advancements.1chest.description": "Open a Lootr chest.",
+  "lootr.advancements.trapped_chest.title": "Personal Trapped Chest",
+  "lootr.advancements.trapped_chest.description": "Open a Lootr trapped chest.",
+  "lootr.advancements.1barrel.title": "Personal Barrel",
+  "lootr.advancements.1barrel.description": "Open a Lootr barrel.",
+  "lootr.advancements.1shulker.title": "Personal Shulker Box",
+  "lootr.advancements.1shulker.description": "Open a Lootr shulker box."
 }

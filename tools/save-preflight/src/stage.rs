@@ -17,10 +17,21 @@ const MAX_OPEN_HISTORY: usize = 4096;
 
 // Plain simple_dungeon, abandoned_mineshaft, desert_pyramid,
 // buried_treasure, shipwreck supply and map, ocean ruin, village weaponsmith,
-// pillager outpost, Nether fortress, stronghold and trial corridor drops plus fixture items.
+// pillager outpost, Nether fortress, stronghold, trial corridor and the verified ancient city subset plus fixture items.
 // The pinned DataFixer fixture checks that their saved IDs and counts do not change.
 pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:acacia_planks", 64),
+    ("minecraft:amethyst_shard", 64),
+    ("minecraft:candle", 64),
+    ("minecraft:disc_fragment_5", 64),
+    ("minecraft:echo_shard", 64),
+    ("minecraft:lead", 64),
+    ("minecraft:sculk", 64),
+    ("minecraft:sculk_catalyst", 64),
+    ("minecraft:sculk_sensor", 64),
+    ("minecraft:silence_armor_trim_smithing_template", 64),
+    ("minecraft:soul_torch", 64),
+    ("minecraft:ward_armor_trim_smithing_template", 64),
     ("minecraft:activator_rail", 64),
     ("minecraft:apple", 64),
     ("minecraft:arrow", 64),
@@ -555,7 +566,10 @@ fn migrate_standard_potion_contents(item: &str, patch: Compound) -> Result<Compo
         (item, potion.to_string().as_deref()),
         (
             POTION,
-            Ok("minecraft:water_breathing" | "minecraft:regeneration" | "minecraft:strength")
+            Ok("minecraft:water_breathing"
+                | "minecraft:regeneration"
+                | "minecraft:strong_regeneration"
+                | "minecraft:strength")
         ) | (TIPPED_ARROW, Ok("minecraft:poison" | "minecraft:slowness"))
     );
     if patch.len() != 1 || contents.len() != 1 || !supported {

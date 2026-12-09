@@ -95,7 +95,8 @@ Staging accepts supported plain items from the 1.21.1 `simple_dungeon`,
 `abandoned_mineshaft`, `desert_pyramid`, `buried_treasure`,
 `shipwreck_supply`, `shipwreck_map`, `underwater_ruin_big`, `underwater_ruin_small`,
 `village/village_weaponsmith`, `pillager_outpost`, `nether_bridge`,
-`stronghold_library`, `stronghold_corridor`, and `trial_chambers/corridor` loot tables, the standard Water Breathing potion from
+`stronghold_library`, `stronghold_corridor`, `trial_chambers/corridor`, and the
+checked `ancient_city` subset, the standard Water Breathing potion from
 buried treasure, single-effect shipwreck stew, standard enchanted books, plain emeralds
 and diamonds, and iron and diamond pickaxes with optional damage and vanilla
 enchantments. Item-specific stack limits must agree with the Java 1.21.1 and
@@ -112,11 +113,21 @@ enchantment IDs and levels against the two vanilla registries, and preserves
 hidden applied enchantments separately from a book's stored enchantments. It refuses fortune with silk touch and additional
 pickaxe components such as repair cost. The trial corridor stone tools keep in-range damage only. Its iron axe can also keep
 one compatible built-in loot enchantment, including whether its enchantment tooltip was hidden.
-The potion must contain exactly the verified vanilla Water Breathing
-effect, with a count of one. Other potion variants, colors, custom effects,
-and unsupported stack patches still refuse the entire export. The buried
+The buried treasure potion must contain exactly the verified vanilla
+Water Breathing profile, with a count of one. Potion variants outside
+the verified profiles, colors, custom effects, and unsupported stack
+patches still refuse the entire export. The buried
 treasure sword and chestplate support only their plain versions, with the
 same literal-name handling as other supported stacks.
+The Ancient City subset adds plain amethyst shards, candles, Disc Fragment
+5, echo shards, leads, sculk, catalysts, sensors, soul torches, and the
+Silence and Ward templates. It preserves the standard Strong Regeneration
+potion with a count of one and no custom effects. The fixture also checks
+a real Swift Sneak III book and its hidden stored-enchantment tooltip.
+Ancient City diamond hoes and diamond leggings are not supported, and
+custom potion contents or a multi-potion saved stack still refuse the
+whole export. Item-specific stack caps still apply.
+
 Shipwreck stew must contain exactly one of the six vanilla supply-table
 effects with a duration the table can roll. Non-instant effects keep their
 20-tick steps, saturation keeps its original 7–10 ticks, and an omitted
@@ -602,6 +613,24 @@ limit and arbitrary components, including a map ID attached to any of
 the ordinary stacks, still refuse the export. The GameTest uses the real
 Java Lootr save API and vanilla map API. It does not generate a shipwreck
 or locate a buried-treasure structure.
+
+### Generate an Ancient City claim fixture
+
+Use `--fixture-table ancient_city --fixture-container barrel` with the
+pinned Java GameTest and a new `--export-fixture` directory. This saves a
+Lootr barrel using the real Ancient City loot-table ID and explicitly
+seeds representative stacks in the stocked owner's private inventory.
+It does not try to generate a city or claim that the items are one
+random roll. Leave `--fixture-timers` off.
+
+Use the two fixture owners to open the copied world on the pinned host.
+Before either owner takes anything, the depleted claim must stay empty
+and the stocked claim must retain all 15 stacks. Stop and restart.
+Withdraw each owner's items, verify both exact inventories, then stop
+and restart again. The stocked owner must retain the Strong Regeneration
+potion and the hidden Swift Sneak III book exactly as exported. Neither
+owner should receive any new items, the neighboring vanilla chest must
+keep both iron ingots, and the stopped input export must remain unchanged.
 
 ### Generate a Nether or End fixture
 

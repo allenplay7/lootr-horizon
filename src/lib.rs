@@ -13,6 +13,7 @@ mod appearance;
 mod appearance_light;
 mod area_reset;
 mod chunk_conversion;
+mod container_sounds;
 #[cfg(test)]
 mod drop_table_tests;
 mod lifecycle;
@@ -54,7 +55,7 @@ fn vanilla_entity_kind(target: &str) -> Option<&'static str> {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 struct Container {
     entity: BlockEntityRef,
     level: LevelRef,
@@ -270,6 +271,7 @@ struct Lootr {
     settings: Arc<Mutex<Settings>>,
     chunk_recheck: chunk_conversion::Recheck,
     appearance: Arc<appearance::Appearance>,
+    container_sounds: container_sounds::Sounds,
 }
 
 impl Lootr {
@@ -1019,6 +1021,24 @@ impl Hooks for Lootr {
             }
         }
         self.appearance.flush(host, level);
+        let candidates: Vec<_> = self
+            .menus
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, session)| session.redstone_live && session.container.level == level)
+            .map(|(&player, session)| (player, session.window, session.container))
+            .collect();
+        let viewed: Vec<_> = candidates
+            .into_iter()
+            .filter(|&(player, window, holder)| {
+                host.player(player).and_then(|player| player.level(host)) == Some(level)
+                    && host.menu(player, window).is_some()
+                    && host.block_entity(level, holder.pos) == Some(holder.entity)
+            })
+            .map(|(_, _, holder)| holder)
+            .collect();
+        self.container_sounds.flush(host, level, viewed);
     }
 
     fn menu_clicked(&self, host: &mut dyn ServerHost, event: &mut MenuClickedEvent) {
@@ -1127,6 +1147,7 @@ impl Hooks for Lootr {
     fn level_unload(&self, _: &mut dyn ServerHost, event: &mut api::LevelUnloadEvent<'_>) {
         self.chunk_recheck.clear_dimension(event.dimension);
         self.appearance.level_unload(event.dimension);
+        self.container_sounds.level_unload(event.dimension);
         self.menus
             .lock()
             .unwrap()

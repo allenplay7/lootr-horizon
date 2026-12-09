@@ -1,0 +1,56 @@
+# Public container sound fixture
+
+This fixture targets Minecraft 26.3, Horizon revision
+`11cd4438f756aa5ed1fb90802dfde0cf7a9e38be` and mod API 0.2.
+Use only disposable worlds and two distinct test players. Install the checked
+Lootr package on the dedicated authority and both clients. For the upgrade
+case, install v0.4.4 first, take one owner's loot, close the world, replace the
+package and restart that fixture. Do not use a real save.
+
+## Expected behavior
+
+Only the first live private viewer and last departing viewer produce a
+public positional cue for a converted holder. A second open or first close
+does not produce another one. The cue uses the vanilla block category and the
+chest (also trapped chest), barrel, or shulker box sound event. It plays at
+the holder, not at either player's location, and does not carry an owner,
+claim status, or item data. Sound does not persist. A holder replaced at the
+same location must not play its predecessor's delayed close cue.
+
+Occupancy is sampled at the end of the authoritative level tick. An open
+and close within a single sample interval is silent. Playback uses a fixed
+midpoint pitch rather than upstream's randomized pitch. This does not add
+chest or shulker lid animation, a private first-claim cue, or timer particles.
+
+## Check in a temporary world
+
+1. Use the [custom loot fixture pack](QA-CUSTOM-LOOT.md) and set
+   `convert_on_chunk_load=false` in the current version so an unopened
+   loot-table holder exercises first-use conversion. Place an ordinary
+   stocked barrel at a different position as the shared-inventory control.
+2. For each of the four eligible block types, position both players within
+   hearing range. Have A open, then B open, then A close, then B close.
+   Use separate ticks for each action. Each nearby client should receive
+   exactly one open, zero on the second open and first close, and exactly
+   one close on the final close. On the pinned Linux offline fixture the
+   Horizon `tools/net_capture.py` proxy can compare the clientbound positional
+   `sound` packets by sound event, block category and coordinate. A headless
+   packet test does not establish audio output on a physical device.
+3. For the custom-table barrel, have A take the single emerald before B's
+   first open. Confirm A's claim is empty and B's was absent until B opened.
+   Then confirm B's claim contains exactly one emerald, B's inventory has
+   none, and A's inventory still has exactly one. No item entities should
+   appear. Both players should receive the ordinary barrel's own sounds
+   when it opens and closes, and its stocked diamond should be unchanged.
+4. Stop the authority completely and restart the same test world.
+   Confirm no converted-block sounds replay on login. Repeat first and
+   last viewer checks at the barrel, then recheck both claims, A's emerald,
+   the ordinary diamond, and the saved loot-table seed. Repeat the barrel
+   checks after the stopped v0.4.4 fixture upgrade.
+
+Rust unit coverage tests the edge transitions, overlap between distinct
+holders, and sound-event selection. The SDK typed level sound takes the
+remote broadcast path on the pinned host. The vanilla positional sound
+command is issued on the authority's level tick, outside a guest's turn,
+so it can target nearby remote players and the integrated local player
+through the game's normal positional playback path.

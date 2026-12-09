@@ -15,6 +15,7 @@ mod chunk_conversion;
 #[cfg(test)]
 mod drop_table_tests;
 mod lifecycle;
+mod prepare;
 mod private_transfer;
 mod shulker;
 mod storage;
@@ -494,6 +495,9 @@ impl Hooks for Lootr {
                 "lootr reset-area-uuid <from:block_pos> <to:block_pos> <uuid:word>",
                 2,
             ),
+            api::Command::op("lootr prepare <pos:block_pos>", 2),
+            api::Command::op("lootr inspect-area <from:block_pos> <to:block_pos>", 2),
+            api::Command::op("lootr prepare-area <from:block_pos> <to:block_pos>", 2),
             api::Command::op("lootr schedule-refresh <pos:block_pos>", 2),
             api::Command::op("lootr schedule-decay <pos:block_pos>", 2),
             api::Command::op("lootr decay <pos:block_pos>", 2),
@@ -521,6 +525,7 @@ impl Hooks for Lootr {
         // Command blocks and carts may retain their feedback in world data.
         // Do not disclose owner markers through automation or functions.
         let area_command = matches!(action.as_str(), "preview-reset-area" | "reset-area-uuid");
+        let prepare_area_command = matches!(action.as_str(), "inspect-area" | "prepare-area");
         if (area_command || matches!(action.as_str(), "inspect-claim" | "openers"))
             && !matches!(
                 event.source,
@@ -547,7 +552,7 @@ impl Hooks for Lootr {
             respond(host, "The command dimension is unavailable.".into());
             return Flow::Cancel;
         }
-        if area_command {
+        if area_command || prepare_area_command {
             let (
                 Some(api::CommandArgumentValue::BlockPos(from)),
                 Some(api::CommandArgumentValue::BlockPos(to)),
@@ -560,12 +565,29 @@ impl Hooks for Lootr {
                 respond(
                     host,
                     format!(
-                        "Reset-area is limited to {} positions. No claims changed.",
-                        area_reset::MAX_CELLS
+                        "{} is limited to {} positions. {}",
+                        if area_command {
+                            "Reset-area"
+                        } else {
+                            "Prepare-area"
+                        },
+                        area_reset::MAX_CELLS,
+                        if area_command {
+                            "No claims changed."
+                        } else {
+                            "No blocks changed."
+                        }
                     ),
                 );
                 return Flow::Cancel;
             };
+            if prepare_area_command {
+                let settings = self.settings.lock().unwrap().clone();
+                let message =
+                    prepare::region(host, level, &area, &settings, action == "inspect-area");
+                respond(host, message);
+                return Flow::Cancel;
+            }
             let Some(api::CommandArgumentValue::String(input)) = event.command.argument("uuid")
             else {
                 respond(host, "A player UUID is required.".into());
@@ -602,6 +624,18 @@ impl Hooks for Lootr {
             respond(host, "A block position is required.".into());
             return Flow::Cancel;
         };
+        if action == "prepare" {
+            let settings = self.settings.lock().unwrap().clone();
+            let [x, y, z] = *pos;
+            let message = match prepare::one(host, level, *pos, &settings) {
+                Ok(()) => {
+                    format!("Prepared Lootr at {dimension} {x} {y} {z}. No claim was created.")
+                }
+                Err(reason) => reason.into(),
+            };
+            respond(host, message);
+            return Flow::Cancel;
+        }
         let Some(block) = level.block(host, *pos) else {
             respond(host, "The target block is not loaded.".into());
             return Flow::Cancel;
@@ -1051,6 +1085,29 @@ fn parse_player_uuid(input: &str) -> Option<u128> {
     u128::from_str_radix(&hex, 16).ok()
 }
 
+fn conversion_state(
+    host: &dyn ServerHost,
+    level: LevelRef,
+    pos: [i32; 3],
+    target: &str,
+) -> Option<api::BlockState> {
+    let facing = level.block_property(host, pos, "facing")?;
+    if target == SHULKER && !shulker::clear(host, level, pos, &facing) {
+        return None;
+    }
+    // Lootr turns each eligible half into a single chest. Neighbor shape updates
+    // separate the other half without replacing its pending table or inventory.
+    let waterlogged = if matches!(target, CHEST | TRAPPED_CHEST) {
+        format!(
+            ",type=single,waterlogged={}",
+            level.block_property(host, pos, "waterlogged")?
+        )
+    } else {
+        String::new()
+    };
+    host.block_state_id(&format!("{target}[facing={facing}{waterlogged}]"))
+}
+
 fn convert(
     host: &mut dyn ServerHost,
     level: LevelRef,
@@ -1066,22 +1123,8 @@ fn convert(
     }
     let kind = vanilla_entity_kind(target)?;
     let title = storage::portable_conversion_title(&data, kind, pos, true).ok()?;
-    let facing = level.block_property(host, pos, "facing")?;
-    if target == SHULKER && !shulker::clear(host, level, pos, &facing) {
-        return None;
-    }
     let previous_state = level.block_state(host, pos)?;
-    // Lootr turns each eligible half into a single chest. Neighbor shape updates
-    // separate the other half without replacing its pending table or inventory.
-    let waterlogged = if matches!(target, CHEST | TRAPPED_CHEST) {
-        format!(
-            ",type=single,waterlogged={}",
-            level.block_property(host, pos, "waterlogged")?
-        )
-    } else {
-        String::new()
-    };
-    let next_state = host.block_state_id(&format!("{target}[facing={facing}{waterlogged}]"))?;
+    let next_state = conversion_state(host, level, pos, target)?;
     let flags = BlockUpdateFlags::CLIENTS
         | BlockUpdateFlags::NEIGHBORS
         | BlockUpdateFlags::SKIP_BLOCK_ENTITY_SIDE_EFFECTS;
@@ -1202,7 +1245,7 @@ mod command_tests {
                 commands: &mut commands,
             },
         );
-        assert_eq!(commands.len(), 12);
+        assert_eq!(commands.len(), 15);
         assert!(commands.iter().all(|command| command.level == 2));
         assert!(
             commands.iter().any(
@@ -1227,6 +1270,9 @@ mod command_tests {
             "lootr openers <pos:block_pos> <after:word>",
             "lootr preview-reset-area <from:block_pos> <to:block_pos> <uuid:word>",
             "lootr reset-area-uuid <from:block_pos> <to:block_pos> <uuid:word>",
+            "lootr prepare <pos:block_pos>",
+            "lootr inspect-area <from:block_pos> <to:block_pos>",
+            "lootr prepare-area <from:block_pos> <to:block_pos>",
         ] {
             assert!(commands.iter().any(|command| command.usage == usage));
         }

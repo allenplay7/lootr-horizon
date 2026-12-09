@@ -51,3 +51,29 @@ console or level-2 operator chat. Do not run this procedure on a real save.
    each reset barrel, none from the outside barrel and no additional emeralds
    from re-opening. Confirm exactly five earned emeralds, no loose item
    entities and no loss of the other player's saved loot.
+
+## Prepare pending vanilla storage
+
+Use a fresh disposable world, the custom single-emerald table and two
+independent profiles. Use operator level 2 for the application commands.
+
+1. In a loaded area, place a single east-facing vanilla chest with pending
+   `lootr_qa:chests/sample`, signed seed `-555L` and the literal name
+   `Survey cache — Δ`. Add a north-facing barrel with a different signed
+   seed and the name `Barrel map`. Add a styled-name chest with the same
+   pending table, an ordinary chest with one diamond, and a paired chest.
+2. Verify a level-0 and level-1 player cannot inspect or prepare an area or
+   convert a selected block. From the console, prepare the named single
+   chest. Preview with `lootr inspect-area <from> <to>` with the corners
+   reversed. Expect only the named barrel to be a candidate. Refuse an
+   unloaded position or a selection exceeding 4,096 cells. Apply the valid
+   area and verify exactly one conversion. Run it again and expect zero.
+3. Both replacements must have their exact titles, facing, pending table
+   ID and seeds, with zero claims, no private menus and no items awarded.
+   Verify controls retain their saved data. The preparation uses the
+   existing detach-before-replacement path to avoid unpacking the old table.
+4. Stop and restart before either profile opens a prepared container.
+   Fill both owner claims and let only one profile take each emerald. Stop
+   and restart again. The other profile's loot stays stocked, the spent
+   profile cannot get another emerald and the ordinary diamond stays in
+   normal shared storage. Check that neither phase spawned loose items.

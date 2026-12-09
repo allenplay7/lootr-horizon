@@ -35,6 +35,8 @@ These commands require operator level 2. The position is in the command's execut
 /lootr reset-all <pos>
 /lootr reset-player <pos> <online-player>
 /lootr reset-uuid <pos> <player-uuid>
+/lootr preview-reset-area <from> <to> <player-uuid>
+/lootr reset-area-uuid <from> <to> <player-uuid>
 /lootr schedule-refresh <pos>
 /lootr schedule-decay <pos>
 /lootr decay <pos>
@@ -43,6 +45,8 @@ These commands require operator level 2. The position is in the command's execut
 `inspect-claim` reads whether a UUID has a saved claim marker, including an offline or spent claim. `openers` lists up to eight canonical UUID markers at a time. Use the last shown UUID to fetch the next page. Neither command identifies players by name, reads item contents, changes a claim, or opens a menu. [Disposable inspection check](docs/QA-CLAIM-INSPECTION.md).
 
 `status` reports the number of players who claimed loot and the saved timer deadlines in game ticks. `reset-all` clears all personal inventories; `reset-player` clears one online player's claim; `reset-uuid` accepts a canonical or 32-digit hex UUID so an offline player's claim can be cleared. A successful reset closes only the affected menus. A targeted reset refuses an unreadable or ambiguous saved claim without deleting it or closing its menu. See the [disposable targeted-reset check](docs/QA-TARGETED-RESET.md). Reset commands keep the container's loot table and existing timer deadlines. The next open rolls fresh loot. `decay` removes the block without dropping its private inventories; a waterlogged chest leaves water behind.
+
+Use `preview-reset-area` from operator chat or the server console to count one player's resettable claims in the current dimension. The two corners are inclusive and may be given in either order. `reset-area-uuid` removes those claims together. Both commands refuse areas larger than 4,096 positions or containing more than 32 matching claims, an unloaded position, or an unreadable or ambiguous claim for that UUID. The preview changes nothing. The reset leaves ordinary containers, other players’ claims, stored loot tables and deadlines alone. It does not drop or grant items. Only the selected player's affected menu closes, and new loot rolls on their next open. See the [disposable area reset check](docs/QA-CLAIM-INSPECTION.md#bounded-area-reset).
 
 `schedule-refresh` and `schedule-decay` save or replace just the selected deadline using the current `refresh_ticks` or `decay_ticks` duration. The command is refused when that duration is zero. Scheduling does not change any loot or close any menus before the deadline. The existing `decay` command remains immediate.
 

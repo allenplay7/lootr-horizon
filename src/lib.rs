@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 
 mod appearance;
 mod appearance_light;
+mod area_reset;
 mod chunk_conversion;
 #[cfg(test)]
 mod drop_table_tests;
@@ -51,7 +52,7 @@ fn vanilla_entity_kind(target: &str) -> Option<&'static str> {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct Container {
     entity: BlockEntityRef,
     level: LevelRef,
@@ -269,6 +270,26 @@ struct Lootr {
 }
 
 impl Lootr {
+    fn finish_area_reset(&self, host: &mut dyn ServerHost, owner: u128, targets: &[Container]) {
+        let session = {
+            let mut menus = self.menus.lock().unwrap();
+            if menus
+                .get(&owner)
+                .is_some_and(|session| targets.contains(&session.container))
+            {
+                menus.remove(&owner)
+            } else {
+                None
+            }
+        };
+        if let Some(session) = session {
+            if host.menu(owner, session.window).is_some() {
+                host.close_menu(owner);
+            }
+            notify_trapped_change(host, session.container.level, session.container.pos);
+        }
+    }
+
     fn close_container_menus(
         &self,
         host: &mut dyn ServerHost,
@@ -465,6 +486,14 @@ impl Hooks for Lootr {
             api::Command::op("lootr reset-all <pos:block_pos>", 2),
             api::Command::op("lootr reset-player <pos:block_pos> <player:player>", 2),
             api::Command::op("lootr reset-uuid <pos:block_pos> <uuid:word>", 2),
+            api::Command::op(
+                "lootr preview-reset-area <from:block_pos> <to:block_pos> <uuid:word>",
+                2,
+            ),
+            api::Command::op(
+                "lootr reset-area-uuid <from:block_pos> <to:block_pos> <uuid:word>",
+                2,
+            ),
             api::Command::op("lootr schedule-refresh <pos:block_pos>", 2),
             api::Command::op("lootr schedule-decay <pos:block_pos>", 2),
             api::Command::op("lootr decay <pos:block_pos>", 2),
@@ -491,7 +520,8 @@ impl Hooks for Lootr {
         }
         // Command blocks and carts may retain their feedback in world data.
         // Do not disclose owner markers through automation or functions.
-        if matches!(action.as_str(), "inspect-claim" | "openers")
+        let area_command = matches!(action.as_str(), "preview-reset-area" | "reset-area-uuid");
+        if (area_command || matches!(action.as_str(), "inspect-claim" | "openers"))
             && !matches!(
                 event.source,
                 api::CommandSource::Player { .. } | api::CommandSource::Console { .. }
@@ -499,14 +529,15 @@ impl Hooks for Lootr {
         {
             respond(
                 host,
-                "Lootr inspection requires player chat or the server console.".into(),
+                if area_command {
+                    "Lootr area reset requires player chat or the server console."
+                } else {
+                    "Lootr inspection requires player chat or the server console."
+                }
+                .into(),
             );
             return Flow::Cancel;
         }
-        let Some(api::CommandArgumentValue::BlockPos(pos)) = event.command.argument("pos") else {
-            respond(host, "A block position is required.".into());
-            return Flow::Cancel;
-        };
         let dimension = host.dimension().to_owned();
         let Some(level) = host.level(&dimension) else {
             respond(host, "The command dimension is not loaded.".into());
@@ -516,6 +547,61 @@ impl Hooks for Lootr {
             respond(host, "The command dimension is unavailable.".into());
             return Flow::Cancel;
         }
+        if area_command {
+            let (
+                Some(api::CommandArgumentValue::BlockPos(from)),
+                Some(api::CommandArgumentValue::BlockPos(to)),
+            ) = (event.command.argument("from"), event.command.argument("to"))
+            else {
+                respond(host, "Two block positions are required.".into());
+                return Flow::Cancel;
+            };
+            let Some(area) = area_reset::Area::new(*from, *to) else {
+                respond(
+                    host,
+                    format!(
+                        "Reset-area is limited to {} positions. No claims changed.",
+                        area_reset::MAX_CELLS
+                    ),
+                );
+                return Flow::Cancel;
+            };
+            let Some(api::CommandArgumentValue::String(input)) = event.command.argument("uuid")
+            else {
+                respond(host, "A player UUID is required.".into());
+                return Flow::Cancel;
+            };
+            let Some(owner) = parse_player_uuid(input) else {
+                respond(host, "Enter a valid player UUID.".into());
+                return Flow::Cancel;
+            };
+            let preview = action == "preview-reset-area";
+            match area_reset::run(host, level, &area, owner, preview) {
+                Ok(targets) if preview || targets.is_empty() => respond(
+                    host,
+                    format!(
+                        "Lootr reset area in {dimension}: {} matching claims. No claims changed.",
+                        targets.len()
+                    ),
+                ),
+                Ok(targets) => {
+                    self.finish_area_reset(host, owner, &targets);
+                    respond(
+                        host,
+                        format!(
+                            "Reset {} personal Lootr claims in {dimension}.",
+                            targets.len()
+                        ),
+                    );
+                }
+                Err(reason) => respond(host, reason.message()),
+            }
+            return Flow::Cancel;
+        }
+        let Some(api::CommandArgumentValue::BlockPos(pos)) = event.command.argument("pos") else {
+            respond(host, "A block position is required.".into());
+            return Flow::Cancel;
+        };
         let Some(block) = level.block(host, *pos) else {
             respond(host, "The target block is not loaded.".into());
             return Flow::Cancel;
@@ -1116,7 +1202,7 @@ mod command_tests {
                 commands: &mut commands,
             },
         );
-        assert_eq!(commands.len(), 10);
+        assert_eq!(commands.len(), 12);
         assert!(commands.iter().all(|command| command.level == 2));
         assert!(
             commands.iter().any(
@@ -1139,13 +1225,15 @@ mod command_tests {
             "lootr inspect-claim <pos:block_pos> <uuid:word>",
             "lootr openers <pos:block_pos>",
             "lootr openers <pos:block_pos> <after:word>",
+            "lootr preview-reset-area <from:block_pos> <to:block_pos> <uuid:word>",
+            "lootr reset-area-uuid <from:block_pos> <to:block_pos> <uuid:word>",
         ] {
             assert!(commands.iter().any(|command| command.usage == usage));
         }
     }
 
     #[test]
-    fn private_reads_are_refused_before_argument_or_world_lookup() {
+    fn private_commands_are_refused_before_argument_or_world_lookup() {
         let mut host = FakeHost::new();
         let dimension = host.level.level().dimension();
         host.join(2, 2);
@@ -1175,7 +1263,12 @@ mod command_tests {
                 "Lootr inspection requires player chat or the server console.",
             ),
         ] {
-            for action in ["inspect-claim", "openers"] {
+            for action in [
+                "inspect-claim",
+                "openers",
+                "preview-reset-area",
+                "reset-area-uuid",
+            ] {
                 let command = api::CommandInvocation::new(
                     vec!["lootr".into(), action.into()],
                     Vec::new(),
@@ -1193,6 +1286,13 @@ mod command_tests {
                     ),
                     Flow::Cancel
                 ));
+                let denial = if matches!(source, api::CommandSource::CommandBlock { .. })
+                    && matches!(action, "preview-reset-area" | "reset-area-uuid")
+                {
+                    "Lootr area reset requires player chat or the server console."
+                } else {
+                    denial
+                };
                 assert_eq!(host.commands.feedback.pop(), Some(Text::literal(denial)));
             }
         }

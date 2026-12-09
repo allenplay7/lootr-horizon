@@ -103,18 +103,30 @@ pub(crate) fn reset_owned_claim(
     data: &mut Compound,
     player: u128,
 ) -> TargetedReset {
+    match resettable_claim(host, data, player) {
+        Ok(false) => TargetedReset::Missing,
+        Ok(true) => {
+            data.remove(&player_key(player).as_str().into());
+            TargetedReset::Removed
+        }
+        Err(problem) => problem,
+    }
+}
+
+pub(super) fn resettable_claim(
+    host: &dyn Host,
+    data: &Compound,
+    player: u128,
+) -> Result<bool, TargetedReset> {
     let key = player_key(player);
     if has_owner_alias(data, &key) {
-        return TargetedReset::AmbiguousOwner;
+        return Err(TargetedReset::AmbiguousOwner);
     }
-    let key = key.as_str().into();
-    match data.get(&key) {
-        None => return TargetedReset::Missing,
-        Some(Tag::Compound(inventory)) if decode(host, inventory).is_ok() => {}
-        _ => return TargetedReset::Unreadable,
+    match data.get(&key.as_str().into()) {
+        None => Ok(false),
+        Some(Tag::Compound(inventory)) if decode(host, inventory).is_ok() => Ok(true),
+        _ => Err(TargetedReset::Unreadable),
     }
-    data.remove(&key);
-    TargetedReset::Removed
 }
 
 pub fn claimed_players(data: &Compound) -> usize {

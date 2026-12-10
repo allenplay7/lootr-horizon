@@ -4675,6 +4675,67 @@ fn shipwreck_supply_preserves_stacks_and_only_vanilla_single_effect_stew() {
     assert!(stage::portable_stack(&plain_stack("minecraft:suspicious_stew", 1)).is_err());
 }
 
+const THROWABLE_FIXTURE: &[(&str, &str)] = &[
+    ("minecraft:splash_potion", "minecraft:long_weakness"),
+    ("minecraft:lingering_potion", "minecraft:slow_falling"),
+];
+
+#[test]
+fn throwable_potions_keep_named_vanilla_references_with_exact_single_counts() {
+    for (item, _) in THROWABLE_FIXTURE {
+        for name in stage::VANILLA_THROWABLE_POTIONS {
+            let potion = format!("minecraft:{name}");
+            let sample = standard_potion_stack(item, 1, &potion);
+            assert_eq!(stage::portable_stack(&sample), Ok(sample));
+        }
+        for (count, potion) in [
+            (2, "minecraft:long_weakness"),
+            (0, "minecraft:long_weakness"),
+            (1, "pack:slow_falling"),
+            (1, "slow_falling"),
+            (1, "minecraft:unknown"),
+        ] {
+            assert!(stage::portable_stack(&standard_potion_stack(item, count, potion)).is_err());
+        }
+        assert!(stage::portable_stack(&plain_stack(item, 1)).is_err());
+        for (field, value) in [
+            ("custom_color", Tag::Int(44)),
+            ("custom_name", text("custom")),
+            (
+                "custom_effects",
+                Tag::List(vec![Tag::compound([("id", text("minecraft:slowness"))])]),
+            ),
+        ] {
+            let mut unsafe_stack = standard_potion_stack(item, 1, "minecraft:slow_falling");
+            let Some(Tag::Compound(contents)) = unsafe_stack
+                .get_mut("components")
+                .unwrap()
+                .get_mut("minecraft:potion_contents")
+            else {
+                unreachable!()
+            };
+            contents.insert(field.into(), value);
+            assert!(stage::portable_stack(&unsafe_stack).is_err());
+        }
+        let mut unsafe_stack = standard_potion_stack(item, 1, "minecraft:slow_falling");
+        let Some(Tag::Compound(patch)) = unsafe_stack.get_mut("components") else {
+            unreachable!()
+        };
+        patch.insert(
+            "minecraft:potion_duration_scale".into(),
+            Tag::Float(2.0f32.to_bits()),
+        );
+        assert!(stage::portable_stack(&unsafe_stack).is_err());
+    }
+    // This change does not broaden the existing drink or ammunition profiles.
+    for item in ["minecraft:potion", "minecraft:tipped_arrow"] {
+        assert!(
+            stage::portable_stack(&standard_potion_stack(item, 1, "minecraft:long_weakness"))
+                .is_err()
+        );
+    }
+}
+
 fn water_breathing_potion(count: i32) -> Tag {
     standard_potion_stack("minecraft:potion", count, "minecraft:water_breathing")
 }
@@ -5217,6 +5278,14 @@ fn pinned_offline_datafix_checks_portable_item_shapes() {
     };
     old_treasure.remove(&"Slot".into());
     samples.insert("red_x_buried_treasure".into(), Tag::Compound(old_treasure));
+    for (item, _) in THROWABLE_FIXTURE {
+        for name in stage::VANILLA_THROWABLE_POTIONS {
+            samples.insert(
+                format!("{item}/{name}").as_str().into(),
+                standard_potion_stack(item, 1, &format!("minecraft:{name}")),
+            );
+        }
+    }
     samples.insert("buried_treasure_potion".into(), water_breathing_potion(1));
     for offset in [1, 2, 10, 11] {
         samples.insert(
@@ -6263,6 +6332,8 @@ fn upstream_java_gametest_then_lootr_overlay() {
     let with_seek_horn = table == "minecraft:chests/pillager_outpost";
     let with_packed_shulker = std::env::var("LOOTR_FIXTURE_PACKED_SHULKER").as_deref() == Ok("yes");
     let with_dyed_shulker = std::env::var("LOOTR_FIXTURE_DYED_SHULKER").as_deref() == Ok("yes");
+    let with_throwable_potions =
+        std::env::var("LOOTR_FIXTURE_THROWABLE_POTIONS").as_deref() == Ok("yes");
     let with_dyed_leather = std::env::var("LOOTR_FIXTURE_DYED_LEATHER").as_deref() == Ok("yes");
     let with_signed_book = std::env::var("LOOTR_FIXTURE_SIGNED_BOOK").as_deref() == Ok("yes");
     let with_patterned_banner =
@@ -6278,6 +6349,7 @@ fn upstream_java_gametest_then_lootr_overlay() {
             + usize::from(with_seek_horn)
             + usize::from(with_packed_shulker)
             + usize::from(with_dyed_shulker)
+            + 2 * usize::from(with_throwable_potions)
             + usize::from(with_dyed_leather)
             + usize::from(with_signed_book)
             + usize::from(with_patterned_banner)
@@ -6308,6 +6380,14 @@ fn upstream_java_gametest_then_lootr_overlay() {
             items.get(&"24".into()),
             Some(&signed_book_fixture(false, true, 1))
         );
+    }
+    if with_throwable_potions {
+        for (slot, (item, potion)) in ["17", "18"].into_iter().zip(THROWABLE_FIXTURE) {
+            assert_eq!(
+                items.get(&slot.into()),
+                Some(&standard_potion_stack(item, 1, potion))
+            );
+        }
     }
     if with_dyed_leather {
         assert_eq!(

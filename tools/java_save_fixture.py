@@ -77,7 +77,7 @@ def generate(inputs, root, owners, with_timers=False, container="chest", table="
              with_loaded_crossbow=False, with_multishot_crossbow=False, with_lodestone_compass=False,
              with_packed_shulker=False, with_signed_book=False,
              with_patterned_banner=False, with_firework_rocket=False,
-             with_patterned_shield=False, with_dyed_shulker=False, with_dyed_leather=False):
+             with_patterned_shield=False, with_dyed_shulker=False, with_dyed_leather=False, with_throwable_potions=False):
     historic, visual = opener_controls(owners).values()
     provision(inputs, root)
     fixtures = ROOT / "tools/save-preflight/fixtures"
@@ -119,6 +119,7 @@ def generate(inputs, root, owners, with_timers=False, container="chest", table="
          f"-Dlootr.fixture.packed_shulker={str(with_packed_shulker).lower()}",
          f"-Dlootr.fixture.dyed_shulker={str(with_dyed_shulker).lower()}",
          f"-Dlootr.fixture.dyed_leather={str(with_dyed_leather).lower()}",
+         f"-Dlootr.fixture.throwable_potions={str(with_throwable_potions).lower()}",
          f"-Dlootr.fixture.signed_book={str(with_signed_book).lower()}",
          f"-Dlootr.fixture.patterned_banner={str(with_patterned_banner).lower()}",
          f"-Dlootr.fixture.firework_rocket={str(with_firework_rocket).lower()}",

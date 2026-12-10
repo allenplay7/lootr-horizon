@@ -72,3 +72,49 @@ conversion rules, SDK pins, or the gameplay archive is made by the probe.
 The Windows and Linux CI jobs check the standalone Rust probe. They do
 not run an installed world. The safe write window before a first shared
 fill remains unverified and is required for production structure policy.
+
+## Saved-chunk discovery for Java `custom-map`
+
+Upstream calls this command `custom-map` because it walks chunks in the
+selected **world dimension**, not because it creates a filled map item. It
+reads existing region-file entries first, then loads and converts those
+chunks with its own region ticket. [Java command and directory scan](https://github.com/LootrMinecraft/Lootr/blob/fef3d548482ce08ba43fa9acaeaac71bc842e9ed/common/src/main/java/noobanidus/mods/lootr/common/command/CommandLootr.java#L479-L485) · [Java conversion job](https://github.com/LootrMinecraft/Lootr/blob/fef3d548482ce08ba43fa9acaeaac71bc842e9ed/common/src/main/java/noobanidus/mods/lootr/common/command/CustomConvertJob.java#L105-L160)
+
+The pinned Horizon SDK can construct a handle for an unloaded coordinate.
+Its loaded-chunk and status reads describe the current streaming set, not
+a list of region-file entries. Loading a coordinate to find out whether it
+exists can itself generate new terrain. Keep discovery separate from
+conversion. This diagnostic never converts a block or rolls a table.
+
+1. In a separate disposable seed-42 Overworld, install this standalone probe,
+   enable game tests, and keep at least one test client near the origin.
+   Force-load the origin fixture and put purple wool at `30 150 30`. The console
+   command `lootr-chunk-catalog <fixture> <action>` refuses without that marker.
+   Clients may not use this command even with operator permission. Only the
+   named `saved` and `virgin` fixture sites are accepted.
+2. Force-load block column `2057 2057` with the vanilla command. Put a pending
+   vanilla chest at `2057 150 2057` with the one-emerald table and signed seed
+   `-881L`. Remove the force-load and shut down the server. Verify the saved
+   directory entry for chunk `128 128` exists and the entry for `160 160`
+   does not. Keep both clients away from these sites. After restart,
+   `lootr-chunk-catalog saved status` and its `virgin` counterpart must agree:
+   neither is loaded or listed, neither has a loaded status or vanilla force
+   flag, and querying them produces no load receipt.
+3. Try `lootr-chunk-catalog saved hold-one`, then `hold-two`. A successful
+   backend can hold two separate transient operations. Dropping the first
+   must not unload the chunk. Dropping the last must allow it to unload.
+   Check the original chest data without opening it. For an unavailable
+   backend, use a vanilla force-load and remove it again to isolate the
+   separate discovery question. The saved fixture must report `new=false`
+   on load. Loading the virgin coordinate must report `new=true`, not
+   behave like a saved-only discovery operation.
+4. Stop with the virgin coordinate held. A transient ticket should disappear
+   at process restart, while a vanilla force-load persists and must be
+   explicitly removed in the disposable world. When the coordinate loads
+   again it should now report `new=false`. Verify an independent nearby
+   private barrel still has one spent and one stocked owner, the second
+   ordinary barrel retains its diamond, and no duplicate items appear.
+
+The scope is the chunk-discovery part of [#17](https://github.com/allenplay7/lootr-horizon/issues/17)
+and [#16](https://github.com/allenplay7/lootr-horizon/issues/16).
+It does not remove the separate stocked-container transaction requirement.

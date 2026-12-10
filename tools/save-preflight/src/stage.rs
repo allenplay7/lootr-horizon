@@ -57,6 +57,8 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:detector_rail", 64),
     ("minecraft:diamond", 64),
     ("minecraft:diamond_horse_armor", 1),
+    (DIAMOND_HOE, 1),
+    (DIAMOND_LEGGINGS, 1),
     ("minecraft:diamond_pickaxe", 1),
     ("minecraft:dune_armor_trim_smithing_template", 64),
     ("minecraft:feather", 64),
@@ -139,6 +141,8 @@ const STEW_EFFECTS: &str = "minecraft:suspicious_stew_effects";
 const STORED_ENCHANTMENTS: &str = "minecraft:stored_enchantments";
 const CUSTOM_NAME: &str = "minecraft:custom_name";
 const DIAMOND_PICKAXE: &str = "minecraft:diamond_pickaxe";
+const DIAMOND_HOE: &str = "minecraft:diamond_hoe";
+const DIAMOND_LEGGINGS: &str = "minecraft:diamond_leggings";
 const IRON_PICKAXE: &str = "minecraft:iron_pickaxe";
 const IRON_AXE: &str = "minecraft:iron_axe";
 const STONE_AXE: &str = "minecraft:stone_axe";
@@ -159,13 +163,32 @@ pub(super) const VANILLA_HORN_INSTRUMENTS: &[&str] = &[
     "minecraft:dream_goat_horn",
 ];
 const APPLIED_ENCHANTMENTS: &str = "minecraft:enchantments";
-const PICKAXE_ENCHANTMENT_LIMITS: &[(&str, i32)] = &[
+const MINING_TOOL_ENCHANTMENT_LIMITS: &[(&str, i32)] = &[
     ("efficiency", 5),
     ("fortune", 3),
     ("mending", 1),
     ("silk_touch", 1),
     ("unbreaking", 3),
     ("vanishing_curse", 1),
+];
+
+// Intersection of the two vanilla supported-item and loot enchantment tags.
+const LEGGINGS_LOOT_ENCHANTMENT_LIMITS: &[(&str, i32)] = &[
+    ("binding_curse", 1),
+    ("blast_protection", 4),
+    ("fire_protection", 4),
+    ("mending", 1),
+    ("projectile_protection", 4),
+    ("protection", 4),
+    ("thorns", 3),
+    ("unbreaking", 3),
+    ("vanishing_curse", 1),
+];
+const PROTECTION_FAMILY: &[&str] = &[
+    "minecraft:blast_protection",
+    "minecraft:fire_protection",
+    "minecraft:projectile_protection",
+    "minecraft:protection",
 ];
 
 // All built-in Java 1.21.1 enchantment IDs and max_level values agree with
@@ -511,8 +534,24 @@ pub(super) fn portable_stack(item: &Tag) -> Result<Tag> {
         GOAT_HORN => migrate_horn(patch)?,
         POTION | TIPPED_ARROW => migrate_standard_potion_contents(&id, patch)?,
         SUSPICIOUS_STEW => migrate_shipwreck_stew(patch)?,
-        DIAMOND_PICKAXE => migrate_pickaxe_components(&patch, 1561)?,
-        IRON_PICKAXE => migrate_pickaxe_components(&patch, 250)?,
+        DIAMOND_PICKAXE | DIAMOND_HOE => {
+            migrate_equipment_components(&patch, 1561, MINING_TOOL_ENCHANTMENT_LIMITS)?
+        }
+        IRON_PICKAXE => migrate_equipment_components(&patch, 250, MINING_TOOL_ENCHANTMENT_LIMITS)?,
+        DIAMOND_LEGGINGS => {
+            let converted =
+                migrate_equipment_components(&patch, 495, LEGGINGS_LOOT_ENCHANTMENT_LIMITS)?;
+            if let Some(Tag::Compound(levels)) = converted.get(&APPLIED_ENCHANTMENTS.into())
+                && PROTECTION_FAMILY
+                    .iter()
+                    .filter(|&&id| levels.contains_key(&id.into()))
+                    .count()
+                    > 1
+            {
+                return Err("leggings cannot combine incompatible protection enchantments".into());
+            }
+            converted
+        }
         IRON_AXE | STONE_AXE | STONE_PICKAXE => migrate_trial_tool(&id, patch)?,
         FISHING_ROD
         | "minecraft:leather_boots"
@@ -698,7 +737,11 @@ fn migrate_trial_tool(id: &str, mut patch: Compound) -> Result<Compound> {
     Ok(converted)
 }
 
-fn migrate_pickaxe_components(patch: &Compound, durability: i32) -> Result<Compound> {
+fn migrate_equipment_components(
+    patch: &Compound,
+    durability: i32,
+    limits: &[(&str, i32)],
+) -> Result<Compound> {
     let mut converted = Compound::new();
     for (key, value) in patch {
         match key.to_string_lossy().as_str() {
@@ -708,13 +751,9 @@ fn migrate_pickaxe_components(patch: &Compound, durability: i32) -> Result<Compo
                 converted.insert(key.clone(), value.clone());
             }
             APPLIED_ENCHANTMENTS => {
-                converted.extend(migrate_enchantments(
-                    value,
-                    APPLIED_ENCHANTMENTS,
-                    PICKAXE_ENCHANTMENT_LIMITS,
-                )?);
+                converted.extend(migrate_enchantments(value, APPLIED_ENCHANTMENTS, limits)?);
             }
-            _ => return Err("unsupported Java pickaxe component".into()),
+            _ => return Err("unsupported Java equipment component".into()),
         }
     }
     Ok(converted)
@@ -747,7 +786,7 @@ fn migrate_enchantments(source: &Tag, component: &str, limits: &[(&str, i32)]) -
         && levels.contains_key(&"minecraft:fortune".into())
         && levels.contains_key(&"minecraft:silk_touch".into())
     {
-        return Err("pickaxe cannot combine fortune and silk touch".into());
+        return Err("tool cannot combine fortune and silk touch".into());
     }
     let mut converted = Compound::from([(component.into(), Tag::Compound(levels.clone()))]);
     match source.get("show_in_tooltip") {

@@ -96,7 +96,7 @@ public final class JavaLootrFixture implements FabricGameTest {
             case "ancient_city" -> new String[]{"amethyst_shard", "candle", "disc_fragment_5",
                 "echo_shard", "lead", "sculk", "sculk_catalyst", "sculk_sensor",
                 "silence_armor_trim_smithing_template", "soul_torch", "ward_armor_trim_smithing_template",
-                "potion"};
+                "potion", "diamond_hoe", "diamond_leggings"};
             case "abandoned_mineshaft" -> new String[]{"activator_rail", "detector_rail",
                 "glow_berries", "iron_pickaxe", "lapis_lazuli", "powered_rail", "rail", "torch"};
             case "desert_pyramid" -> new String[]{"dune_armor_trim_smithing_template", "sand", "spider_eye"};
@@ -243,7 +243,25 @@ public final class JavaLootrFixture implements FabricGameTest {
                         ? class_1844.method_57400(item, class_1847.field_8992) // Strong Regeneration
                         : new class_1799(item, count);
                 }
-                var stackCap = (table.equals("ancient_city") && !extras[i].equals("potion"))
+                boolean ancientEquipment = table.equals("ancient_city")
+                    && (extras[i].equals("diamond_hoe") || extras[i].equals("diamond_leggings"));
+                if (ancientEquipment) {
+                    boolean hoe = extras[i].equals("diamond_hoe");
+                    if (sample.method_7936() != (hoe ? 1561 : 495)) {
+                        throw new IllegalStateException("unexpected Ancient City equipment durability");
+                    }
+                    if (hoe) sample.method_7974(241);
+                    var registry = world.method_30349().method_46762(class_7924.field_41265);
+                    var first = registry.method_46747(class_5321.method_29179(class_7924.field_41265,
+                        class_2960.method_60654(hoe ? "minecraft:efficiency" : "minecraft:protection")));
+                    var second = registry.method_46747(class_5321.method_29179(class_7924.field_41265,
+                        class_2960.method_60654(hoe ? "minecraft:fortune" : "minecraft:unbreaking")));
+                    var applied = new class_9304.class_9305(class_9304.field_49385);
+                    applied.method_57547(first, hoe ? 5 : 4);
+                    applied.method_57547(second, 3);
+                    class_1890.method_57530(sample, applied.method_57549().method_58449(!hoe));
+                }
+                var stackCap = (table.equals("ancient_city") && !extras[i].equals("potion") && !ancientEquipment)
                     || extras[i].equals("tipped_arrow") ? 64 : count;
                 if (sample.method_7960() || sample.method_7914() != stackCap
                     || sample.method_7947() != count) {

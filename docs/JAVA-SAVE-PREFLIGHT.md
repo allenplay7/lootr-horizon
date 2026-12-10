@@ -124,9 +124,15 @@ The Ancient City subset adds plain amethyst shards, candles, Disc Fragment
 Silence and Ward templates. It preserves the standard Strong Regeneration
 potion with a count of one and no custom effects. The fixture also checks
 a real Swift Sneak III book and its hidden stored-enchantment tooltip.
-Ancient City diamond hoes and diamond leggings are not supported, and
-custom potion contents or a multi-potion saved stack still refuse the
-whole export. Item-specific stack caps still apply.
+Diamond hoes and diamond leggings keep in-range damage, the compatible
+built-in loot enchantments for each item, and their applied-enchantment
+tooltip visibility. The two vanilla registries agree on the 1,561 and
+495 durability limits. Fortune with Silk Touch, multiple protection
+variants on leggings, unsupported enchantments or levels, repair cost,
+and arbitrary component patches are refused rather than stripped.
+Swift Sneak on leggings is outside the verified loot set, even though
+the separate Swift Sneak book is supported. Custom potion contents and
+a multi-potion stack still refuse the whole export.
 
 Shipwreck stew must contain exactly one of the six vanilla supply-table
 effects with a duration the table can roll. Non-instant effects keep their
@@ -625,10 +631,13 @@ random roll. Leave `--fixture-timers` off.
 
 Use the two fixture owners to open the copied world on the pinned host.
 Before either owner takes anything, the depleted claim must stay empty
-and the stocked claim must retain all 15 stacks. Stop and restart.
+and the stocked claim must retain all 17 stacks. Stop and restart.
 Withdraw each owner's items, verify both exact inventories, then stop
 and restart again. The stocked owner must retain the Strong Regeneration
-potion and the hidden Swift Sneak III book exactly as exported. Neither
+potion and the hidden Swift Sneak III book exactly as exported. Their
+diamond hoe keeps 241 damage and hidden Efficiency V and Fortune III.
+Their diamond leggings keep visible Protection IV and Unbreaking III
+with no added wear. Neither
 owner should receive any new items, the neighboring vanilla chest must
 keep both iron ingots, and the stopped input export must remain unchanged.
 

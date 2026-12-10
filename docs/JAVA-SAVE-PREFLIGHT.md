@@ -138,9 +138,13 @@ pickaxes, shovels and all four armor pieces. The allowed levels and
 compatible item groups are shared by both vanilla registries. Mutually
 exclusive damage, protection, mining, and boot movement enchantments
 are refused rather than silently changed. Plain Spire smithing templates
-and horse armor keep their original IDs and counts. This does not apply
-a trim to a piece of armor. Trimmed, custom or otherwise unsupported
-patches still block the whole copy.
+and horse armor keep their original IDs and counts. An existing trim on
+iron, diamond, or golden armor preserves its material and pattern when
+both are named vanilla IDs shared by Java 1.21.1 and the pinned Horizon
+26.3 host. Trim and enchantment tooltip visibility are preserved separately.
+Custom or inline trim definitions, later materials such as Resin, trims on
+other gear, and otherwise unsupported patches still block the whole copy.
+This does not apply a new trim or migrate a resource pack.
 
 Shipwreck stew must contain exactly one of the six vanilla supply-table
 effects with a duration the table can roll. Non-instant effects keep their
@@ -510,8 +514,8 @@ one undamaged golden chestplate and one undamaged golden sword in slots
 smithing templates. The harness checks both owner claims and the
 adjacent ordinary chest in the Nether. It does not generate a fortress
 or test loot rolls. The golden sword and chestplate use the same verified
-wear and enchantment rules as ruined portal loot. Flint-and-steel component
-patches and armor trims still refuse the export.
+wear, enchantment and supported trim rules as ruined portal loot.
+Flint-and-steel component patches still refuse the export.
 
 Use `--fixture-table stronghold_library` to check books, paper, empty maps,
 ordinary compasses, and Eye armor trim smithing templates in slots 10–14
@@ -669,6 +673,25 @@ show them. The depleted owner's inventory must stay empty, the other
 owner must get each exported stack exactly once, and the neighboring
 vanilla chest must still contain its two iron ingots. The source export
 must not be opened or changed by either client.
+
+#### Check trimmed armor in the same fixture
+
+Add `--fixture-armor-trims` to the End City command. The pinned Java game
+writes four real trim components with all four combinations of trim and
+enchantment tooltip visibility. The fixture checks their exact components
+after applying the overlay rather than merely checking the item IDs.
+
+| Item | Material | Pattern | Hidden tooltip entries |
+| --- | --- | --- | --- |
+| Diamond helmet | Quartz | Spire | Enchantments |
+| Diamond chestplate | Diamond | Ward | Enchantments and trim |
+| Iron helmet | Gold | Coast | Trim |
+| Iron chestplate | Emerald | Silence | None |
+
+Repeat the two-player withdrawal and restart check above. The stacks in the
+stocked player's saved inventory must retain those components and occur
+exactly once. Both barrel claims must remain empty after the withdrawal.
+This checks saved components, not client render parity or smithing.
 
 ### Generate a ruined portal claim fixture
 

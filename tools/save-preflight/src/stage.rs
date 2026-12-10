@@ -185,6 +185,41 @@ pub(super) const VANILLA_HORN_INSTRUMENTS: &[&str] = &[
     "minecraft:dream_goat_horn",
 ];
 const APPLIED_ENCHANTMENTS: &str = "minecraft:enchantments";
+const ARMOR_TRIM: &str = "minecraft:trim";
+const TOOLTIP_DISPLAY: &str = "minecraft:tooltip_display";
+// Registry intersection of vanilla Java 1.21.1 and the pinned Horizon 26.3.
+const TRIM_MATERIALS: &[&str] = &[
+    "amethyst",
+    "copper",
+    "diamond",
+    "emerald",
+    "gold",
+    "iron",
+    "lapis",
+    "netherite",
+    "quartz",
+    "redstone",
+];
+const TRIM_PATTERNS: &[&str] = &[
+    "bolt",
+    "coast",
+    "dune",
+    "eye",
+    "flow",
+    "host",
+    "raiser",
+    "rib",
+    "sentry",
+    "shaper",
+    "silence",
+    "snout",
+    "spire",
+    "tide",
+    "vex",
+    "ward",
+    "wayfinder",
+    "wild",
+];
 const MINING_TOOL_ENCHANTMENT_LIMITS: &[(&str, i32)] = &[
     ("efficiency", 5),
     ("fortune", 3),
@@ -623,7 +658,7 @@ pub(super) fn portable_stack(item: &Tag) -> Result<Tag> {
         | "minecraft:leather_chestplate"
         | "minecraft:leather_helmet"
         | "minecraft:leather_leggings" => migrate_single_loot_enchantment(&id, &patch)?,
-        _ if armor_profile(&id).is_some() => migrate_loot_armor(&id, &patch)?,
+        _ if armor_profile(&id).is_some() => migrate_loot_armor(&id, patch)?,
         _ if patch.is_empty() => Compound::new(),
         _ => return Err("item components need host data-fixing".into()),
     };
@@ -664,17 +699,57 @@ fn armor_profile(id: &str) -> Option<(i32, &'static [(&'static str, i32)])> {
     })
 }
 
-fn migrate_loot_armor(id: &str, patch: &Compound) -> Result<Compound> {
+fn migrate_loot_armor(id: &str, mut patch: Compound) -> Result<Compound> {
     let (durability, extra) = armor_profile(id).ok_or("unsupported Java loot armor")?;
     let limits: Vec<_> = ARMOR_LOOT_ENCHANTMENT_LIMITS
         .iter()
         .chain(extra)
         .copied()
         .collect();
-    let converted = migrate_equipment_components(patch, durability, &limits)?;
+    let trim = patch.remove(&ARMOR_TRIM.into());
+    let mut converted = migrate_equipment_components(&patch, durability, &limits)?;
     reject_enchantment_conflict(&converted, PROTECTION_FAMILY)?;
     reject_enchantment_conflict(&converted, BOOT_MOVEMENT_FAMILY)?;
+    if let Some(trim) = trim {
+        let (trim, hidden) = migrate_armor_trim(trim)?;
+        converted.insert(ARMOR_TRIM.into(), trim);
+        if hidden {
+            // Here only the enchantments conversion can have produced a
+            // tooltip patch. Its ID comes before trim in the pinned DataFixer's
+            // two-entry Java HashSet order.
+            let display = if converted.contains_key(&TOOLTIP_DISPLAY.into()) {
+                tooltip_display(&[APPLIED_ENCHANTMENTS, ARMOR_TRIM])
+            } else {
+                tooltip_display(&[ARMOR_TRIM])
+            };
+            converted.insert(TOOLTIP_DISPLAY.into(), display);
+        }
+    }
     Ok(converted)
+}
+
+fn migrate_armor_trim(mut trim: Tag) -> Result<(Tag, bool)> {
+    let Tag::Compound(fields) = &mut trim else {
+        return Err("unsupported Java armor trim".into());
+    };
+    let hidden = match fields.remove(&"show_in_tooltip".into()) {
+        None | Some(Tag::Byte(1)) => false,
+        Some(Tag::Byte(0)) => true,
+        _ => return Err("invalid Java armor trim tooltip flag".into()),
+    };
+    let is_named = |field: &str, ids: &[&str]| {
+        matches!(fields.get(&field.into()), Some(Tag::String(value))
+        if value.to_string().is_ok_and(|name| {
+            name.strip_prefix("minecraft:").is_some_and(|id| ids.contains(&id))
+        }))
+    };
+    if fields.len() != 2
+        || !is_named("material", TRIM_MATERIALS)
+        || !is_named("pattern", TRIM_PATTERNS)
+    {
+        return Err("unsupported Java armor trim fields or registry ID".into());
+    }
+    Ok((trim, hidden))
 }
 
 fn reject_enchantment_conflict(data: &Compound, family: &[&str]) -> Result<()> {
@@ -904,20 +979,21 @@ fn migrate_enchantments(source: &Tag, component: &str, limits: &[(&str, i32)]) -
     match source.get("show_in_tooltip") {
         None | Some(Tag::Byte(1)) => {}
         Some(Tag::Byte(0)) => {
-            converted.insert(
-                "minecraft:tooltip_display".into(),
-                Tag::compound([
-                    ("hide_tooltip", Tag::Byte(0)),
-                    (
-                        "hidden_components",
-                        Tag::List(vec![Tag::String(component.into())]),
-                    ),
-                ]),
-            );
+            converted.insert(TOOLTIP_DISPLAY.into(), tooltip_display(&[component]));
         }
         _ => return Err("invalid Java enchantment tooltip flag".into()),
     }
     Ok(converted)
+}
+
+fn tooltip_display(hidden: &[&str]) -> Tag {
+    Tag::compound([
+        ("hide_tooltip", Tag::Byte(0)),
+        (
+            "hidden_components",
+            Tag::List(hidden.iter().map(|&id| Tag::String(id.into())).collect()),
+        ),
+    ])
 }
 
 fn create_bundle(source: &Path, output: &Path, bytes: &[u8]) -> Result<()> {

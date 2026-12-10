@@ -23,6 +23,7 @@ import net.minecraft.class_2561;
 import net.minecraft.class_2595;
 import net.minecraft.class_2741;
 import net.minecraft.class_2960;
+import net.minecraft.class_3218;
 import net.minecraft.class_4516;
 import net.minecraft.class_5321;
 import net.minecraft.class_6302;
@@ -30,6 +31,7 @@ import net.minecraft.class_7430;
 import net.minecraft.class_7445;
 import net.minecraft.class_7924;
 import net.minecraft.class_7923;
+import net.minecraft.class_8053;
 import net.minecraft.class_8934;
 import net.minecraft.class_9298;
 import net.minecraft.class_9304;
@@ -46,6 +48,18 @@ import noobanidus.mods.lootr.common.command.CommandLootr;
  * or developer mapping build is required. Writes a disposable GameTest world.
  */
 public final class JavaLootrFixture implements FabricGameTest {
+    private static void armorTrim(class_3218 world, class_1799 stack, String material,
+                                  String pattern, boolean visible) {
+        var registries = world.method_30349();
+        var materials = registries.method_46762(class_7924.field_42083);
+        var patterns = registries.method_46762(class_7924.field_42082);
+        var materialEntry = materials.method_46747(class_5321.method_29179(class_7924.field_42083,
+            class_2960.method_60654("minecraft:" + material)));
+        var patternEntry = patterns.method_46747(class_5321.method_29179(class_7924.field_42082,
+            class_2960.method_60654("minecraft:" + pattern)));
+        stack.method_57379(class_9334.field_49607, new class_8053(materialEntry, patternEntry, visible));
+    }
+
     @class_6302(method_35936 = FabricGameTest.EMPTY_STRUCTURE)
     public void claims(class_4516 test) {
         var pos = new class_2338(1, 2, 1);
@@ -308,6 +322,14 @@ public final class JavaLootrFixture implements FabricGameTest {
                         applied.method_57547(entry, levels[group][enchant]);
                     }
                     class_1890.method_57530(sample, applied.method_57549().method_58449(i >= 6));
+                    if (Boolean.getBoolean("lootr.fixture.armor_trims")) {
+                        switch (i) {
+                            case 1 -> armorTrim(world, sample, "quartz", "spire", true);
+                            case 2 -> armorTrim(world, sample, "diamond", "ward", false);
+                            case 7 -> armorTrim(world, sample, "gold", "coast", false);
+                            case 8 -> armorTrim(world, sample, "emerald", "silence", true);
+                        }
+                    }
                 }
                 if (table.equals("ruined_portal") && i < 9) {
                     var durability = new int[]{32, 32, 32, 32, 32, 91, 112, 77, 105}[i];

@@ -246,7 +246,7 @@ const SPLASH_POTION: &str = "minecraft:splash_potion";
 const LINGERING_POTION: &str = "minecraft:lingering_potion";
 // Named Java 1.21.1 potions also registered by the pinned Horizon 26.3 host.
 // Preserve the registry reference, never infer it from an effect or a color.
-pub(super) const VANILLA_THROWABLE_POTIONS: &[&str] = &[
+pub(super) const VANILLA_POTIONS: &[&str] = &[
     "awkward",
     "fire_resistance",
     "harming",
@@ -789,7 +789,7 @@ pub(super) fn portable_stack(item: &Tag) -> Result<Tag> {
             Compound::new()
         }
         POTION | TIPPED_ARROW | SPLASH_POTION | LINGERING_POTION => {
-            migrate_standard_potion_contents(&id, patch)?
+            migrate_standard_potion_contents(patch)?
         }
         SUSPICIOUS_STEW => migrate_shipwreck_stew(patch)?,
         DIAMOND_PICKAXE | DIAMOND_HOE | "minecraft:diamond_shovel" => {
@@ -1256,7 +1256,7 @@ fn migrate_horn(patch: Compound) -> Result<Compound> {
     }
 }
 
-fn migrate_standard_potion_contents(item: &str, patch: Compound) -> Result<Compound> {
+fn migrate_standard_potion_contents(patch: Compound) -> Result<Compound> {
     let unsupported = "unsupported Java potion contents";
     let Some(Tag::Compound(contents)) = patch.get(&POTION_CONTENTS.into()) else {
         return Err(unsupported.into());
@@ -1265,19 +1265,9 @@ fn migrate_standard_potion_contents(item: &str, patch: Compound) -> Result<Compo
         return Err(unsupported.into());
     };
     let potion = potion.to_string().map_err(|_| unsupported)?;
-    let supported = matches!(
-        (item, potion.as_str()),
-        (
-            POTION,
-            "minecraft:water_breathing"
-                | "minecraft:regeneration"
-                | "minecraft:strong_regeneration"
-                | "minecraft:strength"
-        ) | (TIPPED_ARROW, "minecraft:poison" | "minecraft:slowness")
-    ) || matches!(item, SPLASH_POTION | LINGERING_POTION)
-        && potion
-            .strip_prefix("minecraft:")
-            .is_some_and(|name| VANILLA_THROWABLE_POTIONS.contains(&name));
+    let supported = potion
+        .strip_prefix("minecraft:")
+        .is_some_and(|name| VANILLA_POTIONS.contains(&name));
     if patch.len() != 1 || contents.len() != 1 || !supported {
         return Err(unsupported.into());
     }

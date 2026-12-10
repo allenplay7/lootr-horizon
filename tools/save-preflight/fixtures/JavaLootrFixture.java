@@ -224,6 +224,18 @@ public final class JavaLootrFixture implements FabricGameTest {
             enchantments.method_57547(bookEnchant, 3);
             class_1890.method_57530(book, enchantments.method_57549().method_58449(false));
             inventory.method_5447(9, book);
+            if (Boolean.getBoolean("lootr.fixture.drink_and_arrows")) {
+                var drink = class_1844.method_57400(class_7923.field_41178.method_10223(
+                    class_2960.method_60654("minecraft:potion")), class_1847.field_9001);
+                var arrows = class_1844.method_57400(class_7923.field_41178.method_10223(
+                    class_2960.method_60654("minecraft:tipped_arrow")), class_1847.field_8970);
+                if (drink.method_7914() != 1 || arrows.method_7914() != 64) {
+                    throw new IllegalStateException("unexpected potion or arrow stack limit");
+                }
+                arrows.method_7939(3);
+                inventory.method_5447(17, drink);
+                inventory.method_5447(18, arrows);
+            }
             if (Boolean.getBoolean("lootr.fixture.throwable_potions")) {
                 var splash = class_1844.method_57400(class_7923.field_41178.method_10223(
                     class_2960.method_60654("minecraft:splash_potion")), class_1847.field_8970);

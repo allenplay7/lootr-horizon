@@ -18,11 +18,23 @@ const MAX_OPEN_HISTORY: usize = 4096;
 // Plain simple_dungeon, abandoned_mineshaft, desert_pyramid,
 // buried_treasure, shipwreck supply and map, ocean ruin, village weaponsmith,
 // pillager outpost, Nether fortress, stronghold, trial corridor and the verified
-// Ancient City, End City and ruined portal subsets plus fixture items.
-// The pinned DataFixer fixture checks that their saved IDs and counts do not change.
+// Ancient City, End City, ruined portal and bastion subsets plus fixture items.
+// The pinned DataFixer fixture checks their destination IDs and unchanged counts.
 pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:acacia_planks", 64),
     ("minecraft:amethyst_shard", 64),
+    ("minecraft:ancient_debris", 64),
+    ("minecraft:bone_block", 64),
+    (JAVA_CHAIN, 64),
+    ("minecraft:cooked_porkchop", 64),
+    ("minecraft:crying_obsidian", 64),
+    ("minecraft:gilded_blackstone", 64),
+    ("minecraft:iron_block", 64),
+    ("minecraft:magma_cream", 64),
+    ("minecraft:music_disc_pigstep", 1),
+    ("minecraft:netherite_scrap", 64),
+    ("minecraft:piglin_banner_pattern", 1),
+    ("minecraft:spectral_arrow", 64),
     ("minecraft:candle", 64),
     ("minecraft:disc_fragment_5", 64),
     ("minecraft:echo_shard", 64),
@@ -54,7 +66,7 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:compass", 64),
     ("minecraft:cooked_cod", 64),
     ("minecraft:cooked_salmon", 64),
-    ("minecraft:crossbow", 1),
+    (CROSSBOW, 1),
     ("minecraft:dark_oak_log", 64),
     ("minecraft:detector_rail", 64),
     ("minecraft:diamond", 64),
@@ -170,6 +182,8 @@ const IRON_AXE: &str = "minecraft:iron_axe";
 const STONE_AXE: &str = "minecraft:stone_axe";
 const STONE_PICKAXE: &str = "minecraft:stone_pickaxe";
 const FISHING_ROD: &str = "minecraft:fishing_rod";
+const CROSSBOW: &str = "minecraft:crossbow";
+const JAVA_CHAIN: &str = "minecraft:chain";
 const GOAT_HORN: &str = "minecraft:goat_horn";
 const INSTRUMENT: &str = "minecraft:instrument";
 // The Java 1.21.1 goat_horns tag and the 26.3 registry agree on these
@@ -187,6 +201,16 @@ pub(super) const VANILLA_HORN_INSTRUMENTS: &[&str] = &[
 const APPLIED_ENCHANTMENTS: &str = "minecraft:enchantments";
 const ARMOR_TRIM: &str = "minecraft:trim";
 const TOOLTIP_DISPLAY: &str = "minecraft:tooltip_display";
+// Intersection of Java 1.21.1 and Horizon 26.3 crossbow-compatible
+// enchantments in the bastion's #minecraft:on_random_loot pool.
+const CROSSBOW_LOOT_ENCHANTMENT_LIMITS: &[(&str, i32)] = &[
+    ("mending", 1),
+    ("multishot", 1),
+    ("piercing", 4),
+    ("quick_charge", 3),
+    ("unbreaking", 3),
+    ("vanishing_curse", 1),
+];
 // Registry intersection of vanilla Java 1.21.1 and the pinned Horizon 26.3.
 const TRIM_MATERIALS: &[&str] = &[
     "amethyst",
@@ -616,6 +640,12 @@ pub(super) fn portable_stack(item: &Tag) -> Result<Tag> {
             patch
         }
         GOAT_HORN => migrate_horn(patch)?,
+        CROSSBOW => migrate_bastion_crossbow(&patch)?,
+        JAVA_CHAIN if patch.is_empty() => {
+            // The pinned DataFixer renames vanilla chain at data version 4541.
+            stack.insert("id".into(), Tag::String("minecraft:iron_chain".into()));
+            Compound::new()
+        }
         POTION | TIPPED_ARROW => migrate_standard_potion_contents(&id, patch)?,
         SUSPICIOUS_STEW => migrate_shipwreck_stew(patch)?,
         DIAMOND_PICKAXE | DIAMOND_HOE | "minecraft:diamond_shovel" => {
@@ -942,6 +972,18 @@ fn migrate_equipment_components(
             }
             _ => return Err("unsupported Java equipment component".into()),
         }
+    }
+    Ok(converted)
+}
+
+fn migrate_bastion_crossbow(patch: &Compound) -> Result<Compound> {
+    // Loot crossbows can have wear and at most one random compatible
+    // enchantment. Charged projectile inventories remain unsupported.
+    let converted = migrate_equipment_components(patch, 465, CROSSBOW_LOOT_ENCHANTMENT_LIMITS)?;
+    if let Some(Tag::Compound(levels)) = converted.get(&APPLIED_ENCHANTMENTS.into())
+        && levels.len() != 1
+    {
+        return Err("Java bastion crossbow has more than one enchantment".into());
     }
     Ok(converted)
 }

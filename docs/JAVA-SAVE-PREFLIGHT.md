@@ -96,7 +96,8 @@ Staging accepts supported plain items from the 1.21.1 `simple_dungeon`,
 `shipwreck_supply`, `shipwreck_map`, `underwater_ruin_big`, `underwater_ruin_small`,
 `village/village_weaponsmith`, `pillager_outpost`, `nether_bridge`,
 `stronghold_library`, `stronghold_corridor`, `trial_chambers/corridor`, and the
-checked `ancient_city`, `end_city_treasure`, and `ruined_portal` subsets, the standard Water Breathing potion from
+checked `ancient_city`, `end_city_treasure`, `ruined_portal`, and `bastion_other`
+subsets, the standard Water Breathing potion from
 buried treasure, single-effect shipwreck stew, standard enchanted books, plain emeralds
 and diamonds, and iron and diamond pickaxes with optional damage and vanilla
 enchantments. Item-specific stack limits must agree with the Java 1.21.1 and
@@ -163,8 +164,12 @@ A goat horn may be plain or carry exactly one explicit built-in instrument
 reference. All eight vanilla 1.21.1 horn IDs are also present in 26.3.
 The tool preserves the reference instead of substituting the default
 Ponder. It refuses inline instruments, custom references, component
-removals, and other unsupported components. Crossbows must be plain
-and uncharged. Both items must have a count of one.
+removals, and other unsupported components. An uncharged crossbow may
+carry damage below 465 and one compatible built-in Bastion loot
+enchantment. Its enchantment level and tooltip visibility are preserved.
+Charged projectiles, multiple or unsupported enchantments, and other
+components outside the verified profiles refuse the export. Horns and
+crossbows must have a count of one.
 
 Inert staging still refuses filled maps because it does not bind world data.
 The region overlay described below supports one map per stack. A plain
@@ -706,8 +711,9 @@ four golden armor pieces, eight plain portal items, and three common
 fixture stacks. The exporter keeps bounded damage, the compatible
 vanilla enchantment IDs and levels, and hidden applied-enchantment
 tooltips. It still refuses unknown patches, impossible counts, invalid
-durability, incompatible enchantments, and trims. The filled-map fixture
-cannot run alongside this fixture because both need slot 26.
+durability, incompatible enchantments, and unsupported trims. The
+filled-map fixture cannot run alongside this fixture because both need
+slot 26.
 
 Use a new copy of the exported save to check both owners in Horizon.
 Open the stocked and spent claims without withdrawing, then restart
@@ -727,6 +733,29 @@ on the second launch. Neither owner got more on the third, and the
 ordinary chest and all 31 stopped export files stayed unchanged. The
 spent owner's inventory stayed empty and no loose items appeared. This
 is a disposable fixture result, not a general migration guarantee.
+
+### Generate a Bastion claim fixture
+
+Pass `--fixture-table bastion_other --fixture-container barrel
+--fixture-dimension nether` to the pinned Java GameTest with a new
+`--export-fixture` directory. Upstream Java Lootr saves a stocked and a
+spent claim beneath the real Bastion table ID. This seeds a representative
+inventory and does not generate a Bastion or test random rolls.
+
+The stocked claim has an uncharged crossbow at slot 10 with 173 damage
+and hidden Piercing IV. The banner pattern and Pigstep in slots 14 and
+15 each have a count of one. The other sample stacks contain 64 items,
+including a Java chain stack at slot 21. Horizon's pinned DataFixer
+renames `minecraft:chain` to `minecraft:iron_chain`. The export makes the
+same change in the Lootr claim while preserving the slot and count. It
+does not accept the new ID as if it came from Java 1.21.1.
+
+Open the disposable copy with both owners, restart, and take all 16
+stocked stacks. Restart again and try both claims. The stocked player
+should have exactly one worn crossbow with the original enchantment and
+tooltip, 64 iron chains, and the other saved stacks without duplication.
+The spent owner should receive nothing, and the signed seed and neighboring
+ordinary chest should remain unchanged.
 
 ### Generate a Nether or End fixture
 

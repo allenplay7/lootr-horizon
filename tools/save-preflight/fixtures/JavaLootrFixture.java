@@ -128,6 +128,9 @@ public final class JavaLootrFixture implements FabricGameTest {
                 "iron_sword", "leather_chestplate", "potion", "prismarine_crystals", "tnt"};
             case "nether_bridge" -> new String[]{"flint_and_steel", "golden_chestplate", "golden_sword",
                 "nether_wart", "rib_armor_trim_smithing_template"};
+            case "bastion_other" -> new String[]{"crossbow", "ancient_debris", "netherite_scrap",
+                "spectral_arrow", "piglin_banner_pattern", "music_disc_pigstep", "gilded_blackstone",
+                "crying_obsidian", "magma_cream", "iron_block", "bone_block", "chain", "cooked_porkchop"};
             case "stronghold_library" -> new String[]{"book", "paper", "map", "compass",
                 "eye_armor_trim_smithing_template"};
             case "stronghold_corridor" -> new String[]{"ender_pearl", "eye_armor_trim_smithing_template"};
@@ -235,7 +238,8 @@ public final class JavaLootrFixture implements FabricGameTest {
                          "diamond_chestplate", "diamond_leggings", "diamond_boots",
                          "diamond_shovel", "iron_shovel", "iron_horse_armor", "diamond_horse_armor",
                          "golden_horse_armor", "golden_axe", "golden_hoe", "golden_shovel",
-                         "golden_pickaxe", "golden_boots", "golden_leggings" -> 1;
+                         "golden_pickaxe", "golden_boots", "golden_leggings", "piglin_banner_pattern",
+                         "music_disc_pigstep" -> 1;
                     case "tipped_arrow" -> 8;
                     case "ender_pearl", "bamboo_hanging_sign" -> 16;
                     default -> 64;
@@ -243,6 +247,23 @@ public final class JavaLootrFixture implements FabricGameTest {
                 var sample = extras[i].equals("potion")
                     ? class_1844.method_57400(item, class_1847.field_8994)
                     : new class_1799(item, count);
+                if (table.equals("bastion_other")) {
+                    if (sample.method_7914() != count) {
+                        throw new IllegalStateException("unexpected Bastion stack limit for " + id);
+                    }
+                    if (extras[i].equals("crossbow")) {
+                        if (sample.method_7936() != 465) {
+                            throw new IllegalStateException("unexpected Bastion crossbow durability");
+                        }
+                        sample.method_7974(173);
+                        var registry = world.method_30349().method_46762(class_7924.field_41265);
+                        var piercing = registry.method_46747(class_5321.method_29179(
+                            class_7924.field_41265, class_2960.method_60654("minecraft:piercing")));
+                        var applied = new class_9304.class_9305(class_9304.field_49385);
+                        applied.method_57547(piercing, 4);
+                        class_1890.method_57530(sample, applied.method_57549().method_58449(false));
+                    }
+                }
                 if (table.equals("trial_chambers/supply")) {
                     if (extras[i].equals("tipped_arrow") || extras[i].equals("potion")) {
                         var potion = switch (i) {

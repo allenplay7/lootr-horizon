@@ -2629,7 +2629,113 @@ const ANCIENT_CITY_SAMPLE: &[(&str, i32)] = &[
     ("minecraft:soul_torch", 15),
     ("minecraft:ward_armor_trim_smithing_template", 1),
     ("minecraft:potion", 1),
+    ("minecraft:diamond_hoe", 1),
+    ("minecraft:diamond_leggings", 1),
 ];
+
+fn ancient_equipment_pair(id: &str) -> (Tag, Tag) {
+    let (first, level, second, hidden) = match id {
+        "minecraft:diamond_hoe" => ("minecraft:efficiency", 5, "minecraft:fortune", true),
+        "minecraft:diamond_leggings" => ("minecraft:protection", 4, "minecraft:unbreaking", false),
+        _ => unreachable!(),
+    };
+    let mut input = java_applied_enchant_stack(id, &[(first, level), (second, 3)], hidden);
+    let mut output = horizon_single_enchant_stack(id, first, level, hidden);
+    let Some(Tag::Compound(levels)) = output
+        .get_mut("components")
+        .unwrap()
+        .get_mut("minecraft:enchantments")
+    else {
+        unreachable!()
+    };
+    levels.insert(second.into(), Tag::Int(3));
+    if hidden {
+        for stack in [&mut input, &mut output] {
+            let Some(Tag::Compound(parts)) = stack.get_mut("components") else {
+                unreachable!()
+            };
+            parts.insert("minecraft:damage".into(), Tag::Int(241));
+        }
+    }
+    (input, output)
+}
+
+#[test]
+fn ancient_city_equipment_keeps_wear_and_rejects_incompatible_or_unrepresentable_items() {
+    for (id, durability) in [
+        ("minecraft:diamond_hoe", 1561),
+        ("minecraft:diamond_leggings", 495),
+    ] {
+        let (input, expected) = ancient_equipment_pair(id);
+        assert_eq!(stage::portable_stack(&input), Ok(expected));
+        assert!(stage::portable_stack(&plain_stack(id, 2)).is_err());
+        let mut last_durable = input.clone();
+        let Some(Tag::Compound(parts)) = last_durable.get_mut("components") else {
+            unreachable!()
+        };
+        parts.insert("minecraft:damage".into(), Tag::Int(durability - 1));
+        assert_eq!(
+            int(
+                stage::portable_stack(&last_durable)
+                    .unwrap()
+                    .get("components")
+                    .unwrap(),
+                "minecraft:damage"
+            ),
+            Ok(durability - 1)
+        );
+        for damage in [-1, durability] {
+            let mut item = input.clone();
+            let Some(Tag::Compound(parts)) = item.get_mut("components") else {
+                unreachable!()
+            };
+            parts.insert("minecraft:damage".into(), Tag::Int(damage));
+            assert!(stage::portable_stack(&item).is_err());
+        }
+        let mut custom = input;
+        let Some(Tag::Compound(parts)) = custom.get_mut("components") else {
+            unreachable!()
+        };
+        parts.insert("minecraft:repair_cost".into(), Tag::Int(1));
+        assert!(stage::portable_stack(&custom).is_err());
+    }
+    for (id, bad) in [
+        (
+            "minecraft:diamond_hoe",
+            &[("minecraft:fortune", 2), ("minecraft:silk_touch", 1)][..],
+        ),
+        ("minecraft:diamond_hoe", &[("minecraft:efficiency", 6)][..]),
+        ("minecraft:diamond_hoe", &[("minecraft:protection", 4)][..]),
+        (
+            "minecraft:diamond_leggings",
+            &[
+                ("minecraft:protection", 4),
+                ("minecraft:fire_protection", 1),
+            ][..],
+        ),
+        (
+            "minecraft:diamond_leggings",
+            &[
+                ("minecraft:projectile_protection", 2),
+                ("minecraft:blast_protection", 4),
+            ][..],
+        ),
+        (
+            "minecraft:diamond_leggings",
+            &[("minecraft:efficiency", 1)][..],
+        ),
+        (
+            "minecraft:diamond_leggings",
+            &[("minecraft:swift_sneak", 3)][..],
+        ),
+        (
+            "minecraft:diamond_leggings",
+            &[("fixture:protection", 1)][..],
+        ),
+    ] {
+        assert!(stage::portable_stack(&java_applied_enchant_stack(id, bad, false)).is_err());
+    }
+}
 
 #[test]
 fn ancient_city_subset_retains_exact_counts_and_the_strong_potion_profile() {
@@ -2667,9 +2773,6 @@ fn ancient_city_subset_retains_exact_counts_and_the_strong_potion_profile() {
         ))
         .is_err()
     );
-    for id in ["minecraft:diamond_hoe", "minecraft:diamond_leggings"] {
-        assert!(stage::portable_stack(&plain_stack(id, 1)).is_err());
-    }
 }
 
 const TRIAL_SUPPLY_SAMPLE: &[(&str, i32)] = &[
@@ -3727,6 +3830,12 @@ fn pinned_offline_datafix_checks_portable_item_shapes() {
         samples.insert(
             format!("trial_corridor_{id}").as_str().into(),
             trial_corridor_tool(id, Tag::Int(damage)),
+        );
+    }
+    for id in ["minecraft:diamond_hoe", "minecraft:diamond_leggings"] {
+        samples.insert(
+            format!("ancient_city_{id}").as_str().into(),
+            ancient_equipment_pair(id).0,
         );
     }
     samples.insert(
@@ -4894,6 +5003,14 @@ fn upstream_java_gametest_then_lootr_overlay() {
             };
             patch.insert("minecraft:damage".into(), Tag::Int(damage));
             assert_eq!(stack, &expected, "saved trial corridor tool at slot {slot}");
+        } else if table == "minecraft:chests/ancient_city"
+            && matches!(id, "minecraft:diamond_hoe" | "minecraft:diamond_leggings")
+        {
+            assert_eq!(
+                stack,
+                &ancient_equipment_pair(id).1,
+                "saved equipment slot {slot}"
+            );
         } else if table == "minecraft:chests/ancient_city" && id == "minecraft:potion" {
             assert_eq!(
                 stack,

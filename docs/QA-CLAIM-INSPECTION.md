@@ -51,7 +51,8 @@ command execution permission and matches events to the viewer and window.
    get the one-diamond fixture menu. B should still see their own emerald.
 3. Try left click, right click and shift-click on the diamond. It must stay
    in the displayed slot, never in the cursor or player inventory.
-   `/lootr-view-only-probe report` while the menu is open must include
+   With the menu still open, use A's headless control socket to send
+   `command lootr-view-only-probe report`. The reply in chat must include
    `resynced modes=03` once pickup and quick-move have both been processed.
    B should neither receive that feedback nor have their claim changed.
 4. Deop A while A's view is open. On the next click the probe should close

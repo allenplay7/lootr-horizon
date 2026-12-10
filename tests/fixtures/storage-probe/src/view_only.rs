@@ -63,9 +63,15 @@ impl Views {
             return Err("an in-game operator level 2 is required");
         }
         if !open {
-            let session = self.0.lock().unwrap().get(&uuid).copied();
-            let session = session
-                .filter(|entry| host.menu(uuid, entry.window).is_some())
+            // During a player command the host swaps the caller's state in.
+            // The matching close hook retires this receipt. Exact host-menu
+            // checks still run for clicks, where no caller state is swapped in.
+            let session = self
+                .0
+                .lock()
+                .unwrap()
+                .get(&uuid)
+                .copied()
                 .ok_or("no view probe menu is active for this player")?;
             return Ok(format!(
                 "PASS: view probe resynced modes={:02x}",

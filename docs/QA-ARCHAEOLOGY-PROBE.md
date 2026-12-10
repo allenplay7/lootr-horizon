@@ -74,9 +74,9 @@ markers with the probe installed in a real save.
 
 The witness does not print player identifiers or raw NBT. It caps its
 in-memory report and signals overflow. The native generic tick hook is
-called [before the brush tick](https://github.com/Cha0sCollective/Horizon/blob/11cd4438f756aa5ed1fb90802dfde0cf7a9e38be/crates/horizon-client/src/game/items/using_item.rs#L124-L196).
+called [before the brush tick](https://gitlab.com/horizon-rust/horizon/-/blob/11cd4438f756aa5ed1fb90802dfde0cf7a9e38be/crates/horizon-client/src/game/items/using_item.rs#L124-L196).
 It receives the player context and hand but no stroke target, face, or
-private progress. The separate [brush tick](https://github.com/Cha0sCollective/Horizon/blob/11cd4438f756aa5ed1fb90802dfde0cf7a9e38be/crates/horizon-client/src/game/blocks/brush.rs#L41-L86)
+private progress. The separate [brush tick](https://gitlab.com/horizon-rust/horizon/-/blob/11cd4438f756aa5ed1fb90802dfde0cf7a9e38be/crates/horizon-client/src/game/blocks/brush.rs#L41-L86)
 looks up the current hit and can use a guest's forced hit. A cached start
 position is therefore useful for this fixed-aim diagnostic only. It
 cannot select a production cancellation target or implement private

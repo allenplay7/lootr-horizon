@@ -28,8 +28,9 @@ player identities. Install the matching package and the [custom table fixture](Q
 Java `open_as` resolves a cached profile and `open_as_uuid` accepts a UUID.
 Both look for an existing saved inventory at the command position or below it
 and pass that live inventory to the command player's menu. Neither entry point
-uses a separate read-only copy. Horizon's production claim inspection reports
-markers only. It does not show that player's items or open that live inventory.
+uses a separate read-only copy. Horizon's `inspect-claim` still reports
+markers only. The separate, opt-in `view-claim` below shows a snapshot and
+never uses a live inventory as backing storage.
 [Pinned Java commands](https://github.com/LootrMinecraft/Lootr/blob/fef3d548482ce08ba43fa9acaeaac71bc842e9ed/common/src/main/java/noobanidus/mods/lootr/common/command/CommandLootr.java#L309)
 
 The standalone [storage probe](QA-AUTOMATION-PROBE.md) lets an operator test
@@ -61,11 +62,38 @@ command execution permission and matches events to the viewer and window.
    only B should be able to claim their remaining emerald, exactly once.
 
 This tests the host transport, permission and no-transfer behavior for the
-listed clicks. It is not approval to disclose another player's items. A
-production read-only view would still need to refuse absent, unreadable or
-unrepresentable saved records without generating loot, define what happens
-when a viewed claim changes, and verify all supported click modes and native
-multiplayer before using an actual claim as the source.
+listed clicks without reading real claims.
+
+## Test the opt-in saved claim view
+
+Use only a disposable world and two distinct UUIDs. No storage probe is
+needed. Put a pending one-emerald loot table in a converted trapped chest
+and put one diamond in a normal vanilla barrel as a control. Have both
+players claim the trapped chest. A takes their emerald, B leaves theirs.
+
+1. With the default configuration, an in-game operator A cannot run
+   `/lootr view-claim <pos> <B-uuid>`. Stop and restart the server with
+   `allow_claim_views = true`. The console, command blocks, functions, and
+   regular player B must still be refused. A must be in reach. A far-away
+   position, a vanilla barrel, an unopened UUID, a malformed saved claim
+   and a duplicate case alias must not open a view or generate loot.
+2. Use A's command while B has their ordinary private menu open. Only A
+   should receive the read-only view. The trapped-chest signal must still
+   count B as the only ordinary opener. Try pickup and shift-click from
+   the snapshot and confirm the cursor and inventories do not change.
+   Also exercise swap, throw, drag, clone, and pickup-all on a native
+   client before approving a gameplay release. A can see their own spent
+   record as an empty menu without getting a second item.
+3. While A is viewing B's stocked snapshot, let B withdraw normally. A's
+   view must close at the next tick, while B's own menu stays open and B
+   receives exactly one emerald. Repeat with a fresh disposable claim for
+   the source-change checks. A's view must also close after an operator
+   removes the viewed claim, removes the holder, revokes A's operator
+   level, or reloads the configuration with views disabled.
+4. Stop and restart. Check the original signed seed and ordinary diamond,
+   both owners' exact saved records, and the absence of loose items. In a
+   separate stopped-save upgrade from v0.4.4, repeat the same checks. The
+   feature adds no save fields and never upgrades data on view.
 
 ## Bounded area reset
 

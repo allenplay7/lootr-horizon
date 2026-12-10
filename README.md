@@ -31,6 +31,7 @@ These commands require operator level 2. The position is in the command's execut
 ```text
 /lootr status <pos>
 /lootr inspect-claim <pos> <player-uuid>
+/lootr view-claim <pos> <player-uuid>
 /lootr openers <pos> [after-uuid]
 /lootr reset-all <pos>
 /lootr reset-player <pos> <online-player>
@@ -47,6 +48,8 @@ These commands require operator level 2. The position is in the command's execut
 ```
 
 `inspect-claim` reads whether a UUID has a saved claim marker, including an offline or spent claim. `openers` lists up to eight canonical UUID markers at a time. Use the last shown UUID to fetch the next page. Neither command identifies players by name, reads item contents, changes a claim, or opens a menu. [Disposable inspection check](docs/QA-CLAIM-INSPECTION.md).
+
+`view-claim` is disabled by default. Set `allow_claim_views = true` in the server configuration only if you want in-game level-2 operators to be able to see other players' saved items. The operator must be near the loaded holder. The command opens one read-only snapshot to the requesting player. It does not work from the console, functions, or command blocks, and it never rolls loot, changes a claim, starts a timer, or counts as opening a trapped chest. An empty spent claim can be viewed. A missing or unreadable claim is refused. The window closes if the saved claim changes, the holder becomes unreachable, or access is revoked. [Disposable claim-view check](docs/QA-CLAIM-INSPECTION.md#test-the-opt-in-saved-claim-view).
 
 `status` reports the number of players who claimed loot and the saved timer deadlines in game ticks. `reset-all` clears all personal inventories; `reset-player` clears one online player's claim; `reset-uuid` accepts a canonical or 32-digit hex UUID so an offline player's claim can be cleared. A successful reset closes only the affected menus. A targeted reset refuses an unreadable or ambiguous saved claim without deleting it or closing its menu. See the [disposable targeted-reset check](docs/QA-TARGETED-RESET.md). Reset commands keep the container's loot table and existing timer deadlines. The next open rolls fresh loot. `decay` removes the block without dropping its private inventories; a waterlogged chest leaves water behind.
 

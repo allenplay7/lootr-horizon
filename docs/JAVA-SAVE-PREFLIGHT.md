@@ -571,6 +571,21 @@ players. After a full restart, the shared box and both original Lootr
 claims must remain empty, and the neighboring ordinary chest must
 still hold both iron ingots.
 
+#### Check a dyed packed shulker box
+
+Use `--fixture-table stronghold_library --fixture-container barrel --fixture-dyed-shulker`
+for the separate dyed fixture. Java Lootr writes a light blue box in slot 20
+with the same three sparse contents. The exporter preserves the exact
+item ID and contents for all 16 named vanilla dyes and the undyed box,
+with the same one-item limit and leaf-only inventory rules.
+
+After withdrawing the box as the stocked owner and restarting, place it
+in Survival. The block should stay light blue, and the other player
+should be able to withdraw the now-shared contents exactly once. Restart
+before mining the empty box and check that it returns exactly one empty
+light blue box. After a final restart, neither private claim should refill
+and the adjacent ordinary chest should still hold its two iron ingots.
+
 #### Check a plain signed book
 
 Add `--fixture-signed-book --fixture-container barrel` to the

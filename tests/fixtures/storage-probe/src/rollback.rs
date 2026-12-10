@@ -7,7 +7,7 @@ use api::{
 };
 use std::convert::Infallible;
 
-fn observe_aborted<T>(
+pub(super) fn observe_aborted<T>(
     host: &mut dyn ServerHost,
     work: impl FnOnce(&mut dyn ServerHost, &Transaction) -> T,
 ) -> T {

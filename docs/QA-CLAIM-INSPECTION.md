@@ -101,3 +101,44 @@ owner-private template that is independent of spent claims. Do not widen
 the existing preparation command to stocked containers while those
 guarantees are missing. [Pinned block write API](https://gitlab.com/horizon-rust/horizon/-/blob/11cd4438f756aa5ed1fb90802dfde0cf7a9e38be/crates/horizon-mod-vocab/src/host/levels.rs#L1016)
 and [Java saved-reference refusal fixture](JAVA-SAVE-PREFLIGHT.md#verify-refusal-of-a-real-java-reference-inventory).
+
+### Check stocked-holder abort behavior
+
+Run this **only in a disposable world**. The fixture deliberately attempts
+to remove its one test item and replace its test chest. When the block
+write is not journaled, the fixture chest and item are not recovered. Do
+not install this standalone probe in a real world. The command is gated
+by `--game-tests`, operator level 2, the exact fixture name and stock,
+and the absence of a viewer.
+
+1. Build and install the separate [storage probe](QA-AUTOMATION-PROBE.md)
+   with the matching Lootr package. In a loaded position, put a single
+   vanilla chest with one plain diamond in slot 0 and no loot table,
+   lock, neighbor half, or other data. Use these commands with your
+   disposable fixture coordinates:
+
+   ```text
+   /setblock 14 100 0 minecraft:chest[facing=north,type=single,waterlogged=false]
+   /item replace block 14 100 0 container.0 with minecraft:diamond
+   /data merge block 14 100 0 {CustomName:"Lootr Stocked Swap Abort Fixture"}
+   ```
+
+2. With game tests disabled, `/lootr-stocked-swap-abort 14 100 0` must
+   refuse without mutating the chest. Restart with `--game-tests`. An
+   unprivileged player, an identically stocked chest without the marker,
+   and a fixture with an open viewer must still be refused. Keep the
+   ordinary comparison chest unchanged throughout.
+3. Close the fixture menu and run the command from the console. It first
+   aborts a data-only clear and requires exact restoration. It then clears
+   the same test payload, swaps the empty chest block to stone, observes
+   the replacement inside the transaction, and aborts. Require a concrete
+   receipt. `replacement survived abort and the stocked holder is absent`
+   means general placement was not rolled back. A restored receipt
+   requires both the exact old block state and payload. A refusal, an
+   unobserved swap, or a partial restore is not proof of support.
+4. Check the actual block and holder, and look for loose items. Restart
+   and check again. Verify that a separate ordinary stocked chest and
+   separate private claims for two players are unchanged. Take the
+   remaining private loot as its owner and reopen both claims to check
+   for repeat payouts. The probe never transfers the test diamond into a
+   player or records inventory contents.

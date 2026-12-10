@@ -273,18 +273,10 @@ public final class JavaLootrFixture implements FabricGameTest {
                 inventory.method_5447(24, signed);
             }
             if (Boolean.getBoolean("lootr.fixture.packed_shulker")) {
-                var packed = new class_1799(class_7923.field_41178.method_10223(
-                    class_2960.method_60654("minecraft:shulker_box")), 1);
-                var payload = new java.util.ArrayList<>(java.util.Collections.nCopies(27,
-                    class_1799.field_8037));
-                payload.set(0, new class_1799(class_7923.field_41178.method_10223(
-                    class_2960.method_60654("minecraft:emerald")), 13));
-                payload.set(8, new class_1799(class_7923.field_41178.method_10223(
-                    class_2960.method_60654("minecraft:ender_pearl")), 16));
-                payload.set(26, new class_1799(class_7923.field_41178.method_10223(
-                    class_2960.method_60654("minecraft:apple")), 1));
-                packed.method_57379(class_9334.field_49622, class_9288.method_57493(payload));
-                inventory.method_5447(25, packed);
+                inventory.method_5447(25, packedShulker("minecraft:shulker_box"));
+            }
+            if (Boolean.getBoolean("lootr.fixture.dyed_shulker")) {
+                inventory.method_5447(20, packedShulker("minecraft:light_blue_shulker_box"));
             }
             var treasureMap = Boolean.getBoolean("lootr.fixture.treasure_map");
             if (treasureMap || Boolean.getBoolean("lootr.fixture.filled_map")) {
@@ -631,6 +623,24 @@ public final class JavaLootrFixture implements FabricGameTest {
             .method_16376(guster, class_1767.field_7964)
             .method_16376(stripe, class_1767.field_7966)
             .method_57573();
+    }
+
+    private static class_1799 packedShulker(String boxId) {
+        var packed = new class_1799(class_7923.field_41178.method_10223(
+            class_2960.method_60654(boxId)), 1);
+        var payload = new java.util.ArrayList<>(java.util.Collections.nCopies(27,
+            class_1799.field_8037));
+        payload.set(0, new class_1799(class_7923.field_41178.method_10223(
+            class_2960.method_60654("minecraft:emerald")), 13));
+        payload.set(8, new class_1799(class_7923.field_41178.method_10223(
+            class_2960.method_60654("minecraft:ender_pearl")), 16));
+        payload.set(26, new class_1799(class_7923.field_41178.method_10223(
+            class_2960.method_60654("minecraft:apple")), 1));
+        packed.method_57379(class_9334.field_49622, class_9288.method_57493(payload));
+        if (packed.method_7914() != 1) {
+            throw new IllegalStateException("unexpected shulker stack limit");
+        }
+        return packed;
     }
 
 }

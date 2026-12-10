@@ -3574,9 +3574,32 @@ fn packed_slot(slot: i32, item: Tag) -> Tag {
     Tag::compound([("slot", Tag::Int(slot)), ("item", item)])
 }
 
+const DYED_SHULKER_COLORS: &[&str] = &[
+    "white",
+    "orange",
+    "magenta",
+    "light_blue",
+    "yellow",
+    "lime",
+    "pink",
+    "gray",
+    "light_gray",
+    "cyan",
+    "purple",
+    "blue",
+    "brown",
+    "green",
+    "red",
+    "black",
+];
+
 fn packed_shulker(slots: Vec<Tag>, count: i32) -> Tag {
+    packed_shulker_item("minecraft:shulker_box", slots, count)
+}
+
+fn packed_shulker_item(id: &str, slots: Vec<Tag>, count: i32) -> Tag {
     Tag::compound([
-        ("id", text("minecraft:shulker_box")),
+        ("id", text(id)),
         ("count", Tag::Int(count)),
         (
             "components",
@@ -3591,6 +3614,33 @@ fn fixture_shulker_contents() -> Vec<Tag> {
         packed_slot(8, plain_stack("minecraft:ender_pearl", 16)),
         packed_slot(26, plain_stack("minecraft:apple", 1)),
     ]
+}
+
+#[test]
+fn vanilla_dyed_shulker_ids_preserve_sparse_contents_without_admitting_nested_boxes() {
+    for dye in DYED_SHULKER_COLORS {
+        let id = format!("minecraft:{dye}_shulker_box");
+        let source = packed_shulker_item(&id, fixture_shulker_contents(), 1);
+        assert_eq!(stage::portable_stack(&source), Ok(source));
+        let empty = plain_stack(&id, 1);
+        assert_eq!(stage::portable_stack(&empty), Ok(empty));
+        assert!(
+            stage::portable_stack(&packed_shulker_item(&id, fixture_shulker_contents(), 2))
+                .is_err()
+        );
+        for nested in [&*id, "minecraft:shulker_box"] {
+            let invalid = packed_shulker_item(&id, vec![packed_slot(0, plain_stack(nested, 1))], 1);
+            assert!(stage::portable_stack(&invalid).is_err(), "{invalid:?}");
+        }
+    }
+    for id in [
+        "other:light_blue_shulker_box",
+        "minecraft:silver_shulker_box",
+        "minecraft:orange_shulker",
+    ] {
+        let invalid = packed_shulker_item(id, fixture_shulker_contents(), 1);
+        assert!(stage::portable_stack(&invalid).is_err(), "{invalid:?}");
+    }
 }
 
 fn rocket_stack(count: i32, duration: Tag, explosions: Option<Tag>) -> Tag {
@@ -5007,6 +5057,13 @@ fn pinned_offline_datafix_checks_portable_item_shapes() {
             bound_compass(dimension, [-273, 82, 291], tracked),
         );
     }
+    for dye in DYED_SHULKER_COLORS {
+        let id = format!("minecraft:{dye}_shulker_box");
+        samples.insert(
+            format!("packed_shulker_{dye}").as_str().into(),
+            packed_shulker_item(&id, fixture_shulker_contents(), 1),
+        );
+    }
     samples.insert(
         "packed_shulker_box".into(),
         packed_shulker(fixture_shulker_contents(), 1),
@@ -6086,6 +6143,7 @@ fn upstream_java_gametest_then_lootr_overlay() {
     };
     let with_seek_horn = table == "minecraft:chests/pillager_outpost";
     let with_packed_shulker = std::env::var("LOOTR_FIXTURE_PACKED_SHULKER").as_deref() == Ok("yes");
+    let with_dyed_shulker = std::env::var("LOOTR_FIXTURE_DYED_SHULKER").as_deref() == Ok("yes");
     let with_signed_book = std::env::var("LOOTR_FIXTURE_SIGNED_BOOK").as_deref() == Ok("yes");
     let with_patterned_banner =
         std::env::var("LOOTR_FIXTURE_PATTERNED_BANNER").as_deref() == Ok("yes");
@@ -6099,6 +6157,7 @@ fn upstream_java_gametest_then_lootr_overlay() {
             + usize::from(with_map)
             + usize::from(with_seek_horn)
             + usize::from(with_packed_shulker)
+            + usize::from(with_dyed_shulker)
             + usize::from(with_signed_book)
             + usize::from(with_patterned_banner)
             + usize::from(with_firework_rocket)
@@ -6127,6 +6186,17 @@ fn upstream_java_gametest_then_lootr_overlay() {
         assert_eq!(
             items.get(&"24".into()),
             Some(&signed_book_fixture(false, true, 1))
+        );
+    }
+    if with_dyed_shulker {
+        assert_eq!(
+            items.get(&"20".into()),
+            Some(&packed_shulker_item(
+                "minecraft:light_blue_shulker_box",
+                fixture_shulker_contents(),
+                1
+            )),
+            "the migrated dyed item must retain its vanilla item ID and exact contents"
         );
     }
     if with_packed_shulker {

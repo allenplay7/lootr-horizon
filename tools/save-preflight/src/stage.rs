@@ -686,8 +686,9 @@ pub(super) fn portable_stack(item: &Tag) -> Result<Tag> {
     let count = int(item, "count")?;
     let limit = if matches!(
         id.as_str(),
-        ENCHANTED_BOOK | POTION | SUSPICIOUS_STEW | SHULKER_BOX | SHIELD | super::map_refs::ITEM
-    ) {
+        ENCHANTED_BOOK | POTION | SUSPICIOUS_STEW | SHIELD | super::map_refs::ITEM
+    ) || is_shulker_box(&id)
+    {
         1
     } else if id == WRITTEN_BOOK || is_colored_banner(&id) {
         16
@@ -721,7 +722,7 @@ pub(super) fn portable_stack(item: &Tag) -> Result<Tag> {
         FIREWORK_ROCKET => migrate_firework_rocket(patch)?,
         CROSSBOW => migrate_crossbow(patch)?,
         COMPASS => migrate_compass(patch, count)?,
-        SHULKER_BOX => migrate_shulker_box(patch)?,
+        _ if is_shulker_box(&id) => migrate_shulker_box(patch)?,
         SHIELD => migrate_shield(patch)?,
         JAVA_CHAIN if patch.is_empty() => {
             // The pinned DataFixer renames vanilla chain at data version 4541.
@@ -930,8 +931,16 @@ fn portable_stack_limit(id: &str) -> Option<i32> {
 }
 
 fn is_colored_banner(id: &str) -> bool {
+    is_dyed_item(id, "_banner")
+}
+
+fn is_shulker_box(id: &str) -> bool {
+    id == SHULKER_BOX || is_dyed_item(id, "_shulker_box")
+}
+
+fn is_dyed_item(id: &str, suffix: &str) -> bool {
     id.strip_prefix("minecraft:")
-        .and_then(|item| item.strip_suffix("_banner"))
+        .and_then(|item| item.strip_suffix(suffix))
         .is_some_and(|dye| DYE_COLORS.contains(&dye))
 }
 

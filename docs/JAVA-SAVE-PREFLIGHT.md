@@ -96,7 +96,7 @@ Staging accepts supported plain items from the 1.21.1 `simple_dungeon`,
 `shipwreck_supply`, `shipwreck_map`, `underwater_ruin_big`, `underwater_ruin_small`,
 `village/village_weaponsmith`, `pillager_outpost`, `nether_bridge`,
 `stronghold_library`, `stronghold_corridor`, `trial_chambers/corridor`, and the
-checked `ancient_city` and `end_city_treasure` subsets, the standard Water Breathing potion from
+checked `ancient_city`, `end_city_treasure`, and `ruined_portal` subsets, the standard Water Breathing potion from
 buried treasure, single-effect shipwreck stew, standard enchanted books, plain emeralds
 and diamonds, and iron and diamond pickaxes with optional damage and vanilla
 enchantments. Item-specific stack limits must agree with the Java 1.21.1 and
@@ -509,8 +509,9 @@ one undamaged golden chestplate and one undamaged golden sword in slots
 10–12. Slots 13 and 14 hold 64 Nether wart and 64 Rib armor trim
 smithing templates. The harness checks both owner claims and the
 adjacent ordinary chest in the Nether. It does not generate a fortress
-or test loot rolls. Damaged, enchanted or trimmed gear still refuses
-the entire export.
+or test loot rolls. The golden sword and chestplate use the same verified
+wear and enchantment rules as ruined portal loot. Flint-and-steel component
+patches and armor trims still refuse the export.
 
 Use `--fixture-table stronghold_library` to check books, paper, empty maps,
 ordinary compasses, and Eye armor trim smithing templates in slots 10–14
@@ -668,6 +669,31 @@ show them. The depleted owner's inventory must stay empty, the other
 owner must get each exported stack exactly once, and the neighboring
 vanilla chest must still contain its two iron ingots. The source export
 must not be opened or changed by either client.
+
+### Generate a ruined portal claim fixture
+
+Pass `--fixture-table ruined_portal --fixture-container barrel
+--fixture-dimension nether` to the pinned Java GameTest with a new
+`--export-fixture` directory. It saves claims with the real ruined portal
+table ID and signed seed through Java Lootr's inventory API. The fixture
+does not generate a portal or reproduce random loot rolls.
+
+The stocked owner has five golden tools (including the sword and axe),
+four golden armor pieces, eight plain portal items, and three common
+fixture stacks. The exporter keeps bounded damage, the compatible
+vanilla enchantment IDs and levels, and hidden applied-enchantment
+tooltips. It still refuses unknown patches, impossible counts, invalid
+durability, incompatible enchantments, and trims. The filled-map fixture
+cannot run alongside this fixture because both need slot 26.
+
+Use a new copy of the exported save to check both owners in Horizon.
+Open the stocked and spent claims without withdrawing, then restart
+and check both again. Withdraw every stocked stack once and restart
+again. The stocked owner should receive exactly 20 stacks with their
+original counts, wear, enchantments and visibility. The other inventory
+stays empty. Neither owner should receive anything on the final reopen.
+The separate ordinary chest must retain both iron ingots, and the stopped
+input export must remain byte-identical.
 
 ### Generate a Nether or End fixture
 

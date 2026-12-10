@@ -2633,6 +2633,147 @@ const ANCIENT_CITY_SAMPLE: &[(&str, i32)] = &[
     ("minecraft:diamond_leggings", 1),
 ];
 
+const RUINED_PORTAL_SAMPLE: &[(&str, i32)] = &[
+    ("minecraft:golden_sword", 1),
+    ("minecraft:golden_axe", 1),
+    ("minecraft:golden_hoe", 1),
+    ("minecraft:golden_shovel", 1),
+    ("minecraft:golden_pickaxe", 1),
+    ("minecraft:golden_boots", 1),
+    ("minecraft:golden_chestplate", 1),
+    ("minecraft:golden_helmet", 1),
+    ("minecraft:golden_leggings", 1),
+    ("minecraft:bell", 64),
+    ("minecraft:fire_charge", 64),
+    ("minecraft:flint", 64),
+    ("minecraft:glistering_melon_slice", 64),
+    ("minecraft:gold_block", 64),
+    ("minecraft:golden_carrot", 64),
+    ("minecraft:iron_nugget", 64),
+    ("minecraft:light_weighted_pressure_plate", 64),
+];
+
+const RUINED_PORTAL_DURABILITIES: [i32; 9] = [32, 32, 32, 32, 32, 91, 112, 77, 105];
+const RUINED_PORTAL_ENCHANTS: [[(&str, i32); 2]; 9] = [
+    [("minecraft:sharpness", 4), ("minecraft:looting", 3)],
+    [("minecraft:smite", 5), ("minecraft:efficiency", 4)],
+    [("minecraft:efficiency", 5), ("minecraft:fortune", 3)],
+    [("minecraft:efficiency", 5), ("minecraft:silk_touch", 1)],
+    [("minecraft:mending", 1), ("minecraft:unbreaking", 3)],
+    [
+        ("minecraft:feather_falling", 4),
+        ("minecraft:frost_walker", 2),
+    ],
+    [("minecraft:protection", 4), ("minecraft:thorns", 3)],
+    [("minecraft:aqua_affinity", 1), ("minecraft:respiration", 3)],
+    [("minecraft:fire_protection", 3), ("minecraft:mending", 1)],
+];
+
+fn ruined_portal_pair(index: usize) -> (Tag, Tag) {
+    let id = RUINED_PORTAL_SAMPLE[index].0;
+    let [(first, first_level), (second, second_level)] = RUINED_PORTAL_ENCHANTS[index];
+    let hidden = index.is_multiple_of(2);
+    let mut java = java_applied_enchant_stack(id, &RUINED_PORTAL_ENCHANTS[index], hidden);
+    let mut horizon = horizon_single_enchant_stack(id, first, first_level, hidden);
+    let Some(Tag::Compound(levels)) = horizon
+        .get_mut("components")
+        .and_then(|parts| parts.get_mut("minecraft:enchantments"))
+    else {
+        unreachable!();
+    };
+    levels.insert(second.into(), Tag::Int(second_level));
+    for stack in [&mut java, &mut horizon] {
+        let Some(Tag::Compound(parts)) = stack.get_mut("components") else {
+            unreachable!();
+        };
+        parts.insert(
+            "minecraft:damage".into(),
+            Tag::Int(RUINED_PORTAL_DURABILITIES[index] - 3),
+        );
+    }
+    (java, horizon)
+}
+
+#[test]
+fn ruined_portal_stacks_keep_wear_tooltip_levels_and_vanilla_caps() {
+    for (index, &(id, cap)) in RUINED_PORTAL_SAMPLE.iter().enumerate() {
+        if index < RUINED_PORTAL_DURABILITIES.len() {
+            let (java, horizon) = ruined_portal_pair(index);
+            assert_eq!(stage::portable_stack(&java), Ok(horizon), "{id}");
+            let mut broken = java;
+            let Some(Tag::Compound(parts)) = broken.get_mut("components") else {
+                unreachable!();
+            };
+            parts.insert(
+                "minecraft:damage".into(),
+                Tag::Int(RUINED_PORTAL_DURABILITIES[index]),
+            );
+            assert!(stage::portable_stack(&broken).is_err(), "{id}");
+        } else {
+            assert_eq!(
+                stage::portable_stack(&plain_stack(id, cap)),
+                Ok(plain_stack(id, cap))
+            );
+        }
+        assert!(
+            stage::portable_stack(&plain_stack(id, cap + 1)).is_err(),
+            "{id}"
+        );
+    }
+}
+
+#[test]
+fn ruined_portal_gear_refuses_cross_item_enchants_conflicts_and_trims() {
+    for (id, enchantments) in [
+        ("minecraft:golden_axe", &[("minecraft:looting", 1)][..]),
+        (
+            "minecraft:golden_axe",
+            &[("minecraft:smite", 1), ("minecraft:sharpness", 1)],
+        ),
+        (
+            "minecraft:golden_axe",
+            &[("minecraft:fortune", 1), ("minecraft:silk_touch", 1)],
+        ),
+        ("minecraft:golden_shovel", &[("minecraft:efficiency", 6)]),
+        (
+            "minecraft:golden_sword",
+            &[("minecraft:smite", 1), ("minecraft:bane_of_arthropods", 1)],
+        ),
+        (
+            "minecraft:golden_chestplate",
+            &[
+                ("minecraft:blast_protection", 1),
+                ("minecraft:fire_protection", 1),
+            ],
+        ),
+        (
+            "minecraft:golden_boots",
+            &[
+                ("minecraft:depth_strider", 1),
+                ("minecraft:frost_walker", 1),
+            ],
+        ),
+        ("minecraft:golden_leggings", &[("minecraft:respiration", 1)]),
+    ] {
+        assert!(
+            stage::portable_stack(&java_applied_enchant_stack(id, enchantments, false)).is_err(),
+            "{id} {enchantments:?}"
+        );
+    }
+    let mut trimmed = ruined_portal_pair(6).0;
+    let Some(Tag::Compound(parts)) = trimmed.get_mut("components") else {
+        unreachable!();
+    };
+    parts.insert(
+        "minecraft:trim".into(),
+        Tag::compound([
+            ("material", text("minecraft:gold")),
+            ("pattern", text("minecraft:spire")),
+        ]),
+    );
+    assert!(stage::portable_stack(&trimmed).is_err());
+}
+
 const END_CITY_SAMPLE: &[(&str, i32)] = &[
     ("minecraft:diamond_sword", 1),
     ("minecraft:diamond_helmet", 1),
@@ -3057,13 +3198,13 @@ fn fortress_loot_keeps_vanilla_counts_and_refuses_unverified_gear_components() {
                 ("components", Tag::compound([(component, value)])),
             ])
         };
-        assert!(stage::portable_stack(&stack("minecraft:damage", Tag::Int(1))).is_err());
+        assert!(stage::portable_stack(&stack("minecraft:damage", Tag::Int(200))).is_err());
         assert!(
             stage::portable_stack(&stack(
                 "minecraft:enchantments",
                 Tag::compound([(
                     "levels",
-                    Tag::compound([("minecraft:mending", Tag::Int(1))])
+                    Tag::compound([("minecraft:riptide", Tag::Int(1))])
                 )]),
             ))
             .is_err()
@@ -4424,6 +4565,7 @@ fn upstream_java_gametest_then_lootr_overlay() {
         Ok("simple_dungeon") => (TABLE, &[][..]),
         Ok("ancient_city") => ("minecraft:chests/ancient_city", ANCIENT_CITY_SAMPLE),
         Ok("end_city_treasure") => ("minecraft:chests/end_city_treasure", END_CITY_SAMPLE),
+        Ok("ruined_portal") => ("minecraft:chests/ruined_portal", RUINED_PORTAL_SAMPLE),
         Ok("abandoned_mineshaft") => ("minecraft:chests/abandoned_mineshaft", MINESHAFT_SAMPLE),
         Ok("desert_pyramid") => ("minecraft:chests/desert_pyramid", DESERT_PYRAMID_SAMPLE),
         Ok("buried_treasure") => ("minecraft:chests/buried_treasure", BURIED_TREASURE_SAMPLE),
@@ -5121,6 +5263,14 @@ fn upstream_java_gametest_then_lootr_overlay() {
             };
             patch.insert("minecraft:damage".into(), Tag::Int(damage));
             assert_eq!(stack, &expected, "saved trial corridor tool at slot {slot}");
+        } else if table == "minecraft:chests/ruined_portal"
+            && offset < RUINED_PORTAL_DURABILITIES.len()
+        {
+            assert_eq!(
+                stack,
+                &ruined_portal_pair(offset).1,
+                "saved ruined portal gear slot {slot}"
+            );
         } else if table == "minecraft:chests/end_city_treasure" && offset < 12 {
             assert_eq!(
                 stack,

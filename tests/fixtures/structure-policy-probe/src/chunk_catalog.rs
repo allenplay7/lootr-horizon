@@ -1,8 +1,6 @@
 use super::{OVERWORLD, api};
-use std::sync::Mutex;
 
 pub(super) const COMMAND: &str = "lootr-chunk-catalog";
-const CONTROLLER: &str = "catalog_fixture";
 const MARKER: [i32; 3] = [30, 150, 30];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -41,92 +39,44 @@ impl Site {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Action {
-    Read,
-    Transient { operation: u128, hold: bool },
+pub(super) fn read(
+    host: &dyn api::ServerHost,
+    event: &api::RunModCommandEvent<'_>,
+) -> Option<String> {
+    if !host.game_tests_enabled()
+        || !matches!(event.source, api::CommandSource::Console { .. })
+        || event.source.permission().level() < 2
+    {
+        return None;
+    }
+    let Some(api::CommandArgumentValue::String(site)) = event.command.argument("fixture") else {
+        return None;
+    };
+    let site = Site::select(site)?;
+    let level = host.level(OVERWORLD)?;
+    if level.dimension() != event.command.dimension
+        || level.block(host, MARKER)?.id(host) != "minecraft:purple_wool"
+    {
+        return None;
+    }
+    let chunk = level.chunk_ref(host, site.position())?;
+    let listed = level
+        .loaded_chunks(host)
+        .is_some_and(|list| list.iter().any(|entry| entry.pos() == site.position()));
+    Some(report(
+        site,
+        chunk.loaded(host),
+        listed,
+        chunk.status(host).is_some(),
+        chunk.forced(host),
+    ))
 }
 
-impl Action {
-    fn select(word: &str) -> Option<Self> {
-        let (operation, hold) = match word {
-            "status" => return Some(Self::Read),
-            "hold-one" => (1, true),
-            "hold-two" => (2, true),
-            "drop-one" => (1, false),
-            "drop-two" => (2, false),
-            _ => return None,
-        };
-        Some(Self::Transient { operation, hold })
-    }
-}
-
-#[derive(Default)]
-pub(super) struct Catalog {
-    controller: Mutex<Option<api::TicketController>>,
-}
-
-impl Catalog {
-    pub(super) fn register(&self, r: &mut dyn api::Registrar) {
-        let controller = r.register_ticket_controller(CONTROLLER, false);
-        *self.controller.lock().unwrap() = Some(controller);
-    }
-
-    fn input(event: &api::RunModCommandEvent<'_>) -> Option<(Site, Action)> {
-        let (
-            Some(api::CommandArgumentValue::String(site)),
-            Some(api::CommandArgumentValue::String(action)),
-        ) = (
-            event.command.argument("fixture"),
-            event.command.argument("action"),
-        )
-        else {
-            return None;
-        };
-        Some((Site::select(site)?, Action::select(action)?))
-    }
-
-    pub(super) fn run(
-        &self,
-        host: &mut dyn api::ServerHost,
-        event: &api::RunModCommandEvent<'_>,
-    ) -> Option<String> {
-        if !host.game_tests_enabled()
-            || !matches!(event.source, api::CommandSource::Console { .. })
-            || event.source.permission().level() < 2
-        {
-            return None;
-        }
-        let (site, action) = Self::input(event)?;
-        let level = host.level(OVERWORLD)?;
-        if level.dimension() != event.command.dimension
-            || level.block(host, MARKER)?.id(host) != "minecraft:purple_wool"
-        {
-            return None;
-        }
-        let chunk = level.chunk_ref(host, site.position())?;
-        let controller = *self.controller.lock().unwrap();
-        let before = chunk.loaded(host);
-        let changed = match action {
-            Action::Read => false,
-            Action::Transient { operation, hold } => controller
-                .is_some_and(|key| chunk.set_transient_forced(host, key, operation, hold, false)),
-        };
-        let active = controller.is_some_and(|key| level.mod_forced_chunks(host, key).is_some());
-        let persisted = controller
-            .and_then(|key| level.mod_forced_chunks(host, key))
-            .is_some_and(|tickets| tickets.iter().any(|(_, at, _)| *at == site.position()));
-        let listed = level
-            .loaded_chunks(host)
-            .is_some_and(|list| list.iter().any(|entry| entry.pos() == site.position()));
-        Some(format!(
-            "Lootr chunk catalog {} before={before} loaded={} listed={listed} status={} forced={:?} controller={active} persistent={persisted} changed={changed}",
-            site.label(),
-            chunk.loaded(host),
-            chunk.status(host).is_some(),
-            chunk.forced(host),
-        ))
-    }
+fn report(site: Site, loaded: bool, listed: bool, status: bool, forced: Option<bool>) -> String {
+    format!(
+        "Lootr chunk catalog {} loaded={loaded} listed={listed} status={status} forced={forced:?}",
+        site.label(),
+    )
 }
 
 pub(super) fn lifecycle(dimension: &str, at: [i32; 2], new: Option<bool>) -> Option<String> {
@@ -169,36 +119,18 @@ mod tests {
     }
 
     #[test]
-    fn only_named_runtime_operations_are_available() {
-        assert_eq!(Action::select("status"), Some(Action::Read));
+    fn neither_cold_sample_is_claimed_as_a_saved_chunk() {
         assert_eq!(
-            Action::select("hold-one"),
-            Some(Action::Transient {
-                operation: 1,
-                hold: true
-            })
+            report(Site::Saved, false, false, false, Some(false)),
+            "Lootr chunk catalog saved loaded=false listed=false status=false forced=Some(false)",
         );
         assert_eq!(
-            Action::select("drop-one"),
-            Some(Action::Transient {
-                operation: 1,
-                hold: false
-            })
+            report(Site::Virgin, false, false, false, Some(false)),
+            "Lootr chunk catalog virgin loaded=false listed=false status=false forced=Some(false)",
         );
-        assert_eq!(
-            Action::select("hold-two"),
-            Some(Action::Transient {
-                operation: 2,
-                hold: true
-            })
+        assert!(
+            report(Site::Saved, false, false, false, None).ends_with("forced=None"),
+            "an unavailable force flag is not an observed false"
         );
-        assert_eq!(
-            Action::select("drop-two"),
-            Some(Action::Transient {
-                operation: 2,
-                hold: false
-            })
-        );
-        assert_eq!(Action::select("forceload"), None);
     }
 }

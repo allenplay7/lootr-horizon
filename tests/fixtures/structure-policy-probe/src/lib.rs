@@ -111,7 +111,6 @@ impl ReceiptLog {
 struct StructurePolicyProbe {
     observe_fixture: AtomicBool,
     receipts: Mutex<ReceiptLog>,
-    catalog: chunk_catalog::Catalog,
 }
 
 impl StructurePolicyProbe {
@@ -135,10 +134,6 @@ impl StructurePolicyProbe {
 
 #[api::horizon_mod]
 impl api::Hooks for StructurePolicyProbe {
-    fn register(&self, registrar: &mut dyn api::Registrar, _: &api::RegistrationContext) {
-        self.catalog.register(registrar);
-    }
-
     fn chunk_load(&self, host: &mut dyn api::ServerHost, event: &mut api::ChunkLoadEvent<'_>) {
         if host.game_tests_enabled()
             && let Some(receipt) =
@@ -246,10 +241,9 @@ impl api::Hooks for StructurePolicyProbe {
             2,
         ));
         event.commands.push(api::Command::op(RECEIPTS, 2));
-        event.commands.push(api::Command::op(
-            "lootr-chunk-catalog <fixture:word> <action:word>",
-            2,
-        ));
+        event
+            .commands
+            .push(api::Command::op("lootr-chunk-catalog <fixture:word>", 2));
     }
 
     fn run_mod_command(
@@ -258,9 +252,7 @@ impl api::Hooks for StructurePolicyProbe {
         event: &mut api::RunModCommandEvent<'_>,
     ) -> api::Flow {
         if event.command.literals == [chunk_catalog::COMMAND] {
-            let message = self
-                .catalog
-                .run(host, event)
+            let message = chunk_catalog::read(host, event)
                 .unwrap_or_else(|| "Lootr chunk catalog fixture is unavailable.".into());
             let _ = host.commands().feedback(api::Text::literal(message));
             return api::Flow::Cancel;

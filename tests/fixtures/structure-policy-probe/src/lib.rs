@@ -8,6 +8,7 @@ const COMMAND: &str = "lootr-structure-policy-probe";
 const RECEIPTS: &str = "lootr-structure-policy-receipts";
 const MAX_RECEIPTS: usize = 32;
 const TABLE: &str = "minecraft:chests/buried_treasure";
+const PAIR_RIGHT_TABLE: &str = "lootr_qa:chests/paired_right";
 const STRUCTURE: &str = "minecraft:buried_treasure";
 const OVERWORLD: &str = "minecraft:overworld";
 const CONTROL_Y: i32 = 150;
@@ -15,6 +16,18 @@ const TREASURE_HEIGHT: std::ops::RangeInclusive<i32> = -64..=100;
 
 fn target(dimension: &str, [x, y, z]: [i32; 3]) -> bool {
     dimension == OVERWORLD && x == 9 && z == 9 && (y == CONTROL_Y || TREASURE_HEIGHT.contains(&y))
+}
+
+// Separate the two fixture halves even though they are in one chunk.
+fn paired_half(dimension: &str, pos: [i32; 3], table: &str) -> Option<&'static str> {
+    if dimension != OVERWORLD {
+        return None;
+    }
+    match (pos, table) {
+        ([9, CONTROL_Y, 9], TABLE) => Some("left"),
+        ([10, CONTROL_Y, 9], PAIR_RIGHT_TABLE) => Some("right"),
+        _ => None,
+    }
 }
 
 fn pending(host: &dyn api::ServerHost, level: api::LevelRef, pos: [i32; 3]) -> bool {
@@ -171,20 +184,32 @@ impl api::Hooks for StructurePolicyProbe {
         let Some(pos) = event.context.block else {
             return;
         };
-        if !self.observe_fixture.load(Relaxed)
-            || !target(event.context.dimension, pos)
-            || event.context.table != TABLE
-        {
+        if !self.observe_fixture.load(Relaxed) {
             return;
         }
-        let chest = level
+        let ordinary = target(event.context.dimension, pos) && event.context.table == TABLE;
+        let half = paired_half(event.context.dimension, pos, event.context.table);
+        if !ordinary && half.is_none() {
+            return;
+        }
+        let kind = level
             .block_state(pos)
-            .and_then(|state| level.state_block(state))
-            == Some("minecraft:chest");
+            .and_then(|state| level.state_block(state));
         let count = match event.drops.as_slice() {
             [one] => one.count(),
             _ => 0,
         };
+        if let Some(half) = half {
+            let trap = kind == Some("minecraft:trapped_chest");
+            self.record(format!(
+                "Lootr pair fill half={half} vanilla_trap={trap} opener={} single_count={count}",
+                event.context.opener.is_some()
+            ));
+        }
+        if !ordinary {
+            return;
+        }
+        let chest = kind == Some("minecraft:chest");
         self.record(format!(
             "Lootr structure probe roll pos=9 {} 9 vanilla={chest} opener={} single_count={count}",
             pos[1],
@@ -283,6 +308,24 @@ mod tests {
             assert!(!target(OVERWORLD, pos));
         }
         assert!(!target("minecraft:the_nether", [9, 60, 9]));
+    }
+
+    #[test]
+    fn pair_fill_receipts_require_the_exact_half_table_and_dimension() {
+        let left = [9, CONTROL_Y, 9];
+        let right = [10, CONTROL_Y, 9];
+        assert_eq!(paired_half(OVERWORLD, left, TABLE), Some("left"));
+        assert_eq!(
+            paired_half(OVERWORLD, right, PAIR_RIGHT_TABLE),
+            Some("right")
+        );
+        assert_eq!(paired_half(OVERWORLD, right, TABLE), None);
+        assert_eq!(paired_half(OVERWORLD, left, PAIR_RIGHT_TABLE), None);
+        assert_eq!(paired_half(OVERWORLD, [9, 27, 9], TABLE), None);
+        assert_eq!(
+            paired_half("minecraft:the_nether", right, PAIR_RIGHT_TABLE),
+            None
+        );
     }
 
     #[test]

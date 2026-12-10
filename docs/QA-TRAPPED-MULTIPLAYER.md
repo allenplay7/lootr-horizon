@@ -170,9 +170,21 @@ either inventory, or on the ground.
 
 ## Verify one half of a paired chest with the conversion fix
 
-Use this draft with the [pending-table fix in PR #35](https://github.com/allenplay7/lootr-horizon/pull/35). Take a new disposable normal-terrain seed-42 world with the [rearming observer and pack from PR #34](https://github.com/allenplay7/lootr-horizon/pull/34). Keep separate host logs for a fresh launch and a restart. The ordinary generated chest at `9 27 9` is the observer's positive control. Let a hopper beneath it fill, and verify exactly one ordinary roll and one emerald. Do not alter this generated chest otherwise.
+Use current merged Lootr with the pinned Horizon SDK and host. In a new
+disposable normal-terrain seed-42 Overworld, install the
+[structure-policy pack](../tests/fixtures/structure-policy-pack) before
+any chunks generate. Install the standalone structure-policy probe on the
+authority as in [its fixture](QA-STRUCTURE-POLICY.md), and enable game tests.
+Disable conversion on chunk load so the fixture tests first manual open.
+Keep separate authority logs for the fresh launch and full restart.
 
-1. Build a platform at Y=149 and join two north-facing vanilla trapped chests at `9 150 9` and `10 150 9`. Confirm their states are `left` and `right`. Give the left chest the fixture's buried-treasure table and seed `-1234567890123L`. Give the right chest a **different** data-pack table that yields one diamond, seed `-4000000000L`, and blacklist that table in this isolated instance. Put supported wire at `8 150 9`.
-2. With two Survival players on opposite sides of the left chest, measure the wire as in the first fixture. The left half should convert to a single Lootr trap when first opened. The right half must stay vanilla, become single and keep its own unopened table and signed seed. The observer must report no old vanilla fill at `9 150 9`.
-3. Let the guest take their own emerald while both players are viewing. Close the host's menu and disconnect the guest without a menu-close input. The wire should read `0 → 1 → 2 → 1 → 0`. The host's emerald remains in their own saved claim. Reconnect the guest and open the ordinary right half. It should give exactly one shared diamond, then stay vanilla and empty.
-4. Save and restart. Check both identities, zero initial power, the signed seed, the stocked host claim and the depleted guest claim. Confirm the observer rearmed on the saved chunk and the ordinary chest did not reroll. In Survival break the left half with the guest out of pickup range. Collect exactly one vanilla trapped chest and no private items. Place that recovered item in a separate position and verify both players see an empty ordinary chest. No other inventory counts should change.
+The naturally generated chest at `9 27 9` is the observer's positive
+control. Verify the recorded chunk load and pending table before putting a
+downward-facing hopper immediately beneath it. Wait for exactly one
+ordinary fill receipt with `vanilla=true opener=false single_count=1` and
+one emerald in the hopper. Do not alter the chest otherwise.
+
+1. Build a platform at Y=149 and join two north-facing vanilla trapped chests at `9 150 9` and `10 150 9`. Confirm their states are `left` and `right`. Give the left chest the fixture's buried-treasure table and seed `-1234567890123L`. Give the right chest the pack’s `lootr_qa:chests/paired_right` table that yields one diamond, seed `-4000000000L`, and blacklist that table in this isolated instance. Put supported wire at `8 150 9`.
+2. With two Survival players on opposite sides of the left chest, measure the wire as in the first fixture. The left half should convert to a single Lootr trap when first opened. The right half must stay vanilla, become single and keep its own unopened table and signed seed. The observer must report no old vanilla fill at `9 150 9`, including no `Lootr pair fill half=left` receipt.
+3. Let the guest take their own emerald while both players are viewing. Close the host's menu and disconnect the guest without a menu-close input. The wire should read `0 → 1 → 2 → 1 → 0`. The host's emerald remains in their own saved claim. Reconnect the guest and open the ordinary right half. It should give exactly one shared diamond, then stay vanilla and empty when the other player opens it. Require one `Lootr pair fill half=right vanilla_trap=true opener=true single_count=1` receipt.
+4. Save and restart. Check both identities, zero initial power, the signed seed, the stocked host claim and the depleted guest claim. Confirm the observer rearmed on the saved chunk. Neither the right half nor the natural chest should reroll. In Survival break the left half with the guest out of pickup range. Collect exactly one vanilla trapped chest and no private items. Place that recovered item in a separate position and verify both players see an empty ordinary chest. No other inventory counts should change.

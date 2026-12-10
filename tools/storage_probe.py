@@ -38,6 +38,7 @@ def run(cli, wasm=False):
                     "src/loot_adapter.rs",
                     "src/packets.rs",
                     "src/rollback.rs",
+                    "src/stocked_swap.rs",
                     "data/lootr_storage_probe/horizon/block/sync_control.json",
                 ):
                     if package.read(required) != (stage / required).read_bytes():

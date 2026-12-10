@@ -8,6 +8,7 @@ use api::{
 mod loot_adapter;
 mod packets;
 mod rollback;
+mod stocked_swap;
 use mod_api as api;
 
 const SIDES: [Option<Direction>; 7] = [
@@ -235,6 +236,7 @@ impl Hooks for Fixture {
             Command::op("lootr-storage-probe <pos:block_pos>", 2),
             Command::op(loot_adapter::COMMAND, 2),
             Command::op("lootr-storage-rollback <pos:block_pos>", 2),
+            Command::op(&format!("{} <pos:block_pos>", stocked_swap::COMMAND), 2),
             Command::op("lootr-packet-pulse <pos:block_pos>", 2),
         ]);
     }
@@ -310,13 +312,17 @@ impl Hooks for Fixture {
         }
         let pulse = event.command.literals == ["lootr-packet-pulse"];
         let rollback = event.command.literals == ["lootr-storage-rollback"];
-        if !pulse && !rollback && event.command.literals != ["lootr-storage-probe"] {
+        let stocked_swap = event.command.literals == [stocked_swap::COMMAND];
+        if !pulse && !rollback && !stocked_swap && event.command.literals != ["lootr-storage-probe"]
+        {
             return Flow::Continue;
         }
         let result = (|| {
-            require_access(event.source.permission().level(), rollback, || {
-                host.game_tests_enabled()
-            })?;
+            require_access(
+                event.source.permission().level(),
+                rollback || stocked_swap,
+                || host.game_tests_enabled(),
+            )?;
             let Some(CommandArgumentValue::BlockPos(pos)) = event.command.argument("pos") else {
                 return Err("expected a block position".into());
             };
@@ -324,7 +330,9 @@ impl Hooks for Fixture {
             if level.dimension() != event.command.dimension {
                 return Err("target is not in command dimension".into());
             }
-            if pulse {
+            if stocked_swap {
+                stocked_swap::run(host, level, *pos)
+            } else if pulse {
                 if !level.in_place(host)
                     || !level.is_loaded(host, *pos)
                     || level

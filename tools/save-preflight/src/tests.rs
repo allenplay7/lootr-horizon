@@ -2723,7 +2723,7 @@ fn ruined_portal_stacks_keep_wear_tooltip_levels_and_vanilla_caps() {
 }
 
 #[test]
-fn ruined_portal_gear_refuses_cross_item_enchants_conflicts_and_trims() {
+fn ruined_portal_gear_refuses_cross_item_enchants_conflicts_and_custom_trims() {
     for (id, enchantments) in [
         ("minecraft:golden_axe", &[("minecraft:looting", 1)][..]),
         (
@@ -2767,7 +2767,7 @@ fn ruined_portal_gear_refuses_cross_item_enchants_conflicts_and_trims() {
     parts.insert(
         "minecraft:trim".into(),
         Tag::compound([
-            ("material", text("minecraft:gold")),
+            ("material", text("custom:gold")),
             ("pattern", text("minecraft:spire")),
         ]),
     );
@@ -2829,6 +2829,121 @@ fn end_city_pair(index: usize) -> (Tag, Tag) {
         );
     }
     (java, horizon)
+}
+
+const END_CITY_TRIMS: &[(usize, &str, &str, bool)] = &[
+    (1, "minecraft:quartz", "minecraft:spire", false),
+    (2, "minecraft:diamond", "minecraft:ward", true),
+    (7, "minecraft:gold", "minecraft:coast", true),
+    (8, "minecraft:emerald", "minecraft:silence", false),
+];
+
+fn end_city_trim_pair(index: usize) -> (Tag, Tag) {
+    let (mut source, mut target) = end_city_pair(index);
+    let Some(&(_, material, pattern, hide_trim)) =
+        END_CITY_TRIMS.iter().find(|&&(slot, ..)| slot == index)
+    else {
+        return (source, target);
+    };
+    let trim = Tag::compound([("material", text(material)), ("pattern", text(pattern))]);
+    let mut java_trim = trim.clone();
+    if hide_trim {
+        let Tag::Compound(fields) = &mut java_trim else {
+            unreachable!();
+        };
+        fields.insert("show_in_tooltip".into(), Tag::Byte(0));
+    }
+    for (item, component) in [(&mut source, java_trim), (&mut target, trim)] {
+        let Some(Tag::Compound(parts)) = item.get_mut("components") else {
+            unreachable!();
+        };
+        parts.insert("minecraft:trim".into(), component);
+    }
+    if hide_trim {
+        let Some(Tag::Compound(parts)) = target.get_mut("components") else {
+            unreachable!();
+        };
+        let hidden = if index < 6 {
+            vec![text("minecraft:enchantments"), text("minecraft:trim")]
+        } else {
+            vec![text("minecraft:trim")]
+        };
+        parts.insert(
+            "minecraft:tooltip_display".into(),
+            Tag::compound([
+                ("hide_tooltip", Tag::Byte(0)),
+                ("hidden_components", Tag::List(hidden)),
+            ]),
+        );
+    }
+    (source, target)
+}
+
+#[test]
+fn armor_trims_keep_exact_references_and_independent_tooltip_flags() {
+    for &(i, ..) in END_CITY_TRIMS {
+        let (source, expected) = end_city_trim_pair(i);
+        assert_eq!(stage::portable_stack(&source), Ok(expected));
+    }
+
+    let trim = |extra| {
+        let mut fields = Compound::from([
+            ("material".into(), text("minecraft:quartz")),
+            ("pattern".into(), text("minecraft:rib")),
+        ]);
+        if let Some((key, value)) = extra {
+            fields.insert(key, value);
+        }
+        Tag::Compound(fields)
+    };
+    let with_trim = |id, count, trim| {
+        Tag::compound([
+            ("id", text(id)),
+            ("count", Tag::Int(count)),
+            ("components", Tag::compound([("minecraft:trim", trim)])),
+        ])
+    };
+    let plain = with_trim("minecraft:golden_chestplate", 1, trim(None));
+    assert_eq!(stage::portable_stack(&plain), Ok(plain.clone()));
+    let explicit = with_trim(
+        "minecraft:golden_chestplate",
+        1,
+        trim(Some(("show_in_tooltip".into(), Tag::Byte(1)))),
+    );
+    assert_eq!(stage::portable_stack(&explicit), Ok(plain));
+
+    for (key, value) in [
+        ("material", text("minecraft:resin")), // Added after Java 1.21.1.
+        ("pattern", text("custom:rib")),
+        ("pattern", text("rib")),
+        ("pattern", Tag::Compound(Compound::new())),
+        ("show_in_tooltip", Tag::Int(0)),
+        ("show_in_tooltip", Tag::Byte(2)),
+        ("extra", Tag::Byte(0)),
+    ] {
+        let source = with_trim(
+            "minecraft:golden_chestplate",
+            1,
+            trim(Some((key.into(), value))),
+        );
+        assert!(stage::portable_stack(&source).is_err(), "{key}: {source:?}");
+    }
+    for (id, count) in [
+        ("minecraft:golden_chestplate", 2),
+        ("minecraft:golden_sword", 1),
+        ("minecraft:golden_horse_armor", 1),
+        ("minecraft:leather_chestplate", 1),
+    ] {
+        assert!(stage::portable_stack(&with_trim(id, count, trim(None))).is_err());
+    }
+    assert!(
+        stage::portable_stack(&with_trim(
+            "minecraft:iron_helmet",
+            1,
+            text("minecraft:rib")
+        ))
+        .is_err()
+    );
 }
 
 #[test]
@@ -3214,7 +3329,7 @@ fn fortress_loot_keeps_vanilla_counts_and_refuses_unverified_gear_components() {
                 "minecraft:trim",
                 Tag::compound([
                     ("material", text("minecraft:quartz")),
-                    ("pattern", text("minecraft:rib"))
+                    ("pattern", text("unknown:rib"))
                 ]),
             ))
             .is_err()
@@ -4094,6 +4209,12 @@ fn pinned_offline_datafix_checks_portable_item_shapes() {
         samples.insert(
             format!("ancient_city_{id}").as_str().into(),
             ancient_equipment_pair(id).0,
+        );
+    }
+    for &(i, ..) in END_CITY_TRIMS {
+        samples.insert(
+            format!("end_city_trim_{i}").as_str().into(),
+            end_city_trim_pair(i).0,
         );
     }
     samples.insert(
@@ -5274,7 +5395,11 @@ fn upstream_java_gametest_then_lootr_overlay() {
         } else if table == "minecraft:chests/end_city_treasure" && offset < 12 {
             assert_eq!(
                 stack,
-                &end_city_pair(offset).1,
+                &if std::env::var("LOOTR_FIXTURE_ARMOR_TRIMS").as_deref() == Ok("yes") {
+                    end_city_trim_pair(offset).1
+                } else {
+                    end_city_pair(offset).1
+                },
                 "saved End City equipment slot {slot}"
             );
         } else if table == "minecraft:chests/ancient_city"

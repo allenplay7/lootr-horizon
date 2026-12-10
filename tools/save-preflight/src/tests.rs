@@ -3593,6 +3593,105 @@ fn fixture_shulker_contents() -> Vec<Tag> {
     ]
 }
 
+fn banner_layer(pattern: &str, color: &str) -> Tag {
+    Tag::compound([("pattern", text(pattern)), ("color", text(color))])
+}
+
+fn patterned_banner_layers() -> Vec<Tag> {
+    vec![
+        banner_layer("minecraft:stripe_middle", "white"),
+        banner_layer("minecraft:guster", "red"),
+        banner_layer("minecraft:stripe_middle", "blue"),
+    ]
+}
+
+fn patterned_banner(id: &str, count: i32, layers: Tag) -> Tag {
+    Tag::compound([
+        ("id", text(id)),
+        ("count", Tag::Int(count)),
+        (
+            "components",
+            Tag::compound([("minecraft:banner_patterns", layers)]),
+        ),
+    ])
+}
+
+#[test]
+fn ordinary_banner_keeps_order_and_repeated_patterns() {
+    for (count, layers) in [
+        (1, patterned_banner_layers()),
+        (
+            16,
+            patterned_banner_layers()
+                .into_iter()
+                .cycle()
+                .take(6)
+                .collect(),
+        ),
+    ] {
+        let item = patterned_banner("minecraft:blue_banner", count, Tag::List(layers));
+        assert_eq!(stage::portable_stack(&item), Ok(item));
+    }
+    let plain = plain_stack("minecraft:light_gray_banner", 16);
+    assert_eq!(stage::portable_stack(&plain), Ok(plain));
+}
+
+#[test]
+fn refuses_banners_outside_the_verified_loom_profile() {
+    let first = || banner_layer("minecraft:stripe_middle", "white");
+    for (id, count) in [
+        ("minecraft:blue_banner", 0),
+        ("minecraft:blue_banner", 17),
+        ("minecraft:banner", 1),
+        ("example:blue_banner", 1),
+        ("minecraft:shield", 1),
+        ("minecraft:paper", 1),
+    ] {
+        let item = patterned_banner(id, count, Tag::List(vec![first()]));
+        assert!(stage::portable_stack(&item).is_err(), "{item:?}");
+    }
+    for bad in [
+        Tag::Int(1),
+        Tag::List(vec![]),
+        Tag::List(vec![first(); 7]),
+        Tag::List(vec![banner_layer("packs:stripe_middle", "white")]),
+        Tag::List(vec![banner_layer("minecraft:not_a_pattern", "white")]),
+        Tag::List(vec![banner_layer("stripe_middle", "white")]),
+        Tag::List(vec![banner_layer("minecraft:stripe_middle", "silver")]),
+        Tag::List(vec![Tag::compound([("pattern", text("minecraft:base"))])]),
+        Tag::List(vec![Tag::compound([
+            (
+                "pattern",
+                Tag::compound([
+                    ("asset_id", text("minecraft:base")),
+                    ("translation_key", text("block.minecraft.banner.base")),
+                ]),
+            ),
+            ("color", text("white")),
+        ])]),
+        Tag::List(vec![Tag::compound([
+            ("pattern", text("minecraft:base")),
+            ("color", text("white")),
+            ("extra", Tag::Byte(0)),
+        ])]),
+    ] {
+        let item = patterned_banner("minecraft:blue_banner", 1, bad);
+        assert!(stage::portable_stack(&item).is_err(), "{item:?}");
+    }
+    let mut special = patterned_banner("minecraft:white_banner", 1, Tag::List(vec![first()]));
+    let Tag::Compound(fields) = &mut special else {
+        unreachable!()
+    };
+    let Some(Tag::Compound(patch)) = fields.get_mut(&"components".into()) else {
+        unreachable!()
+    };
+    patch.insert(
+        "minecraft:item_name".into(),
+        text(r#"{"translate":"block.minecraft.ominous_banner"}"#),
+    );
+    assert!(stage::portable_stack(&special).is_err());
+}
+
 fn signed_book_fixture(java: bool, wrapped: bool, count: i32) -> Tag {
     let wrap = |tag| {
         if wrapped {
@@ -4758,6 +4857,14 @@ fn pinned_offline_datafix_checks_portable_item_shapes() {
         signed_book_fixture(true, false, 16),
     );
     samples.insert(
+        "patterned_banner".into(),
+        patterned_banner(
+            "minecraft:blue_banner",
+            1,
+            Tag::List(patterned_banner_layers()),
+        ),
+    );
+    samples.insert(
         "plain_filled_map".into(),
         stage::portable_stack(&plain_map(17)).unwrap(),
     );
@@ -5812,6 +5919,8 @@ fn upstream_java_gametest_then_lootr_overlay() {
     let with_seek_horn = table == "minecraft:chests/pillager_outpost";
     let with_packed_shulker = std::env::var("LOOTR_FIXTURE_PACKED_SHULKER").as_deref() == Ok("yes");
     let with_signed_book = std::env::var("LOOTR_FIXTURE_SIGNED_BOOK").as_deref() == Ok("yes");
+    let with_patterned_banner =
+        std::env::var("LOOTR_FIXTURE_PATTERNED_BANNER").as_deref() == Ok("yes");
     assert_eq!(
         items.len(),
         3 + extra_stacks.len()
@@ -5819,7 +5928,18 @@ fn upstream_java_gametest_then_lootr_overlay() {
             + usize::from(with_seek_horn)
             + usize::from(with_packed_shulker)
             + usize::from(with_signed_book)
+            + usize::from(with_patterned_banner)
     );
+    if with_patterned_banner {
+        assert_eq!(
+            items.get(&"23".into()),
+            Some(&patterned_banner(
+                "minecraft:blue_banner",
+                1,
+                Tag::List(patterned_banner_layers())
+            ))
+        );
+    }
     if with_signed_book {
         assert_eq!(
             items.get(&"24".into()),

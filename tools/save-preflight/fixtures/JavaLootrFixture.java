@@ -6,6 +6,7 @@ import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
 import net.minecraft.class_1694;
 import net.minecraft.class_1275;
 import net.minecraft.class_1294;
+import net.minecraft.class_1767;
 import net.minecraft.class_1799;
 import net.minecraft.class_1802;
 import net.minecraft.class_1806;
@@ -42,6 +43,7 @@ import net.minecraft.class_9298;
 import net.minecraft.class_9291;
 import net.minecraft.class_9304;
 import net.minecraft.class_9302;
+import net.minecraft.class_9307;
 import net.minecraft.class_9334;
 import noobanidus.mods.lootr.common.api.LootrAPI;
 import noobanidus.mods.lootr.common.api.data.NewTickingData;
@@ -218,6 +220,24 @@ public final class JavaLootrFixture implements FabricGameTest {
             enchantments.method_57547(bookEnchant, 3);
             class_1890.method_57530(book, enchantments.method_57549().method_58449(false));
             inventory.method_5447(9, book);
+            if (Boolean.getBoolean("lootr.fixture.patterned_banner")) {
+                var banner = new class_1799(class_7923.field_41178.method_10223(
+                    class_2960.method_60654("minecraft:blue_banner")), 1);
+                if (banner.method_7914() != 16) {
+                    throw new IllegalStateException("unexpected banner stack limit");
+                }
+                var patterns = world.method_30349().method_46762(class_7924.field_41252);
+                var stripe = patterns.method_46747(class_5321.method_29179(
+                    class_7924.field_41252, class_2960.method_60654("minecraft:stripe_middle")));
+                var guster = patterns.method_46747(class_5321.method_29179(
+                    class_7924.field_41252, class_2960.method_60654("minecraft:guster")));
+                banner.method_57379(class_9334.field_49619, new class_9307.class_3750()
+                    .method_16376(stripe, class_1767.field_7952)
+                    .method_16376(guster, class_1767.field_7964)
+                    .method_16376(stripe, class_1767.field_7966)
+                    .method_57573());
+                inventory.method_5447(23, banner);
+            }
             if (Boolean.getBoolean("lootr.fixture.signed_book")) {
                 var signed = new class_1799(class_7923.field_41178.method_10223(
                     class_2960.method_60654("minecraft:written_book")), 1);

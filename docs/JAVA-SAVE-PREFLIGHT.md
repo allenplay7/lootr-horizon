@@ -588,6 +588,25 @@ open the lectern and go to page two. Restart again and verify the same
 book, page number and exhausted private claims. The neighboring
 ordinary chest should still hold both iron ingots.
 
+#### Check an ordinary patterned banner
+
+Use `--fixture-table stronghold_library --fixture-container barrel --fixture-patterned-banner`.
+Java Lootr saves one blue banner in the stocked owner's slot 23 with a white
+middle stripe, red Guster, and blue middle stripe in that order. Migration
+preserves the base dye, layer order and repeated patterns. The profile
+accepts ordinary vanilla colored banners up to their 16-item stack limit
+and up to six named vanilla layers. It refuses shields, special ominous
+banner metadata, inline or custom patterns, unknown dyes and other
+unverified components rather than dropping layers.
+
+Open the migrated barrel as both fixture owners. Only the stocked owner
+should receive the banner. Restart, then place it in Survival on a clear
+floor away from the fixture chests. Exactly one item should leave the
+inventory. Check for the three ordered layers with
+`data get block <x> <y> <z> patterns`. After another restart, verify the
+banner still has those layers, both claims stay exhausted, and the
+neighboring ordinary chest still contains its two iron ingots.
+
 Use `--fixture-table trial_chambers/corridor --fixture-container barrel` for the
 ten corridor stacks. The stocked owner has a damage-124 iron axe with hidden
 Sharpness IV, damage-88 and damage-109 stone tools, both 16-stack supplies

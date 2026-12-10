@@ -127,3 +127,21 @@ with `python tools/frame_probe.py --cli <pinned-cli> --wasm` and install
 This diagnostic distinguishes known test inputs externally. It does
 not infer provenance from any join flag or appearance, modify frame
 contents, or implement private frame loot.
+
+### December host result
+
+On first admission of the **newly generated** seed-42 ship, the join
+reported `disk=true`, west-facing, rotation 0, one elytra. The freshly
+summoned control reported `disk=false` and the same appearance. The
+disk flag is not proof of an entity's origin or even that its chunk was
+previously saved. Horizon creates the ship frame from a structure
+marker and admits it through the chunk entity loader. That loader
+derives the flag from the absence of a runtime fresh-spawn marker.
+[End ship marker source](https://gitlab.com/horizon-rust/horizon/-/blob/11cd4438f756aa5ed1fb90802dfde0cf7a9e38be/crates/horizon-world/src/worldgen/structure/end_city.rs#L429)
+and [chunk entity admission](https://gitlab.com/horizon-rust/horizon/-/blob/11cd4438f756aa5ed1fb90802dfde0cf7a9e38be/crates/horizon-client/src/game/world/persist/loaded_pass.rs#L36).
+
+The usable host extension must identify the structure piece or typed
+generation marker before normal item-frame admission. A hook limited to
+saved template entities would miss the natural ship. Adding only a
+generic fresh flag would still not say which frames a mod can
+safely replace.

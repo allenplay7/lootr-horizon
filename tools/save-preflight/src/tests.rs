@@ -3593,6 +3593,88 @@ fn fixture_shulker_contents() -> Vec<Tag> {
     ]
 }
 
+fn rocket_stack(count: i32, duration: Tag, explosions: Option<Tag>) -> Tag {
+    let mut firework = Compound::from([("flight_duration".into(), duration)]);
+    if let Some(explosions) = explosions {
+        firework.insert("explosions".into(), explosions);
+    }
+    Tag::compound([
+        ("id", text("minecraft:firework_rocket")),
+        ("count", Tag::Int(count)),
+        (
+            "components",
+            Tag::compound([("minecraft:fireworks", Tag::Compound(firework))]),
+        ),
+    ])
+}
+
+fn rocket_explosions() -> Tag {
+    Tag::List(vec![
+        Tag::compound([
+            ("shape", text("star")),
+            ("colors", Tag::IntArray(vec![11743532, 2437522])),
+            ("fade_colors", Tag::IntArray(vec![15790320])),
+            ("has_trail", Tag::Byte(1)),
+        ]),
+        Tag::compound([
+            ("shape", text("burst")),
+            ("colors", Tag::IntArray(vec![14602026])),
+            ("has_twinkle", Tag::Byte(1)),
+        ]),
+    ])
+}
+
+#[test]
+fn rockets_retain_flight_and_exact_ordered_stars() {
+    for rocket in [
+        plain_stack("minecraft:firework_rocket", 64),
+        rocket_stack(1, Tag::Byte(3), None),
+        rocket_stack(64, Tag::Byte(2), Some(rocket_explosions())),
+    ] {
+        assert_eq!(stage::portable_stack(&rocket), Ok(rocket));
+    }
+}
+
+#[test]
+fn refuses_nonportable_rocket_profiles() {
+    for bad in [
+        rocket_stack(65, Tag::Byte(2), Some(rocket_explosions())),
+        rocket_stack(1, Tag::Byte(0), None),
+        rocket_stack(1, Tag::Byte(4), None),
+        rocket_stack(1, Tag::Int(2), None),
+        rocket_stack(1, Tag::Byte(2), Some(Tag::List(vec![]))),
+    ] {
+        assert!(stage::portable_stack(&bad).is_err(), "{bad:?}");
+    }
+    for (key, value) in [
+        ("colors", Tag::IntArray(vec![-1])),
+        ("colors", Tag::IntArray(vec![0x1000000])),
+        ("colors", Tag::IntArray(vec![0; 9])),
+        ("fade_colors", Tag::IntArray(vec![])),
+        ("shape", text("mod:custom")),
+        ("has_trail", Tag::Byte(2)),
+        ("custom", Tag::Byte(1)),
+    ] {
+        let Tag::List(mut stars) = rocket_explosions() else {
+            unreachable!()
+        };
+        let Tag::Compound(star) = &mut stars[0] else {
+            unreachable!()
+        };
+        star.insert(key.into(), value);
+        let bad = rocket_stack(1, Tag::Byte(1), Some(Tag::List(stars)));
+        assert!(stage::portable_stack(&bad).is_err(), "{bad:?}");
+    }
+    let Tag::List(stars) = rocket_explosions() else {
+        unreachable!()
+    };
+    let seven = Tag::List(vec![stars[0].clone(); 7]);
+    let max = rocket_stack(1, Tag::Byte(1), Some(seven.clone()));
+    assert_eq!(stage::portable_stack(&max), Ok(max));
+    let bad = rocket_stack(1, Tag::Byte(2), Some(seven));
+    assert!(stage::portable_stack(&bad).is_err());
+}
+
 fn banner_layer(pattern: &str, color: &str) -> Tag {
     Tag::compound([("pattern", text(pattern)), ("color", text(color))])
 }
@@ -4857,6 +4939,10 @@ fn pinned_offline_datafix_checks_portable_item_shapes() {
         signed_book_fixture(true, false, 16),
     );
     samples.insert(
+        "firework_rocket".into(),
+        rocket_stack(2, Tag::Byte(2), Some(rocket_explosions())),
+    );
+    samples.insert(
         "patterned_banner".into(),
         patterned_banner(
             "minecraft:blue_banner",
@@ -5921,6 +6007,8 @@ fn upstream_java_gametest_then_lootr_overlay() {
     let with_signed_book = std::env::var("LOOTR_FIXTURE_SIGNED_BOOK").as_deref() == Ok("yes");
     let with_patterned_banner =
         std::env::var("LOOTR_FIXTURE_PATTERNED_BANNER").as_deref() == Ok("yes");
+    let with_firework_rocket =
+        std::env::var("LOOTR_FIXTURE_FIREWORK_ROCKET").as_deref() == Ok("yes");
     assert_eq!(
         items.len(),
         3 + extra_stacks.len()
@@ -5929,7 +6017,14 @@ fn upstream_java_gametest_then_lootr_overlay() {
             + usize::from(with_packed_shulker)
             + usize::from(with_signed_book)
             + usize::from(with_patterned_banner)
+            + usize::from(with_firework_rocket)
     );
+    if with_firework_rocket {
+        assert_eq!(
+            items.get(&"22".into()),
+            Some(&rocket_stack(2, Tag::Byte(2), Some(rocket_explosions())))
+        );
+    }
     if with_patterned_banner {
         assert_eq!(
             items.get(&"23".into()),

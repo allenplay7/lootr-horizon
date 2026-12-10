@@ -76,7 +76,7 @@ def generate(inputs, root, owners, with_timers=False, container="chest", table="
              with_treasure_map=False, with_reference_inventory=False, with_armor_trims=False,
              with_loaded_crossbow=False, with_multishot_crossbow=False, with_lodestone_compass=False,
              with_packed_shulker=False, with_signed_book=False,
-             with_patterned_banner=False):
+             with_patterned_banner=False, with_firework_rocket=False):
     historic, visual = opener_controls(owners).values()
     provision(inputs, root)
     fixtures = ROOT / "tools/save-preflight/fixtures"
@@ -118,6 +118,7 @@ def generate(inputs, root, owners, with_timers=False, container="chest", table="
          f"-Dlootr.fixture.packed_shulker={str(with_packed_shulker).lower()}",
          f"-Dlootr.fixture.signed_book={str(with_signed_book).lower()}",
          f"-Dlootr.fixture.patterned_banner={str(with_patterned_banner).lower()}",
+         f"-Dlootr.fixture.firework_rocket={str(with_firework_rocket).lower()}",
          "-jar", LAUNCHER, "--world", world.name, "nogui"],
         cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
         encoding="utf-8", errors="replace", timeout=180,

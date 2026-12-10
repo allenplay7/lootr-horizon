@@ -39,6 +39,9 @@ import net.minecraft.class_8934;
 import net.minecraft.class_9278;
 import net.minecraft.class_9262;
 import net.minecraft.class_9288;
+import net.minecraft.class_9283;
+import net.minecraft.class_9284;
+import it.unimi.dsi.fastutil.ints.IntList;
 import net.minecraft.class_9298;
 import net.minecraft.class_9291;
 import net.minecraft.class_9304;
@@ -220,6 +223,21 @@ public final class JavaLootrFixture implements FabricGameTest {
             enchantments.method_57547(bookEnchant, 3);
             class_1890.method_57530(book, enchantments.method_57549().method_58449(false));
             inventory.method_5447(9, book);
+            if (Boolean.getBoolean("lootr.fixture.firework_rocket")) {
+                var rocket = new class_1799(class_7923.field_41178.method_10223(
+                    class_2960.method_60654("minecraft:firework_rocket")), 2);
+                var defaultRocket = rocket.method_57824(class_9334.field_49616);
+                if (rocket.method_7914() != 64 || defaultRocket == null
+                    || defaultRocket.comp_2391() != 1 || !defaultRocket.comp_2392().isEmpty()) {
+                    throw new IllegalStateException("unexpected rocket defaults");
+                }
+                rocket.method_57379(class_9334.field_49616, new class_9284(2, List.of(
+                    new class_9283(class_9283.class_1782.field_7973,
+                        IntList.of(11743532, 2437522), IntList.of(15790320), true, false),
+                    new class_9283(class_9283.class_1782.field_7970,
+                        IntList.of(14602026), IntList.of(), false, true))));
+                inventory.method_5447(22, rocket);
+            }
             if (Boolean.getBoolean("lootr.fixture.patterned_banner")) {
                 var banner = new class_1799(class_7923.field_41178.method_10223(
                     class_2960.method_60654("minecraft:blue_banner")), 1);

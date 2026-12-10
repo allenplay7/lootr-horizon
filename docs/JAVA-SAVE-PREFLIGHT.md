@@ -588,6 +588,26 @@ open the lectern and go to page two. Restart again and verify the same
 book, page number and exhausted private claims. The neighboring
 ordinary chest should still hold both iron ingots.
 
+#### Check a crafted firework rocket
+
+Use `--fixture-table stronghold_library --fixture-container barrel --fixture-firework-rocket`.
+Java Lootr saves two identical Flight 2 firework rockets in the stocked
+owner's slot 22. The first star has two colors, a fade and a trail. The
+second is a different shape and color with twinkle. Migration preserves the
+duration, counts, and exact order of both stars and their colors. This
+profile is limited to ordinary rocket stacks of up to 64, Flight 1–3,
+named vanilla shapes and crafting-grid bounds for stars and colors. It
+refuses firework stars as standalone items, custom patches, and command-only
+rocket shapes or durations outside the profile.
+
+Open the migrated barrel as both fixture owners. After only the stocked
+owner withdraws the rockets, restart and launch one from a clear vanilla
+block in Survival. The launch should consume one rocket. Check the launched
+entity's `FireworksItem` while it is in flight, and verify one rocket with
+the original stars remains in the owner's saved inventory after a restart.
+Neither private claim should pay again. The neighboring ordinary chest
+should still hold both iron ingots.
+
 #### Check an ordinary patterned banner
 
 Use `--fixture-table stronghold_library --fixture-container barrel --fixture-patterned-banner`.

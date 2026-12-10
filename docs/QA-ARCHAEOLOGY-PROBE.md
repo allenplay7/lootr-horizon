@@ -70,7 +70,7 @@ markers with the probe installed in a real save.
    Each should become the corresponding ordinary block and yield exactly
    one emerald. Brush an ordinary non-suspicious block and verify no second
    reward. With a separate Lootr barrel verify that one player's spent
-   claim and the other player's unopened inventory are unchanged.
+   claim and the other player's stocked inventory are unchanged.
 
 The witness does not print player identifiers or raw NBT. It caps its
 in-memory report and signals overflow. The native generic tick hook is
@@ -81,6 +81,20 @@ looks up the current hit and can use a guest's forced hit. A cached start
 position is therefore useful for this fixed-aim diagnostic only. It
 cannot select a production cancellation target or implement private
 archaeology.
+
+On Horizon 26.3 at `11cd443`, a Linux dedicated server with the WebAssembly
+probe and two loopback Survival clients reported a readable holder, table
+and seed at both gated sites with `dusted=0`. Blocking the use tick left
+both seeds intact and paid nothing. Removing the gate let the first sand
+stroke expose `dusted=1` to the other client and replace the table/seed with
+one saved shared emerald. After a full server restart that client finished
+the sand, and the other client finished the still-pending gravel. Each
+received one emerald, rebrushing the ordinary gravel gave no second drop,
+and the separate private barrel and ordinary diamond barrel were unchanged. This
+proves the generic hook can prevent the roll in a fixed-aim test. Keeping
+per-player progress and preventing vanilla replacement on one player's
+completion still require an authoritative per-stroke hook or a supported
+custom brushable path. This run did not install the probe on Windows.
 
 ## Decorated pots and ordinary automation
 

@@ -16,11 +16,35 @@ const MAX_STACKS: usize = 16384;
 const MAX_OPEN_HISTORY: usize = 4096;
 
 // Plain simple_dungeon, abandoned_mineshaft, desert_pyramid,
-// buried_treasure, shipwreck_supply, ocean ruin, village weaponsmith,
-// pillager outpost, Nether fortress, stronghold and trial corridor drops plus fixture items.
-// The pinned DataFixer fixture checks that their saved IDs and counts do not change.
+// buried_treasure, shipwreck supply and map, ocean ruin, village weaponsmith,
+// pillager outpost, Nether fortress, stronghold, trial corridor and the verified
+// Ancient City, End City, ruined portal and bastion subsets plus fixture items.
+// The pinned DataFixer fixture checks their destination IDs and unchanged counts.
 pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:acacia_planks", 64),
+    ("minecraft:amethyst_shard", 64),
+    ("minecraft:ancient_debris", 64),
+    ("minecraft:bone_block", 64),
+    (JAVA_CHAIN, 64),
+    ("minecraft:cooked_porkchop", 64),
+    ("minecraft:crying_obsidian", 64),
+    ("minecraft:gilded_blackstone", 64),
+    ("minecraft:iron_block", 64),
+    ("minecraft:magma_cream", 64),
+    ("minecraft:music_disc_pigstep", 1),
+    ("minecraft:netherite_scrap", 64),
+    ("minecraft:piglin_banner_pattern", 1),
+    ("minecraft:spectral_arrow", 64),
+    ("minecraft:candle", 64),
+    ("minecraft:disc_fragment_5", 64),
+    ("minecraft:echo_shard", 64),
+    ("minecraft:lead", 64),
+    ("minecraft:sculk", 64),
+    ("minecraft:sculk_catalyst", 64),
+    ("minecraft:sculk_sensor", 64),
+    ("minecraft:silence_armor_trim_smithing_template", 64),
+    ("minecraft:soul_torch", 64),
+    ("minecraft:ward_armor_trim_smithing_template", 64),
     ("minecraft:activator_rail", 64),
     ("minecraft:apple", 64),
     ("minecraft:arrow", 64),
@@ -28,6 +52,7 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:bamboo", 64),
     ("minecraft:bamboo_hanging_sign", 16),
     ("minecraft:bamboo_planks", 64),
+    ("minecraft:bell", 64),
     ("minecraft:beetroot_seeds", 64),
     ("minecraft:bone", 64),
     ("minecraft:bone_meal", 64),
@@ -35,18 +60,29 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:bread", 64),
     ("minecraft:bucket", 16),
     ("minecraft:carrot", 64),
+    ("minecraft:clock", 64),
     ("minecraft:coal", 64),
     ("minecraft:coast_armor_trim_smithing_template", 64),
     ("minecraft:compass", 64),
     ("minecraft:cooked_cod", 64),
     ("minecraft:cooked_salmon", 64),
-    ("minecraft:crossbow", 1),
+    (CROSSBOW, 1),
     ("minecraft:dark_oak_log", 64),
     ("minecraft:detector_rail", 64),
     ("minecraft:diamond", 64),
+    ("minecraft:diamond_boots", 1),
+    ("minecraft:diamond_chestplate", 1),
+    ("minecraft:diamond_helmet", 1),
     ("minecraft:diamond_horse_armor", 1),
+    (DIAMOND_HOE, 1),
+    (DIAMOND_LEGGINGS, 1),
     ("minecraft:diamond_pickaxe", 1),
+    ("minecraft:diamond_shovel", 1),
+    ("minecraft:diamond_sword", 1),
     ("minecraft:dune_armor_trim_smithing_template", 64),
+    ("minecraft:feather", 64),
+    ("minecraft:fire_charge", 64),
+    ("minecraft:flint", 64),
     (FISHING_ROD, 1),
     ("minecraft:flint_and_steel", 1),
     ("minecraft:emerald", 64),
@@ -57,11 +93,20 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:glow_berries", 64),
     (GOAT_HORN, 1),
     ("minecraft:gold_ingot", 64),
+    ("minecraft:gold_block", 64),
+    ("minecraft:glistering_melon_slice", 64),
     ("minecraft:gold_nugget", 64),
     ("minecraft:golden_apple", 64),
+    ("minecraft:golden_axe", 1),
+    ("minecraft:golden_boots", 1),
+    ("minecraft:golden_carrot", 64),
     ("minecraft:golden_chestplate", 1),
     ("minecraft:golden_helmet", 1),
     ("minecraft:golden_horse_armor", 1),
+    ("minecraft:golden_hoe", 1),
+    ("minecraft:golden_leggings", 1),
+    ("minecraft:golden_pickaxe", 1),
+    ("minecraft:golden_shovel", 1),
     ("minecraft:golden_sword", 1),
     ("minecraft:gunpowder", 64),
     ("minecraft:heart_of_the_sea", 64),
@@ -72,10 +117,13 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:iron_helmet", 1),
     ("minecraft:iron_horse_armor", 1),
     ("minecraft:iron_ingot", 64),
+    ("minecraft:iron_nugget", 64),
     ("minecraft:iron_leggings", 1),
     ("minecraft:iron_pickaxe", 1),
     ("minecraft:iron_sword", 1),
+    ("minecraft:iron_shovel", 1),
     ("minecraft:lapis_lazuli", 64),
+    ("minecraft:light_weighted_pressure_plate", 64),
     ("minecraft:leather_boots", 1),
     ("minecraft:leather_chestplate", 1),
     ("minecraft:leather_helmet", 1),
@@ -107,6 +155,7 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:scaffolding", 64),
     ("minecraft:sentry_armor_trim_smithing_template", 64),
     ("minecraft:spider_eye", 64),
+    ("minecraft:spire_armor_trim_smithing_template", 64),
     (STONE_AXE, 1),
     (STONE_PICKAXE, 1),
     ("minecraft:string", 64),
@@ -126,11 +175,15 @@ const STEW_EFFECTS: &str = "minecraft:suspicious_stew_effects";
 const STORED_ENCHANTMENTS: &str = "minecraft:stored_enchantments";
 const CUSTOM_NAME: &str = "minecraft:custom_name";
 const DIAMOND_PICKAXE: &str = "minecraft:diamond_pickaxe";
+const DIAMOND_HOE: &str = "minecraft:diamond_hoe";
+const DIAMOND_LEGGINGS: &str = "minecraft:diamond_leggings";
 const IRON_PICKAXE: &str = "minecraft:iron_pickaxe";
 const IRON_AXE: &str = "minecraft:iron_axe";
 const STONE_AXE: &str = "minecraft:stone_axe";
 const STONE_PICKAXE: &str = "minecraft:stone_pickaxe";
 const FISHING_ROD: &str = "minecraft:fishing_rod";
+const CROSSBOW: &str = "minecraft:crossbow";
+const JAVA_CHAIN: &str = "minecraft:chain";
 const GOAT_HORN: &str = "minecraft:goat_horn";
 const INSTRUMENT: &str = "minecraft:instrument";
 // The Java 1.21.1 goat_horns tag and the 26.3 registry agree on these
@@ -146,13 +199,104 @@ pub(super) const VANILLA_HORN_INSTRUMENTS: &[&str] = &[
     "minecraft:dream_goat_horn",
 ];
 const APPLIED_ENCHANTMENTS: &str = "minecraft:enchantments";
-const PICKAXE_ENCHANTMENT_LIMITS: &[(&str, i32)] = &[
+const ARMOR_TRIM: &str = "minecraft:trim";
+const TOOLTIP_DISPLAY: &str = "minecraft:tooltip_display";
+// Intersection of Java 1.21.1 and Horizon 26.3 crossbow-compatible
+// enchantments in the bastion's #minecraft:on_random_loot pool.
+const CROSSBOW_LOOT_ENCHANTMENT_LIMITS: &[(&str, i32)] = &[
+    ("mending", 1),
+    ("multishot", 1),
+    ("piercing", 4),
+    ("quick_charge", 3),
+    ("unbreaking", 3),
+    ("vanishing_curse", 1),
+];
+// Registry intersection of vanilla Java 1.21.1 and the pinned Horizon 26.3.
+const TRIM_MATERIALS: &[&str] = &[
+    "amethyst",
+    "copper",
+    "diamond",
+    "emerald",
+    "gold",
+    "iron",
+    "lapis",
+    "netherite",
+    "quartz",
+    "redstone",
+];
+const TRIM_PATTERNS: &[&str] = &[
+    "bolt",
+    "coast",
+    "dune",
+    "eye",
+    "flow",
+    "host",
+    "raiser",
+    "rib",
+    "sentry",
+    "shaper",
+    "silence",
+    "snout",
+    "spire",
+    "tide",
+    "vex",
+    "ward",
+    "wayfinder",
+    "wild",
+];
+const MINING_TOOL_ENCHANTMENT_LIMITS: &[(&str, i32)] = &[
     ("efficiency", 5),
     ("fortune", 3),
     ("mending", 1),
     ("silk_touch", 1),
     ("unbreaking", 3),
     ("vanishing_curse", 1),
+];
+
+// Intersection of the two vanilla supported-item and loot enchantment tags.
+const ARMOR_LOOT_ENCHANTMENT_LIMITS: &[(&str, i32)] = &[
+    ("binding_curse", 1),
+    ("blast_protection", 4),
+    ("fire_protection", 4),
+    ("mending", 1),
+    ("projectile_protection", 4),
+    ("protection", 4),
+    ("thorns", 3),
+    ("unbreaking", 3),
+    ("vanishing_curse", 1),
+];
+const PROTECTION_FAMILY: &[&str] = &[
+    "minecraft:blast_protection",
+    "minecraft:fire_protection",
+    "minecraft:projectile_protection",
+    "minecraft:protection",
+];
+const SWORD_LOOT_ENCHANTMENT_LIMITS: &[(&str, i32)] = &[
+    ("bane_of_arthropods", 5),
+    ("fire_aspect", 2),
+    ("knockback", 2),
+    ("looting", 3),
+    ("mending", 1),
+    ("sharpness", 5),
+    ("smite", 5),
+    ("sweeping_edge", 3),
+    ("unbreaking", 3),
+    ("vanishing_curse", 1),
+];
+const SWORD_DAMAGE_FAMILY: &[&str] = &[
+    "minecraft:bane_of_arthropods",
+    "minecraft:sharpness",
+    "minecraft:smite",
+];
+const AXE_DAMAGE_ENCHANTMENTS: &[(&str, i32)] =
+    &[("bane_of_arthropods", 5), ("sharpness", 5), ("smite", 5)];
+const GOLD_TOOL_DURABILITY: i32 = 32;
+const BOOT_MOVEMENT_FAMILY: &[&str] = &["minecraft:depth_strider", "minecraft:frost_walker"];
+const HELMET_LOOT_EXTRAS: &[(&str, i32)] = &[("aqua_affinity", 1), ("respiration", 3)];
+const BOOT_LOOT_EXTRAS: &[(&str, i32)] = &[
+    ("depth_strider", 3),
+    ("feather_falling", 4),
+    ("frost_walker", 2),
 ];
 
 // All built-in Java 1.21.1 enchantment IDs and max_level values agree with
@@ -496,16 +640,55 @@ pub(super) fn portable_stack(item: &Tag) -> Result<Tag> {
             patch
         }
         GOAT_HORN => migrate_horn(patch)?,
+        CROSSBOW => migrate_bastion_crossbow(&patch)?,
+        JAVA_CHAIN if patch.is_empty() => {
+            // The pinned DataFixer renames vanilla chain at data version 4541.
+            stack.insert("id".into(), Tag::String("minecraft:iron_chain".into()));
+            Compound::new()
+        }
         POTION | TIPPED_ARROW => migrate_standard_potion_contents(&id, patch)?,
         SUSPICIOUS_STEW => migrate_shipwreck_stew(patch)?,
-        DIAMOND_PICKAXE => migrate_pickaxe_components(&patch, 1561)?,
-        IRON_PICKAXE => migrate_pickaxe_components(&patch, 250)?,
+        DIAMOND_PICKAXE | DIAMOND_HOE | "minecraft:diamond_shovel" => {
+            migrate_equipment_components(&patch, 1561, MINING_TOOL_ENCHANTMENT_LIMITS)?
+        }
+        IRON_PICKAXE | "minecraft:iron_shovel" => {
+            migrate_equipment_components(&patch, 250, MINING_TOOL_ENCHANTMENT_LIMITS)?
+        }
+        "minecraft:golden_hoe" | "minecraft:golden_pickaxe" | "minecraft:golden_shovel" => {
+            migrate_equipment_components(
+                &patch,
+                GOLD_TOOL_DURABILITY,
+                MINING_TOOL_ENCHANTMENT_LIMITS,
+            )?
+        }
+        "minecraft:golden_axe" => {
+            let limits: Vec<_> = MINING_TOOL_ENCHANTMENT_LIMITS
+                .iter()
+                .chain(AXE_DAMAGE_ENCHANTMENTS)
+                .copied()
+                .collect();
+            let converted = migrate_equipment_components(&patch, GOLD_TOOL_DURABILITY, &limits)?;
+            reject_enchantment_conflict(&converted, SWORD_DAMAGE_FAMILY)?;
+            converted
+        }
+        id @ ("minecraft:iron_sword" | "minecraft:diamond_sword" | "minecraft:golden_sword") => {
+            let durability = match id {
+                "minecraft:iron_sword" => 250,
+                "minecraft:golden_sword" => GOLD_TOOL_DURABILITY,
+                _ => 1561,
+            };
+            let converted =
+                migrate_equipment_components(&patch, durability, SWORD_LOOT_ENCHANTMENT_LIMITS)?;
+            reject_enchantment_conflict(&converted, SWORD_DAMAGE_FAMILY)?;
+            converted
+        }
         IRON_AXE | STONE_AXE | STONE_PICKAXE => migrate_trial_tool(&id, patch)?,
         FISHING_ROD
         | "minecraft:leather_boots"
         | "minecraft:leather_chestplate"
         | "minecraft:leather_helmet"
         | "minecraft:leather_leggings" => migrate_single_loot_enchantment(&id, &patch)?,
+        _ if armor_profile(&id).is_some() => migrate_loot_armor(&id, patch)?,
         _ if patch.is_empty() => Compound::new(),
         _ => return Err("item components need host data-fixing".into()),
     };
@@ -524,6 +707,92 @@ pub(super) fn portable_stack(item: &Tag) -> Result<Tag> {
         stack.insert("components".into(), Tag::Compound(converted));
     }
     Ok(Tag::Compound(stack))
+}
+
+// Exact 1.21.1/26.3 durability and built-in loot compatibility for the iron
+// and diamond End City armor and golden ruined portal armor. No generic gear patches.
+fn armor_profile(id: &str) -> Option<(i32, &'static [(&'static str, i32)])> {
+    Some(match id {
+        "minecraft:golden_helmet" => (77, HELMET_LOOT_EXTRAS),
+        "minecraft:golden_chestplate" => (112, &[]),
+        "minecraft:golden_leggings" => (105, &[]),
+        "minecraft:golden_boots" => (91, BOOT_LOOT_EXTRAS),
+        "minecraft:iron_helmet" => (165, HELMET_LOOT_EXTRAS),
+        "minecraft:diamond_helmet" => (363, HELMET_LOOT_EXTRAS),
+        "minecraft:iron_chestplate" => (240, &[]),
+        "minecraft:diamond_chestplate" => (528, &[]),
+        "minecraft:iron_leggings" => (225, &[]),
+        DIAMOND_LEGGINGS => (495, &[]),
+        "minecraft:iron_boots" => (195, BOOT_LOOT_EXTRAS),
+        "minecraft:diamond_boots" => (429, BOOT_LOOT_EXTRAS),
+        _ => return None,
+    })
+}
+
+fn migrate_loot_armor(id: &str, mut patch: Compound) -> Result<Compound> {
+    let (durability, extra) = armor_profile(id).ok_or("unsupported Java loot armor")?;
+    let limits: Vec<_> = ARMOR_LOOT_ENCHANTMENT_LIMITS
+        .iter()
+        .chain(extra)
+        .copied()
+        .collect();
+    let trim = patch.remove(&ARMOR_TRIM.into());
+    let mut converted = migrate_equipment_components(&patch, durability, &limits)?;
+    reject_enchantment_conflict(&converted, PROTECTION_FAMILY)?;
+    reject_enchantment_conflict(&converted, BOOT_MOVEMENT_FAMILY)?;
+    if let Some(trim) = trim {
+        let (trim, hidden) = migrate_armor_trim(trim)?;
+        converted.insert(ARMOR_TRIM.into(), trim);
+        if hidden {
+            // Here only the enchantments conversion can have produced a
+            // tooltip patch. Its ID comes before trim in the pinned DataFixer's
+            // two-entry Java HashSet order.
+            let display = if converted.contains_key(&TOOLTIP_DISPLAY.into()) {
+                tooltip_display(&[APPLIED_ENCHANTMENTS, ARMOR_TRIM])
+            } else {
+                tooltip_display(&[ARMOR_TRIM])
+            };
+            converted.insert(TOOLTIP_DISPLAY.into(), display);
+        }
+    }
+    Ok(converted)
+}
+
+fn migrate_armor_trim(mut trim: Tag) -> Result<(Tag, bool)> {
+    let Tag::Compound(fields) = &mut trim else {
+        return Err("unsupported Java armor trim".into());
+    };
+    let hidden = match fields.remove(&"show_in_tooltip".into()) {
+        None | Some(Tag::Byte(1)) => false,
+        Some(Tag::Byte(0)) => true,
+        _ => return Err("invalid Java armor trim tooltip flag".into()),
+    };
+    let is_named = |field: &str, ids: &[&str]| {
+        matches!(fields.get(&field.into()), Some(Tag::String(value))
+        if value.to_string().is_ok_and(|name| {
+            name.strip_prefix("minecraft:").is_some_and(|id| ids.contains(&id))
+        }))
+    };
+    if fields.len() != 2
+        || !is_named("material", TRIM_MATERIALS)
+        || !is_named("pattern", TRIM_PATTERNS)
+    {
+        return Err("unsupported Java armor trim fields or registry ID".into());
+    }
+    Ok((trim, hidden))
+}
+
+fn reject_enchantment_conflict(data: &Compound, family: &[&str]) -> Result<()> {
+    if let Some(Tag::Compound(levels)) = data.get(&APPLIED_ENCHANTMENTS.into())
+        && family
+            .iter()
+            .filter(|&&id| levels.contains_key(&id.into()))
+            .count()
+            > 1
+    {
+        return Err("equipment cannot combine mutually exclusive enchantments".into());
+    }
+    Ok(())
 }
 
 fn migrate_horn(patch: Compound) -> Result<Compound> {
@@ -553,7 +822,10 @@ fn migrate_standard_potion_contents(item: &str, patch: Compound) -> Result<Compo
         (item, potion.to_string().as_deref()),
         (
             POTION,
-            Ok("minecraft:water_breathing" | "minecraft:regeneration" | "minecraft:strength")
+            Ok("minecraft:water_breathing"
+                | "minecraft:regeneration"
+                | "minecraft:strong_regeneration"
+                | "minecraft:strength")
         ) | (TIPPED_ARROW, Ok("minecraft:poison" | "minecraft:slowness"))
     );
     if patch.len() != 1 || contents.len() != 1 || !supported {
@@ -682,7 +954,11 @@ fn migrate_trial_tool(id: &str, mut patch: Compound) -> Result<Compound> {
     Ok(converted)
 }
 
-fn migrate_pickaxe_components(patch: &Compound, durability: i32) -> Result<Compound> {
+fn migrate_equipment_components(
+    patch: &Compound,
+    durability: i32,
+    limits: &[(&str, i32)],
+) -> Result<Compound> {
     let mut converted = Compound::new();
     for (key, value) in patch {
         match key.to_string_lossy().as_str() {
@@ -692,14 +968,22 @@ fn migrate_pickaxe_components(patch: &Compound, durability: i32) -> Result<Compo
                 converted.insert(key.clone(), value.clone());
             }
             APPLIED_ENCHANTMENTS => {
-                converted.extend(migrate_enchantments(
-                    value,
-                    APPLIED_ENCHANTMENTS,
-                    PICKAXE_ENCHANTMENT_LIMITS,
-                )?);
+                converted.extend(migrate_enchantments(value, APPLIED_ENCHANTMENTS, limits)?);
             }
-            _ => return Err("unsupported Java pickaxe component".into()),
+            _ => return Err("unsupported Java equipment component".into()),
         }
+    }
+    Ok(converted)
+}
+
+fn migrate_bastion_crossbow(patch: &Compound) -> Result<Compound> {
+    // Loot crossbows can have wear and at most one random compatible
+    // enchantment. Charged projectile inventories remain unsupported.
+    let converted = migrate_equipment_components(patch, 465, CROSSBOW_LOOT_ENCHANTMENT_LIMITS)?;
+    if let Some(Tag::Compound(levels)) = converted.get(&APPLIED_ENCHANTMENTS.into())
+        && levels.len() != 1
+    {
+        return Err("Java bastion crossbow has more than one enchantment".into());
     }
     Ok(converted)
 }
@@ -731,26 +1015,27 @@ fn migrate_enchantments(source: &Tag, component: &str, limits: &[(&str, i32)]) -
         && levels.contains_key(&"minecraft:fortune".into())
         && levels.contains_key(&"minecraft:silk_touch".into())
     {
-        return Err("pickaxe cannot combine fortune and silk touch".into());
+        return Err("tool cannot combine fortune and silk touch".into());
     }
     let mut converted = Compound::from([(component.into(), Tag::Compound(levels.clone()))]);
     match source.get("show_in_tooltip") {
         None | Some(Tag::Byte(1)) => {}
         Some(Tag::Byte(0)) => {
-            converted.insert(
-                "minecraft:tooltip_display".into(),
-                Tag::compound([
-                    ("hide_tooltip", Tag::Byte(0)),
-                    (
-                        "hidden_components",
-                        Tag::List(vec![Tag::String(component.into())]),
-                    ),
-                ]),
-            );
+            converted.insert(TOOLTIP_DISPLAY.into(), tooltip_display(&[component]));
         }
         _ => return Err("invalid Java enchantment tooltip flag".into()),
     }
     Ok(converted)
+}
+
+fn tooltip_display(hidden: &[&str]) -> Tag {
+    Tag::compound([
+        ("hide_tooltip", Tag::Byte(0)),
+        (
+            "hidden_components",
+            Tag::List(hidden.iter().map(|&id| Tag::String(id.into())).collect()),
+        ),
+    ])
 }
 
 fn create_bundle(source: &Path, output: &Path, bytes: &[u8]) -> Result<()> {

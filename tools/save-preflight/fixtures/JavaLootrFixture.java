@@ -23,6 +23,7 @@ import net.minecraft.class_2561;
 import net.minecraft.class_2595;
 import net.minecraft.class_2741;
 import net.minecraft.class_2960;
+import net.minecraft.class_3218;
 import net.minecraft.class_4516;
 import net.minecraft.class_5321;
 import net.minecraft.class_6302;
@@ -30,6 +31,7 @@ import net.minecraft.class_7430;
 import net.minecraft.class_7445;
 import net.minecraft.class_7924;
 import net.minecraft.class_7923;
+import net.minecraft.class_8053;
 import net.minecraft.class_8934;
 import net.minecraft.class_9298;
 import net.minecraft.class_9304;
@@ -39,12 +41,25 @@ import noobanidus.mods.lootr.common.api.data.NewTickingData;
 import noobanidus.mods.lootr.common.api.data.blockentity.ILootrBlockEntity;
 import noobanidus.mods.lootr.common.api.registry.LootrRegistry;
 import noobanidus.mods.lootr.common.entity.LootrChestMinecartEntity;
+import noobanidus.mods.lootr.common.command.CommandLootr;
 
 /**
  * Compiled against Fabric's 1.21.1 intermediary names, so no Gradle workspace
  * or developer mapping build is required. Writes a disposable GameTest world.
  */
 public final class JavaLootrFixture implements FabricGameTest {
+    private static void armorTrim(class_3218 world, class_1799 stack, String material,
+                                  String pattern, boolean visible) {
+        var registries = world.method_30349();
+        var materials = registries.method_46762(class_7924.field_42083);
+        var patterns = registries.method_46762(class_7924.field_42082);
+        var materialEntry = materials.method_46747(class_5321.method_29179(class_7924.field_42083,
+            class_2960.method_60654("minecraft:" + material)));
+        var patternEntry = patterns.method_46747(class_5321.method_29179(class_7924.field_42082,
+            class_2960.method_60654("minecraft:" + pattern)));
+        stack.method_57379(class_9334.field_49607, new class_8053(materialEntry, patternEntry, visible));
+    }
+
     @class_6302(method_35936 = FabricGameTest.EMPTY_STRUCTURE)
     public void claims(class_4516 test) {
         var pos = new class_2338(1, 2, 1);
@@ -92,6 +107,20 @@ public final class JavaLootrFixture implements FabricGameTest {
         var table = System.getProperty("lootr.fixture.table", "simple_dungeon");
         var extras = switch (table) {
             case "simple_dungeon" -> new String[0];
+            case "ancient_city" -> new String[]{"amethyst_shard", "candle", "disc_fragment_5",
+                "echo_shard", "lead", "sculk", "sculk_catalyst", "sculk_sensor",
+                "silence_armor_trim_smithing_template", "soul_torch", "ward_armor_trim_smithing_template",
+                "potion", "diamond_hoe", "diamond_leggings"};
+            case "ruined_portal" -> new String[]{"golden_sword", "golden_axe", "golden_hoe",
+                "golden_shovel", "golden_pickaxe", "golden_boots", "golden_chestplate",
+                "golden_helmet", "golden_leggings", "bell", "fire_charge", "flint",
+                "glistering_melon_slice", "gold_block", "golden_carrot", "iron_nugget",
+                "light_weighted_pressure_plate"};
+            case "end_city_treasure" -> new String[]{"diamond_sword", "diamond_helmet",
+                "diamond_chestplate", "diamond_leggings", "diamond_boots", "diamond_shovel",
+                "iron_sword", "iron_helmet", "iron_chestplate", "iron_leggings", "iron_boots",
+                "iron_shovel", "spire_armor_trim_smithing_template", "diamond_horse_armor",
+                "iron_horse_armor", "golden_horse_armor", "beetroot_seeds"};
             case "abandoned_mineshaft" -> new String[]{"activator_rail", "detector_rail",
                 "glow_berries", "iron_pickaxe", "lapis_lazuli", "powered_rail", "rail", "torch"};
             case "desert_pyramid" -> new String[]{"dune_armor_trim_smithing_template", "sand", "spider_eye"};
@@ -99,6 +128,9 @@ public final class JavaLootrFixture implements FabricGameTest {
                 "iron_sword", "leather_chestplate", "potion", "prismarine_crystals", "tnt"};
             case "nether_bridge" -> new String[]{"flint_and_steel", "golden_chestplate", "golden_sword",
                 "nether_wart", "rib_armor_trim_smithing_template"};
+            case "bastion_other" -> new String[]{"crossbow", "ancient_debris", "netherite_scrap",
+                "spectral_arrow", "piglin_banner_pattern", "music_disc_pigstep", "gilded_blackstone",
+                "crying_obsidian", "magma_cream", "iron_block", "bone_block", "chain", "cooked_porkchop"};
             case "stronghold_library" -> new String[]{"book", "paper", "map", "compass",
                 "eye_armor_trim_smithing_template"};
             case "stronghold_corridor" -> new String[]{"ender_pearl", "eye_armor_trim_smithing_template"};
@@ -110,6 +142,8 @@ public final class JavaLootrFixture implements FabricGameTest {
                 "torch", "potion", "potion", "stone_pickaxe", "milk_bucket"};
             case "pillager_outpost" -> new String[]{"arrow", "crossbow", "dark_oak_log", "experience_bottle",
                 "goat_horn", "sentry_armor_trim_smithing_template", "tripwire_hook"};
+            case "shipwreck_map" -> new String[]{"compass", "map", "clock", "paper",
+                "feather", "book", "coast_armor_trim_smithing_template"};
             case "shipwreck_supply" -> new String[]{"bamboo", "carrot", "coast_armor_trim_smithing_template",
                 "moss_block", "paper", "poisonous_potato", "potato", "pumpkin", "suspicious_stew",
                 "leather_helmet", "leather_chestplate", "leather_leggings", "leather_boots"};
@@ -164,7 +198,12 @@ public final class JavaLootrFixture implements FabricGameTest {
             inventory.method_5447(8, new class_1799(class_1802.field_8550, 16));
             var book = new class_1799(class_1802.field_8598);
             var enchantments = new class_9304.class_9305(class_9304.field_49385);
-            enchantments.method_57547(efficiency, 3);
+            var bookEnchant = table.equals("ancient_city")
+                ? world.method_30349().method_46762(class_7924.field_41265)
+                    .method_46747(class_5321.method_29179(class_7924.field_41265,
+                        class_2960.method_60654("minecraft:swift_sneak")))
+                : efficiency;
+            enchantments.method_57547(bookEnchant, 3);
             class_1890.method_57530(book, enchantments.method_57549().method_58449(false));
             inventory.method_5447(9, book);
             var treasureMap = Boolean.getBoolean("lootr.fixture.treasure_map");
@@ -195,7 +234,12 @@ public final class JavaLootrFixture implements FabricGameTest {
                          "stone_axe", "golden_helmet", "fishing_rod", "iron_boots",
                          "iron_chestplate", "iron_helmet", "iron_leggings", "crossbow", "goat_horn",
                          "flint_and_steel", "golden_chestplate", "golden_sword", "iron_axe",
-                         "stone_pickaxe", "milk_bucket" -> 1;
+                         "stone_pickaxe", "milk_bucket", "diamond_sword", "diamond_helmet",
+                         "diamond_chestplate", "diamond_leggings", "diamond_boots",
+                         "diamond_shovel", "iron_shovel", "iron_horse_armor", "diamond_horse_armor",
+                         "golden_horse_armor", "golden_axe", "golden_hoe", "golden_shovel",
+                         "golden_pickaxe", "golden_boots", "golden_leggings", "piglin_banner_pattern",
+                         "music_disc_pigstep" -> 1;
                     case "tipped_arrow" -> 8;
                     case "ender_pearl", "bamboo_hanging_sign" -> 16;
                     default -> 64;
@@ -203,6 +247,23 @@ public final class JavaLootrFixture implements FabricGameTest {
                 var sample = extras[i].equals("potion")
                     ? class_1844.method_57400(item, class_1847.field_8994)
                     : new class_1799(item, count);
+                if (table.equals("bastion_other")) {
+                    if (sample.method_7914() != count) {
+                        throw new IllegalStateException("unexpected Bastion stack limit for " + id);
+                    }
+                    if (extras[i].equals("crossbow")) {
+                        if (sample.method_7936() != 465) {
+                            throw new IllegalStateException("unexpected Bastion crossbow durability");
+                        }
+                        sample.method_7974(173);
+                        var registry = world.method_30349().method_46762(class_7924.field_41265);
+                        var piercing = registry.method_46747(class_5321.method_29179(
+                            class_7924.field_41265, class_2960.method_60654("minecraft:piercing")));
+                        var applied = new class_9304.class_9305(class_9304.field_49385);
+                        applied.method_57547(piercing, 4);
+                        class_1890.method_57530(sample, applied.method_57549().method_58449(false));
+                    }
+                }
                 if (table.equals("trial_chambers/supply")) {
                     if (extras[i].equals("tipped_arrow") || extras[i].equals("potion")) {
                         var potion = switch (i) {
@@ -218,7 +279,105 @@ public final class JavaLootrFixture implements FabricGameTest {
                         sample.method_7974(77);
                     }
                 }
-                var stackCap = extras[i].equals("tipped_arrow") ? 64 : count;
+                if (table.equals("ancient_city")) {
+                    count = switch (extras[i]) {
+                        case "amethyst_shard", "soul_torch" -> 15;
+                        case "candle" -> 4;
+                        case "disc_fragment_5", "echo_shard", "sculk_sensor" -> 3;
+                        case "sculk_catalyst" -> 2;
+                        case "sculk" -> 10;
+                        default -> 1;
+                    };
+                    sample = extras[i].equals("potion")
+                        ? class_1844.method_57400(item, class_1847.field_8992) // Strong Regeneration
+                        : new class_1799(item, count);
+                }
+                boolean ancientEquipment = table.equals("ancient_city")
+                    && (extras[i].equals("diamond_hoe") || extras[i].equals("diamond_leggings"));
+                if (ancientEquipment) {
+                    boolean hoe = extras[i].equals("diamond_hoe");
+                    if (sample.method_7936() != (hoe ? 1561 : 495)) {
+                        throw new IllegalStateException("unexpected Ancient City equipment durability");
+                    }
+                    if (hoe) sample.method_7974(241);
+                    var registry = world.method_30349().method_46762(class_7924.field_41265);
+                    var first = registry.method_46747(class_5321.method_29179(class_7924.field_41265,
+                        class_2960.method_60654(hoe ? "minecraft:efficiency" : "minecraft:protection")));
+                    var second = registry.method_46747(class_5321.method_29179(class_7924.field_41265,
+                        class_2960.method_60654(hoe ? "minecraft:fortune" : "minecraft:unbreaking")));
+                    var applied = new class_9304.class_9305(class_9304.field_49385);
+                    applied.method_57547(first, hoe ? 5 : 4);
+                    applied.method_57547(second, 3);
+                    class_1890.method_57530(sample, applied.method_57549().method_58449(!hoe));
+                }
+                if (table.equals("end_city_treasure") && i < 12) {
+                    var durability = switch (extras[i]) {
+                        case "diamond_sword", "diamond_shovel" -> 1561;
+                        case "diamond_helmet" -> 363;
+                        case "diamond_chestplate" -> 528;
+                        case "diamond_leggings" -> 495;
+                        case "diamond_boots" -> 429;
+                        case "iron_sword", "iron_shovel" -> 250;
+                        case "iron_helmet" -> 165;
+                        case "iron_chestplate" -> 240;
+                        case "iron_leggings" -> 225;
+                        case "iron_boots" -> 195;
+                        default -> throw new IllegalStateException("unexpected End City equipment");
+                    };
+                    if (sample.method_7936() != durability) {
+                        throw new IllegalStateException("unexpected End City durability for " + id);
+                    }
+                    sample.method_7974(durability - 11);
+                    var group = i % 6;
+                    var names = new String[][]{
+                        {"sharpness", "looting"}, {"aqua_affinity", "respiration"},
+                        {"protection", "unbreaking"}, {"fire_protection", "mending"},
+                        {"feather_falling", "depth_strider"}, {"efficiency", "silk_touch"}
+                    };
+                    var levels = new int[][]{{4, 3}, {1, 3}, {4, 3}, {3, 1}, {4, 3}, {5, 1}};
+                    var registry = world.method_30349().method_46762(class_7924.field_41265);
+                    var applied = new class_9304.class_9305(class_9304.field_49385);
+                    for (int enchant = 0; enchant < 2; enchant++) {
+                        var entry = registry.method_46747(class_5321.method_29179(class_7924.field_41265,
+                            class_2960.method_60654("minecraft:" + names[group][enchant])));
+                        applied.method_57547(entry, levels[group][enchant]);
+                    }
+                    class_1890.method_57530(sample, applied.method_57549().method_58449(i >= 6));
+                    if (Boolean.getBoolean("lootr.fixture.armor_trims")) {
+                        switch (i) {
+                            case 1 -> armorTrim(world, sample, "quartz", "spire", true);
+                            case 2 -> armorTrim(world, sample, "diamond", "ward", false);
+                            case 7 -> armorTrim(world, sample, "gold", "coast", false);
+                            case 8 -> armorTrim(world, sample, "emerald", "silence", true);
+                        }
+                    }
+                }
+                if (table.equals("ruined_portal") && i < 9) {
+                    var durability = new int[]{32, 32, 32, 32, 32, 91, 112, 77, 105}[i];
+                    if (sample.method_7936() != durability) {
+                        throw new IllegalStateException("unexpected ruined portal durability for " + id);
+                    }
+                    sample.method_7974(durability - 3);
+                    var names = new String[][]{
+                        {"sharpness", "looting"}, {"smite", "efficiency"}, {"efficiency", "fortune"},
+                        {"efficiency", "silk_touch"}, {"mending", "unbreaking"},
+                        {"feather_falling", "frost_walker"}, {"protection", "thorns"},
+                        {"aqua_affinity", "respiration"}, {"fire_protection", "mending"}
+                    };
+                    var levels = new int[][]{
+                        {4, 3}, {5, 4}, {5, 3}, {5, 1}, {1, 3}, {4, 2}, {4, 3}, {1, 3}, {3, 1}
+                    };
+                    var registry = world.method_30349().method_46762(class_7924.field_41265);
+                    var applied = new class_9304.class_9305(class_9304.field_49385);
+                    for (int enchant = 0; enchant < 2; enchant++) {
+                        var entry = registry.method_46747(class_5321.method_29179(class_7924.field_41265,
+                            class_2960.method_60654("minecraft:" + names[i][enchant])));
+                        applied.method_57547(entry, levels[i][enchant]);
+                    }
+                    class_1890.method_57530(sample, applied.method_57549().method_58449(i % 2 != 0));
+                }
+                var stackCap = (table.equals("ancient_city") && !extras[i].equals("potion") && !ancientEquipment)
+                    || extras[i].equals("tipped_arrow") ? 64 : count;
                 if (sample.method_7960() || sample.method_7914() != stackCap
                     || sample.method_7947() != count) {
                     throw new IllegalStateException("unexpected source item or stack cap: " + id);
@@ -319,6 +478,28 @@ public final class JavaLootrFixture implements FabricGameTest {
         }
         var ordinary = (class_2595)world.method_8321(neighbor);
         ordinary.method_5447(3, new class_1799(class_1802.field_8620, 2));
+        if (Boolean.getBoolean("lootr.fixture.reference_inventory")) {
+            // Use the real custom-chest implementation on stocked vanilla
+            // storage. Keep the table-backed holder beside it as a control.
+            if (!CommandLootr.convertToCustom(neighbor, world, System.out::println,
+                    world.method_30349())) {
+                throw new IllegalStateException("Java custom-chest did not convert fixture");
+            }
+            var reference = (ILootrBlockEntity)world.method_8321(neighbor);
+            if (!reference.isInfoReferenceInventory()
+                || reference.getInfoReferenceInventory().get(3).method_7947() != 2
+                || reference.getInfoUUID().equals(holder.getInfoUUID())) {
+                throw new IllegalStateException("Java custom-chest did not preserve the reference");
+            }
+            LootrAPI.getData(reference).markChanged();
+            // Exercise one spent owner's Java claim without changing the
+            // source template. Refusing must not depend on every claim being absent.
+            var claim = LootrAPI.getData(reference).createInventory(reference, emptyOwner,
+                (container, player, inventory) ->
+                    inventory.method_5447(3, new class_1799(class_1802.field_8620, 2)));
+            claim.method_5434(3, 2);
+        }
+
         if (Boolean.getBoolean("lootr.fixture.timers")) {
             // Write the real upstream bucket format against the Overworld clock.
             // A zero delay is a due record, not the -1 cleared-timer marker.

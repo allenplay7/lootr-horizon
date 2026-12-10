@@ -35,8 +35,11 @@ def run(cli, wasm=False):
             with zipfile.ZipFile(archive) as package:
                 for required in (
                     "src/lib.rs",
+                    "src/loot_adapter.rs",
                     "src/packets.rs",
                     "src/rollback.rs",
+                    "src/stocked_swap.rs",
+                    "src/view_only.rs",
                     "data/lootr_storage_probe/horizon/block/sync_control.json",
                 ):
                     if package.read(required) != (stage / required).read_bytes():

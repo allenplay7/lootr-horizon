@@ -141,6 +141,7 @@ name = "lootr-storage-probe"
 version = "0.1.0"
 dependencies = [
  "horizon-mod-api",
+ "serde_json",
 ]
 
 [[package]]

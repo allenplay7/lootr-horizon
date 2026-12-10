@@ -164,12 +164,13 @@ A goat horn may be plain or carry exactly one explicit built-in instrument
 reference. All eight vanilla 1.21.1 horn IDs are also present in 26.3.
 The tool preserves the reference instead of substituting the default
 Ponder. It refuses inline instruments, custom references, component
-removals, and other unsupported components. An uncharged crossbow may
-carry damage below 465 and one compatible built-in Bastion loot
-enchantment. Its enchantment level and tooltip visibility are preserved.
-Charged projectiles, multiple or unsupported enchantments, and other
-components outside the verified profiles refuse the export. Horns and
-crossbows must have a count of one.
+removals, and other unsupported components. A crossbow may carry damage
+below 465 and one compatible built-in Bastion loot enchantment. Its level
+and tooltip visibility are preserved. The loaded variant accepts only
+one plain arrow without Multishot. Other projectiles, more than one
+projectile, nested components, multiple or unsupported enchantments,
+and other unverified patches refuse the export. Horns and crossbows must
+have a count of one.
 
 Inert staging still refuses filled maps because it does not bind world data.
 The region overlay described below supports one map per stack. A plain
@@ -756,6 +757,18 @@ should have exactly one worn crossbow with the original enchantment and
 tooltip, 64 iron chains, and the other saved stacks without duplication.
 The spent owner should receive nothing, and the signed seed and neighboring
 ordinary chest should remain unchanged.
+
+#### Check a loaded crossbow
+
+Add `--fixture-loaded-crossbow` to the Bastion command and choose a new
+export directory. Java Lootr saves the same crossbow with a single loaded
+plain arrow. Verify that only the stocked player receives it, the arrow
+stays loaded through a full stop and restart, and the spent claim pays
+nothing. On the disposable host, select the withdrawn crossbow and aim
+at a clear backstop. One Survival shot must create exactly one arrow
+entity, raise damage from 173 to 174, and remove the loaded ammunition.
+After saving and restarting, the crossbow must still be discharged and
+neither claim can provide a replacement stack.
 
 ### Generate a Nether or End fixture
 

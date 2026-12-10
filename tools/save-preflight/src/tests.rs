@@ -2804,7 +2804,7 @@ fn bastion_crossbow_pair(enchantment: &str, level: i32, damage: i32, hidden: boo
 }
 
 #[test]
-fn bastion_saves_preserve_chain_rename_and_only_uncharged_vanilla_crossbows() {
+fn bastion_saves_preserve_chain_rename_and_vanilla_crossbow_wear() {
     for &(id, count) in BASTION_SAMPLE {
         let dest = if id == "minecraft:chain" {
             "minecraft:iron_chain"
@@ -2859,6 +2859,71 @@ fn bastion_saves_preserve_chain_rename_and_only_uncharged_vanilla_crossbows() {
         Tag::compound([("minecraft:damage", Tag::Int(1))]),
     );
     assert!(stage::portable_stack(&chain).is_err());
+}
+
+fn with_projectiles(mut crossbow: Tag, value: Tag) -> Tag {
+    let Tag::Compound(fields) = &mut crossbow else {
+        unreachable!()
+    };
+    let parts = fields
+        .entry("components".into())
+        .or_insert_with(|| Tag::Compound(Compound::new()));
+    let Tag::Compound(parts) = parts else {
+        unreachable!()
+    };
+    parts.insert("minecraft:charged_projectiles".into(), value);
+    crossbow
+}
+
+#[test]
+fn a_loaded_crossbow_keeps_exactly_one_plain_arrow_without_multishot() {
+    let (java, horizon) = bastion_crossbow_pair("minecraft:piercing", 4, 173, true);
+    let one = plain_stack("minecraft:arrow", 1);
+    for arrow in [
+        one.clone(),
+        Tag::compound([("id", text("minecraft:arrow"))]),
+    ] {
+        let projectiles = Tag::List(vec![arrow]);
+        assert_eq!(
+            stage::portable_stack(&with_projectiles(java.clone(), projectiles.clone())),
+            Ok(with_projectiles(horizon.clone(), projectiles))
+        );
+    }
+    for projectiles in [
+        Tag::List(vec![]),
+        Tag::List(vec![one.clone(), one.clone()]),
+        Tag::List(vec![plain_stack("minecraft:arrow", 2)]),
+        Tag::List(vec![plain_stack("minecraft:arrow", 0)]),
+        Tag::List(vec![plain_stack("minecraft:spectral_arrow", 1)]),
+        Tag::List(vec![plain_stack("minecraft:tipped_arrow", 1)]),
+        Tag::List(vec![plain_stack("minecraft:firework_rocket", 1)]),
+        Tag::List(vec![Tag::compound([
+            ("id", text("minecraft:arrow")),
+            ("count", Tag::Byte(1)),
+        ])]),
+        Tag::List(vec![Tag::compound([
+            ("id", text("minecraft:arrow")),
+            ("Slot", Tag::Byte(0)),
+        ])]),
+        Tag::List(vec![Tag::compound([
+            ("id", text("minecraft:arrow")),
+            ("components", Tag::Compound(Compound::new())),
+        ])]),
+        Tag::compound([("id", text("minecraft:arrow"))]),
+    ] {
+        assert!(stage::portable_stack(&with_projectiles(java.clone(), projectiles)).is_err());
+    }
+    let (multishot, _) = bastion_crossbow_pair("minecraft:multishot", 1, 173, false);
+    assert!(
+        stage::portable_stack(&with_projectiles(multishot, Tag::List(vec![one.clone()]))).is_err()
+    );
+    assert!(
+        stage::portable_stack(&with_projectiles(
+            plain_stack("minecraft:iron_sword", 1),
+            Tag::List(vec![one])
+        ))
+        .is_err()
+    );
 }
 
 const END_CITY_SAMPLE: &[(&str, i32)] = &[
@@ -4110,7 +4175,7 @@ fn outpost_items_keep_vanilla_horn_instruments_and_refuse_unsafe_patches() {
             "components",
             Tag::compound([(
                 "minecraft:charged_projectiles",
-                Tag::List(vec![plain_stack("minecraft:arrow", 1)]),
+                Tag::List(vec![plain_stack("minecraft:tipped_arrow", 1)]),
             )]),
         ),
     ]);
@@ -4317,6 +4382,22 @@ fn pinned_offline_datafix_checks_portable_item_shapes() {
         samples.insert(
             label.into(),
             bastion_crossbow_pair(enchantment, level, damage, hidden).0,
+        );
+    }
+    let loaded = bastion_crossbow_pair("minecraft:piercing", 4, 173, true).0;
+    for (label, arrow) in [
+        (
+            "loaded_arrow_explicit_count",
+            plain_stack("minecraft:arrow", 1),
+        ),
+        (
+            "loaded_arrow_implicit_count",
+            Tag::compound([("id", text("minecraft:arrow"))]),
+        ),
+    ] {
+        samples.insert(
+            label.into(),
+            with_projectiles(loaded.clone(), Tag::List(vec![arrow])),
         );
     }
     samples.insert(
@@ -5488,10 +5569,12 @@ fn upstream_java_gametest_then_lootr_overlay() {
             patch.insert("minecraft:damage".into(), Tag::Int(damage));
             assert_eq!(stack, &expected, "saved trial corridor tool at slot {slot}");
         } else if table == "minecraft:chests/bastion_other" && id == "minecraft:crossbow" {
-            assert_eq!(
-                stack,
-                &bastion_crossbow_pair("minecraft:piercing", 4, 173, true).1
-            );
+            let mut expected = bastion_crossbow_pair("minecraft:piercing", 4, 173, true).1;
+            if std::env::var("LOOTR_FIXTURE_LOADED_CROSSBOW").as_deref() == Ok("yes") {
+                expected =
+                    with_projectiles(expected, Tag::List(vec![plain_stack("minecraft:arrow", 1)]));
+            }
+            assert_eq!(stack, &expected);
         } else if table == "minecraft:chests/bastion_other" && id == "minecraft:chain" {
             assert_eq!(stack, &plain_stack("minecraft:iron_chain", count));
         } else if table == "minecraft:chests/ruined_portal"

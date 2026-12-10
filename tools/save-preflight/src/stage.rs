@@ -183,6 +183,7 @@ const STONE_AXE: &str = "minecraft:stone_axe";
 const STONE_PICKAXE: &str = "minecraft:stone_pickaxe";
 const FISHING_ROD: &str = "minecraft:fishing_rod";
 const CROSSBOW: &str = "minecraft:crossbow";
+const CHARGED_PROJECTILES: &str = "minecraft:charged_projectiles";
 const JAVA_CHAIN: &str = "minecraft:chain";
 const GOAT_HORN: &str = "minecraft:goat_horn";
 const INSTRUMENT: &str = "minecraft:instrument";
@@ -640,7 +641,7 @@ pub(super) fn portable_stack(item: &Tag) -> Result<Tag> {
             patch
         }
         GOAT_HORN => migrate_horn(patch)?,
-        CROSSBOW => migrate_bastion_crossbow(&patch)?,
+        CROSSBOW => migrate_crossbow(patch)?,
         JAVA_CHAIN if patch.is_empty() => {
             // The pinned DataFixer renames vanilla chain at data version 4541.
             stack.insert("id".into(), Tag::String("minecraft:iron_chain".into()));
@@ -976,14 +977,38 @@ fn migrate_equipment_components(
     Ok(converted)
 }
 
-fn migrate_bastion_crossbow(patch: &Compound) -> Result<Compound> {
-    // Loot crossbows can have wear and at most one random compatible
-    // enchantment. Charged projectile inventories remain unsupported.
-    let converted = migrate_equipment_components(patch, 465, CROSSBOW_LOOT_ENCHANTMENT_LIMITS)?;
+fn migrate_crossbow(mut patch: Compound) -> Result<Compound> {
+    let projectiles = patch.remove(&CHARGED_PROJECTILES.into());
+    let mut converted =
+        migrate_equipment_components(&patch, 465, CROSSBOW_LOOT_ENCHANTMENT_LIMITS)?;
     if let Some(Tag::Compound(levels)) = converted.get(&APPLIED_ENCHANTMENTS.into())
         && levels.len() != 1
     {
-        return Err("Java bastion crossbow has more than one enchantment".into());
+        return Err("Java crossbow has more than one supported loot enchantment".into());
+    }
+    if let Some(projectiles) = projectiles {
+        let valid_arrow = match &projectiles {
+            Tag::List(list) => match list.as_slice() {
+                [arrow @ Tag::Compound(fields)] => {
+                    string(arrow, "id").is_ok_and(|id| id == "minecraft:arrow")
+                        && matches!(arrow.get("count"), None | Some(Tag::Int(1)))
+                        && fields
+                            .keys()
+                            .all(|key| matches!(key.to_string_lossy().as_str(), "id" | "count"))
+                }
+                _ => false,
+            },
+            _ => false,
+        };
+        if !valid_arrow
+            || converted
+                .get(&APPLIED_ENCHANTMENTS.into())
+                .and_then(|levels| levels.get("minecraft:multishot"))
+                .is_some()
+        {
+            return Err("Java crossbow must carry exactly one plain arrow and no Multishot".into());
+        }
+        converted.insert(CHARGED_PROJECTILES.into(), projectiles);
     }
     Ok(converted)
 }

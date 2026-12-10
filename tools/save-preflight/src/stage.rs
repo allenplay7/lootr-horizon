@@ -183,6 +183,8 @@ const STONE_AXE: &str = "minecraft:stone_axe";
 const STONE_PICKAXE: &str = "minecraft:stone_pickaxe";
 const FISHING_ROD: &str = "minecraft:fishing_rod";
 const CROSSBOW: &str = "minecraft:crossbow";
+const COMPASS: &str = "minecraft:compass";
+const LODESTONE_TRACKER: &str = "minecraft:lodestone_tracker";
 const CHARGED_PROJECTILES: &str = "minecraft:charged_projectiles";
 const INTANGIBLE_PROJECTILE: &str = "minecraft:intangible_projectile";
 const JAVA_CHAIN: &str = "minecraft:chain";
@@ -643,6 +645,7 @@ pub(super) fn portable_stack(item: &Tag) -> Result<Tag> {
         }
         GOAT_HORN => migrate_horn(patch)?,
         CROSSBOW => migrate_crossbow(patch)?,
+        COMPASS => migrate_compass(patch, count)?,
         JAVA_CHAIN if patch.is_empty() => {
             // The pinned DataFixer renames vanilla chain at data version 4541.
             stack.insert("id".into(), Tag::String("minecraft:iron_chain".into()));
@@ -758,6 +761,35 @@ fn migrate_loot_armor(id: &str, mut patch: Compound) -> Result<Compound> {
         }
     }
     Ok(converted)
+}
+
+fn migrate_compass(patch: Compound, count: i32) -> Result<Compound> {
+    if patch.is_empty() {
+        return Ok(patch);
+    }
+    let unsupported = "unsupported Java lodestone compass tracker";
+    let Some(tracker @ Tag::Compound(fields)) = patch.get(&LODESTONE_TRACKER.into()) else {
+        return Err(unsupported.into());
+    };
+    let Some(target @ Tag::Compound(target_fields)) = tracker.get("target") else {
+        return Err(unsupported.into());
+    };
+    if count != 1
+        || patch.len() != 1
+        || fields
+            .keys()
+            .any(|key| !matches!(key.to_string_lossy().as_str(), "target" | "tracked"))
+        || !matches!(tracker.get("tracked"), None | Some(Tag::Byte(1)))
+        || target_fields.len() != 2
+        || !matches!(
+            string(target, "dimension").as_deref(),
+            Ok("minecraft:overworld" | "minecraft:the_nether" | "minecraft:the_end")
+        )
+        || !matches!(target.get("pos"), Some(Tag::IntArray(pos)) if pos.len() == 3)
+    {
+        return Err(unsupported.into());
+    }
+    Ok(patch)
 }
 
 fn migrate_armor_trim(mut trim: Tag) -> Result<(Tag, bool)> {

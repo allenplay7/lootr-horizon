@@ -3545,6 +3545,80 @@ fn stronghold_supplies_preserve_plain_stacks_without_guessing_map_or_compass_dat
     }
 }
 
+fn bound_compass(dimension: &str, pos: [i32; 3], tracked: Option<Tag>) -> Tag {
+    let mut fields = Compound::from([(
+        "target".into(),
+        Tag::compound([
+            ("dimension", text(dimension)),
+            ("pos", Tag::IntArray(pos.to_vec())),
+        ]),
+    )]);
+    if let Some(flag) = tracked {
+        fields.insert("tracked".into(), flag);
+    }
+    compass_with_tracker(Tag::Compound(fields), 1)
+}
+
+fn compass_with_tracker(tracker: Tag, count: i32) -> Tag {
+    Tag::compound([
+        ("id", text("minecraft:compass")),
+        ("count", Tag::Int(count)),
+        (
+            "components",
+            Tag::compound([("minecraft:lodestone_tracker", tracker)]),
+        ),
+    ])
+}
+
+#[test]
+fn lodestone_compass_keeps_only_one_canonical_tracked_vanilla_target() {
+    for dim in [
+        "minecraft:overworld",
+        "minecraft:the_nether",
+        "minecraft:the_end",
+    ] {
+        for tracked in [None, Some(Tag::Byte(1))] {
+            let item = bound_compass(dim, [-273, 82, 291], tracked);
+            assert_eq!(stage::portable_stack(&item), Ok(item));
+        }
+    }
+    assert!(stage::portable_stack(&bound_compass("custom:moon", [0, 80, 0], None)).is_err());
+    for bad_flag in [Tag::Byte(0), Tag::Byte(2), Tag::Int(1)] {
+        assert!(
+            stage::portable_stack(&bound_compass(
+                "minecraft:overworld",
+                [0, 80, 0],
+                Some(bad_flag)
+            ))
+            .is_err()
+        );
+    }
+    let target = |pos| Tag::compound([("dimension", text("minecraft:overworld")), ("pos", pos)]);
+    for invalid in [
+        Tag::Compound(Compound::new()),
+        Tag::compound([("target", text("minecraft:overworld"))]),
+        Tag::compound([("target", target(Tag::IntArray(vec![1, 2])))]),
+        Tag::compound([("target", target(Tag::List(vec![Tag::Int(1); 3])))]),
+        Tag::compound([("target", target(Tag::IntArray(vec![1, 2, 3, 4])))]),
+        Tag::compound([
+            ("target", target(Tag::IntArray(vec![1, 2, 3]))),
+            ("extra", Tag::Byte(1)),
+        ]),
+    ] {
+        assert!(stage::portable_stack(&compass_with_tracker(invalid, 1)).is_err());
+    }
+    let valid = Tag::compound([("target", target(Tag::IntArray(vec![1, 2, 3])))]);
+    assert!(stage::portable_stack(&compass_with_tracker(valid.clone(), 2)).is_err());
+    let mut extra = compass_with_tracker(valid, 1);
+    let Some(Tag::Compound(patch)) = extra.get_mut("components") else {
+        unreachable!()
+    };
+    patch.insert(
+        "minecraft:custom_data".into(),
+        Tag::Compound(Compound::new()),
+    );
+    assert!(stage::portable_stack(&extra).is_err());
+}
 #[test]
 fn fortress_loot_keeps_vanilla_counts_and_refuses_unverified_gear_components() {
     for &(id, max) in FORTRESS_SAMPLE {
@@ -4502,6 +4576,19 @@ fn pinned_offline_datafix_checks_portable_item_shapes() {
             with_projectiles(loaded.clone(), Tag::List(vec![arrow])),
         );
     }
+    for (label, dimension, tracked) in [
+        ("bound_compass_default", "minecraft:overworld", None),
+        (
+            "bound_compass_explicit",
+            "minecraft:the_nether",
+            Some(Tag::Byte(1)),
+        ),
+    ] {
+        samples.insert(
+            label.into(),
+            bound_compass(dimension, [-273, 82, 291], tracked),
+        );
+    }
     samples.insert(
         "plain_filled_map".into(),
         stage::portable_stack(&plain_map(17)).unwrap(),
@@ -5042,6 +5129,11 @@ fn upstream_java_gametest_then_lootr_overlay() {
     let neighbor = [pos[0] + dx, pos[1], pos[2]];
     let dimension = std::env::var("LOOTR_FIXTURE_DIMENSION").unwrap();
     let dimension = dimension.as_str();
+    let lodestone = (std::env::var("LOOTR_FIXTURE_LODESTONE_COMPASS").as_deref() == Ok("yes"))
+        .then(|| {
+            let [x, y, z] = pos;
+            [x + if x.rem_euclid(16) > 10 { -5 } else { 5 }, y, z]
+        });
     let expected_region = match dimension {
         "minecraft:overworld" => "region",
         "minecraft:the_nether" => "DIM-1/region",
@@ -5465,6 +5557,10 @@ fn upstream_java_gametest_then_lootr_overlay() {
     let patched = read(&output);
     let state_before = block_state::at(&original, pos).unwrap();
     let state_after = block_state::at(&patched, pos).unwrap();
+    if let Some(target) = lodestone {
+        let stone = block_state::at(&patched, target).unwrap();
+        assert_eq!(string(stone, "id").unwrap(), "minecraft:lodestone");
+    }
     assert_eq!(string(state_after, "id").unwrap(), kind);
     let properties = state_after.get("properties").unwrap();
     assert_eq!(string(properties, "facing").unwrap(), facing);
@@ -5599,7 +5695,11 @@ fn upstream_java_gametest_then_lootr_overlay() {
     for (offset, &(id, count)) in extra_stacks.iter().enumerate() {
         let slot = (10 + offset).to_string();
         let stack = items.get(&slot.as_str().into()).unwrap();
-        if id == "minecraft:iron_pickaxe" {
+        if id == "minecraft:compass"
+            && let Some(target) = lodestone
+        {
+            assert_eq!(stack, &bound_compass(dimension, target, None));
+        } else if id == "minecraft:iron_pickaxe" {
             let mut without_name = stack.clone();
             let Some(Tag::Compound(components)) = without_name.get_mut("components") else {
                 panic!("missing iron pickaxe components");

@@ -184,6 +184,8 @@ const STONE_PICKAXE: &str = "minecraft:stone_pickaxe";
 const FISHING_ROD: &str = "minecraft:fishing_rod";
 const CROSSBOW: &str = "minecraft:crossbow";
 const COMPASS: &str = "minecraft:compass";
+const SHULKER_BOX: &str = "minecraft:shulker_box";
+const CONTAINER_CONTENTS: &str = "minecraft:container";
 const LODESTONE_TRACKER: &str = "minecraft:lodestone_tracker";
 const CHARGED_PROJECTILES: &str = "minecraft:charged_projectiles";
 const INTANGIBLE_PROJECTILE: &str = "minecraft:intangible_projectile";
@@ -612,16 +614,13 @@ pub(super) fn portable_stack(item: &Tag) -> Result<Tag> {
     let count = int(item, "count")?;
     let limit = if matches!(
         id.as_str(),
-        ENCHANTED_BOOK | POTION | SUSPICIOUS_STEW | super::map_refs::ITEM
+        ENCHANTED_BOOK | POTION | SUSPICIOUS_STEW | SHULKER_BOX | super::map_refs::ITEM
     ) {
         1
     } else if id == TIPPED_ARROW {
         64
     } else {
-        PORTABLE_STACK_LIMITS
-            .iter()
-            .find_map(|&(name, limit)| (id == name).then_some(limit))
-            .ok_or("item needs host data-fixing or registry resolution")?
+        portable_stack_limit(&id).ok_or("item needs host data-fixing or registry resolution")?
     };
     if !(1..=limit).contains(&count) {
         return Err("item count exceeds the supported vanilla stack limit".into());
@@ -646,6 +645,7 @@ pub(super) fn portable_stack(item: &Tag) -> Result<Tag> {
         GOAT_HORN => migrate_horn(patch)?,
         CROSSBOW => migrate_crossbow(patch)?,
         COMPASS => migrate_compass(patch, count)?,
+        SHULKER_BOX => migrate_shulker_box(patch)?,
         JAVA_CHAIN if patch.is_empty() => {
             // The pinned DataFixer renames vanilla chain at data version 4541.
             stack.insert("id".into(), Tag::String("minecraft:iron_chain".into()));
@@ -761,6 +761,51 @@ fn migrate_loot_armor(id: &str, mut patch: Compound) -> Result<Compound> {
         }
     }
     Ok(converted)
+}
+
+fn portable_stack_limit(id: &str) -> Option<i32> {
+    PORTABLE_STACK_LIMITS
+        .iter()
+        .find_map(|&(name, limit)| (id == name).then_some(limit))
+}
+
+fn migrate_shulker_box(patch: Compound) -> Result<Compound> {
+    if patch.is_empty() {
+        return Ok(patch);
+    }
+    let unsupported = "unsupported Java packed shulker box";
+    let Some(Tag::List(contents)) = patch.get(&CONTAINER_CONTENTS.into()) else {
+        return Err(unsupported.into());
+    };
+    if patch.len() != 1 || !(1..=27).contains(&contents.len()) {
+        return Err(unsupported.into());
+    }
+    let mut occupied = [false; 27];
+    for pair in contents {
+        let Tag::Compound(fields) = pair else {
+            return Err(unsupported.into());
+        };
+        let Some(item @ Tag::Compound(item_fields)) = pair.get("item") else {
+            return Err(unsupported.into());
+        };
+        let slot = usize::try_from(int(pair, "slot")?).map_err(|_| unsupported)?;
+        let id = string(item, "id")?;
+        let count = int(item, "count")?;
+        // This is a leaf-only inventory. No components, nested boxes, or
+        // source IDs that require a rename are allowed inside the box.
+        if fields.len() != 2
+            || item_fields.len() != 2
+            || id == JAVA_CHAIN
+            || !portable_stack_limit(&id).is_some_and(|max| (1..=max).contains(&count))
+        {
+            return Err(unsupported.into());
+        }
+        let cell = occupied.get_mut(slot).ok_or(unsupported)?;
+        if std::mem::replace(cell, true) {
+            return Err("Java packed shulker box repeats an inventory slot".into());
+        }
+    }
+    Ok(patch)
 }
 
 fn migrate_compass(patch: Compound, count: i32) -> Result<Compound> {

@@ -188,3 +188,24 @@ one emerald in the hopper. Do not alter the chest otherwise.
 2. With two Survival players on opposite sides of the left chest, measure the wire as in the first fixture. The left half should convert to a single Lootr trap when first opened. The right half must stay vanilla, become single and keep its own unopened table and signed seed. The observer must report no old vanilla fill at `9 150 9`, including no `Lootr pair fill half=left` receipt.
 3. Let the guest take their own emerald while both players are viewing. Close the host's menu and disconnect the guest without a menu-close input. The wire should read `0 → 1 → 2 → 1 → 0`. The host's emerald remains in their own saved claim. Reconnect the guest and open the ordinary right half. It should give exactly one shared diamond, then stay vanilla and empty when the other player opens it. Require one `Lootr pair fill half=right vanilla_trap=true opener=true single_count=1` receipt.
 4. Save and restart. Check both identities, zero initial power, the signed seed, the stocked host claim and the depleted guest claim. Confirm the observer rearmed on the saved chunk. Neither the right half nor the natural chest should reroll. In Survival break the left half with the guest out of pickup range. Collect exactly one vanilla trapped chest and no private items. Place that recovered item in a separate position and verify both players see an empty ordinary chest. No other inventory counts should change.
+
+### Verified on the December Linux dedicated host
+
+On Horizon 26.3 `11cd443`, the checked v0.4.5 Wasm candidate from merged
+commit `6c5ad88` and the standalone Wasm observer ran in a fresh seed-42
+world with two distinct loopback Survival clients. Wire power was
+0 → 1 → 2 → 1 → 0, including the second client's disconnect with its
+menu open. The converted half kept its signed seed and had no observed
+vanilla fill. The untouched half became a single vanilla trap with its
+own table and seed. Its first open yielded one shared diamond, and the
+other client saw an empty chest. The natural chest yielded exactly one
+emerald to its hopper.
+
+After stopping and restarting the authority, the observer rearmed and
+recorded no repeat fill. The wire again read 0 → 1 → 2 → 1 → 0 through
+two opens and two closes. One private claim stayed stocked and the other
+stayed spent, including after another click on its empty slot. Breaking
+the private trap dropped one vanilla trapped chest and no private items.
+Replanting it consumed exactly that one chest, and both clients opened it
+empty. The hopper still held its original emerald. This is not the
+authenticated Windows native integrated-LAN result.

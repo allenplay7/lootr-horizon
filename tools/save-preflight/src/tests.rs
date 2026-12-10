@@ -2774,6 +2774,93 @@ fn ruined_portal_gear_refuses_cross_item_enchants_conflicts_and_custom_trims() {
     assert!(stage::portable_stack(&trimmed).is_err());
 }
 
+const BASTION_SAMPLE: &[(&str, i32)] = &[
+    ("minecraft:crossbow", 1),
+    ("minecraft:ancient_debris", 64),
+    ("minecraft:netherite_scrap", 64),
+    ("minecraft:spectral_arrow", 64),
+    ("minecraft:piglin_banner_pattern", 1),
+    ("minecraft:music_disc_pigstep", 1),
+    ("minecraft:gilded_blackstone", 64),
+    ("minecraft:crying_obsidian", 64),
+    ("minecraft:magma_cream", 64),
+    ("minecraft:iron_block", 64),
+    ("minecraft:bone_block", 64),
+    ("minecraft:chain", 64),
+    ("minecraft:cooked_porkchop", 64),
+];
+
+fn bastion_crossbow_pair(enchantment: &str, level: i32, damage: i32, hidden: bool) -> (Tag, Tag) {
+    let id = "minecraft:crossbow";
+    let mut source = java_applied_enchant_stack(id, &[(enchantment, level)], hidden);
+    let mut expected = horizon_single_enchant_stack(id, enchantment, level, hidden);
+    for stack in [&mut source, &mut expected] {
+        let Some(Tag::Compound(parts)) = stack.get_mut("components") else {
+            unreachable!();
+        };
+        parts.insert("minecraft:damage".into(), Tag::Int(damage));
+    }
+    (source, expected)
+}
+
+#[test]
+fn bastion_saves_preserve_chain_rename_and_only_uncharged_vanilla_crossbows() {
+    for &(id, count) in BASTION_SAMPLE {
+        let dest = if id == "minecraft:chain" {
+            "minecraft:iron_chain"
+        } else {
+            id
+        };
+        assert_eq!(
+            stage::portable_stack(&plain_stack(id, count)),
+            Ok(plain_stack(dest, count))
+        );
+        assert!(stage::portable_stack(&plain_stack(id, count + 1)).is_err());
+    }
+    // A destination ID must never be accepted as a source alias.
+    assert!(stage::portable_stack(&plain_stack("minecraft:iron_chain", 1)).is_err());
+    for (enchantment, level) in [
+        ("minecraft:piercing", 4),
+        ("minecraft:multishot", 1),
+        ("minecraft:quick_charge", 3),
+        ("minecraft:unbreaking", 3),
+        ("minecraft:mending", 1),
+        ("minecraft:vanishing_curse", 1),
+    ] {
+        for (damage, hidden) in [(0, false), (464, true)] {
+            let (java, expected) = bastion_crossbow_pair(enchantment, level, damage, hidden);
+            assert_eq!(stage::portable_stack(&java), Ok(expected));
+        }
+    }
+    for (enchantment, level, damage) in [
+        ("minecraft:piercing", 5, 173),
+        ("minecraft:quick_charge", 4, 173),
+        ("minecraft:multishot", 2, 173),
+        ("minecraft:infinity", 1, 173),
+        ("other:piercing", 1, 173),
+        ("minecraft:piercing", 4, -1),
+        ("minecraft:piercing", 4, 465),
+    ] {
+        let (java, _) = bastion_crossbow_pair(enchantment, level, damage, true);
+        assert!(stage::portable_stack(&java).is_err());
+    }
+    let multi = java_applied_enchant_stack(
+        "minecraft:crossbow",
+        &[("minecraft:piercing", 1), ("minecraft:quick_charge", 1)],
+        false,
+    );
+    assert!(stage::portable_stack(&multi).is_err());
+    let mut chain = plain_stack("minecraft:chain", 1);
+    let Tag::Compound(fields) = &mut chain else {
+        unreachable!()
+    };
+    fields.insert(
+        "components".into(),
+        Tag::compound([("minecraft:damage", Tag::Int(1))]),
+    );
+    assert!(stage::portable_stack(&chain).is_err());
+}
+
 const END_CITY_SAMPLE: &[(&str, i32)] = &[
     ("minecraft:diamond_sword", 1),
     ("minecraft:diamond_helmet", 1),
@@ -4217,6 +4304,21 @@ fn pinned_offline_datafix_checks_portable_item_shapes() {
             end_city_trim_pair(i).0,
         );
     }
+    for (label, enchantment, level, damage, hidden) in [
+        ("bastion_worn_crossbow", "minecraft:piercing", 4, 173, true),
+        (
+            "bastion_visible_crossbow",
+            "minecraft:multishot",
+            1,
+            464,
+            false,
+        ),
+    ] {
+        samples.insert(
+            label.into(),
+            bastion_crossbow_pair(enchantment, level, damage, hidden).0,
+        );
+    }
     samples.insert(
         "plain_filled_map".into(),
         stage::portable_stack(&plain_map(17)).unwrap(),
@@ -4687,6 +4789,7 @@ fn upstream_java_gametest_then_lootr_overlay() {
         Ok("ancient_city") => ("minecraft:chests/ancient_city", ANCIENT_CITY_SAMPLE),
         Ok("end_city_treasure") => ("minecraft:chests/end_city_treasure", END_CITY_SAMPLE),
         Ok("ruined_portal") => ("minecraft:chests/ruined_portal", RUINED_PORTAL_SAMPLE),
+        Ok("bastion_other") => ("minecraft:chests/bastion_other", BASTION_SAMPLE),
         Ok("abandoned_mineshaft") => ("minecraft:chests/abandoned_mineshaft", MINESHAFT_SAMPLE),
         Ok("desert_pyramid") => ("minecraft:chests/desert_pyramid", DESERT_PYRAMID_SAMPLE),
         Ok("buried_treasure") => ("minecraft:chests/buried_treasure", BURIED_TREASURE_SAMPLE),
@@ -5384,6 +5487,13 @@ fn upstream_java_gametest_then_lootr_overlay() {
             };
             patch.insert("minecraft:damage".into(), Tag::Int(damage));
             assert_eq!(stack, &expected, "saved trial corridor tool at slot {slot}");
+        } else if table == "minecraft:chests/bastion_other" && id == "minecraft:crossbow" {
+            assert_eq!(
+                stack,
+                &bastion_crossbow_pair("minecraft:piercing", 4, 173, true).1
+            );
+        } else if table == "minecraft:chests/bastion_other" && id == "minecraft:chain" {
+            assert_eq!(stack, &plain_stack("minecraft:iron_chain", count));
         } else if table == "minecraft:chests/ruined_portal"
             && offset < RUINED_PORTAL_DURABILITIES.len()
         {

@@ -25,6 +25,7 @@ import net.minecraft.class_2741;
 import net.minecraft.class_2960;
 import net.minecraft.class_3218;
 import net.minecraft.class_3902;
+import net.minecraft.class_4208;
 import net.minecraft.class_4516;
 import net.minecraft.class_5321;
 import net.minecraft.class_6302;
@@ -36,6 +37,7 @@ import net.minecraft.class_8053;
 import net.minecraft.class_8934;
 import net.minecraft.class_9278;
 import net.minecraft.class_9298;
+import net.minecraft.class_9291;
 import net.minecraft.class_9304;
 import net.minecraft.class_9334;
 import noobanidus.mods.lootr.common.api.LootrAPI;
@@ -107,6 +109,11 @@ public final class JavaLootrFixture implements FabricGameTest {
         var blockEntity = world.method_8321(saved);
         var holder = (ILootrBlockEntity)blockEntity;
         var table = System.getProperty("lootr.fixture.table", "simple_dungeon");
+        boolean boundCompass = Boolean.getBoolean("lootr.fixture.lodestone_compass");
+        var lodestone = saved.method_10069((saved.method_10263() & 15) > 10 ? -5 : 5, 0, 0);
+        if (boundCompass && !world.method_8501(lodestone, class_2246.field_23261.method_9564())) {
+            throw new IllegalStateException("could not place the disposable vanilla lodestone");
+        }
         var extras = switch (table) {
             case "simple_dungeon" -> new String[0];
             case "ancient_city" -> new String[]{"amethyst_shard", "candle", "disc_fragment_5",
@@ -244,11 +251,16 @@ public final class JavaLootrFixture implements FabricGameTest {
                          "music_disc_pigstep" -> 1;
                     case "tipped_arrow" -> 8;
                     case "ender_pearl", "bamboo_hanging_sign" -> 16;
+                    case "compass" -> boundCompass ? 1 : 64;
                     default -> 64;
                 };
                 var sample = extras[i].equals("potion")
                     ? class_1844.method_57400(item, class_1847.field_8994)
                     : new class_1799(item, count);
+                if (boundCompass && extras[i].equals("compass")) {
+                    sample.method_57379(class_9334.field_49614, new class_9291(
+                        java.util.Optional.of(class_4208.method_19443(world.method_27983(), lodestone)), true));
+                }
                 if (table.equals("bastion_other")) {
                     if (sample.method_7914() != count) {
                         throw new IllegalStateException("unexpected Bastion stack limit for " + id);
@@ -396,7 +408,8 @@ public final class JavaLootrFixture implements FabricGameTest {
                     class_1890.method_57530(sample, applied.method_57549().method_58449(i % 2 != 0));
                 }
                 var stackCap = (table.equals("ancient_city") && !extras[i].equals("potion") && !ancientEquipment)
-                    || extras[i].equals("tipped_arrow") ? 64 : count;
+                    || extras[i].equals("tipped_arrow")
+                    || (boundCompass && extras[i].equals("compass")) ? 64 : count;
                 if (sample.method_7960() || sample.method_7914() != stackCap
                     || sample.method_7947() != count) {
                     throw new IllegalStateException("unexpected source item or stack cap: " + id);

@@ -532,8 +532,24 @@ to check 16 ender pearls in slot 10 and 64 Eye templates in slot 11.
 The Java fixture checks the registry's stack limits. The offline overlay
 checks both owners, the exact slot counts, the signed seed, and the ordinary
 chest. This saves a sample through Java Lootr rather than generating a
-stronghold or rolling its tables. Lodestone-tracking compasses, a map ID
-on an empty map, and stored enchantments on a plain book remain unsupported.
+stronghold or rolling its tables. A map ID on an empty map and stored
+enchantments on a plain book remain unsupported.
+
+Add `--fixture-lodestone-compass --fixture-container barrel` to the
+Overworld stronghold-library command to seed a single bound compass.
+Java writes the tracker and a separate vanilla lodestone in the same
+saved chunk. The exporter accepts a single tracked compass with a
+canonical integer position in a vanilla dimension. It preserves the
+exact reference without creating or rebinding a lodestone. Custom
+dimensions, targetless or untracked components, and stacks of multiple
+bound compasses remain outside this verified profile.
+
+Open the disposable copy with both owners, withdraw the compass only
+as the stocked player, and restart. Verify the original lodestone and
+target survive. Then remove only that lodestone. The carried compass
+should lose its target and keep its item count. Restart again and check
+that the compass stays unbound, neither private claim pays again, and
+the separate ordinary chest still holds both iron ingots.
 
 Use `--fixture-table trial_chambers/corridor --fixture-container barrel` for the
 ten corridor stacks. The stocked owner has a damage-124 iron axe with hidden

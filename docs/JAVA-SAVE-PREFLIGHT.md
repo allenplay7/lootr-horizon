@@ -572,6 +572,25 @@ players. After a full restart, the shared box and both original Lootr
 claims must remain empty, and the neighboring ordinary chest must
 still hold both iron ingots.
 
+#### Check standard throwable potions
+
+Use `--fixture-table stronghold_library --fixture-container barrel --fixture-throwable-potions`.
+Java Lootr saves one extended Splash Potion of Weakness in slot 17 and one
+Lingering Potion of Slow Falling in slot 18. Both preserve their item form
+and exact named vanilla potion from the 46 shared Java 1.21.1 and pinned
+Horizon 26.3 registrations. Each item must be a single bottle. Custom
+effects, custom potion colors or names, altered duration scales and
+unrecognized IDs refuse export. The existing drink and arrow profiles are
+unchanged.
+
+Only the stocked owner should be able to withdraw either potion. Restart
+and throw the splash potion at a clear floor in Survival with the other
+player nearby. It should consume one bottle and affect both players. Move
+the other player away before throwing the lingering potion. Its cloud
+should apply Slow Falling to the player within range only. After restart,
+check the active effects, both empty claims, no second bottle or drops, and
+the unchanged neighboring vanilla chest.
+
 #### Check dyed and worn leather armor
 
 Use `--fixture-table stronghold_library --fixture-container barrel --fixture-dyed-leather`.

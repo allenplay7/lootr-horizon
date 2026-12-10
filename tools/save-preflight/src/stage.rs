@@ -242,6 +242,58 @@ const VANILLA_BANNER_PATTERNS: &[&str] = &[
 ];
 const POTION: &str = "minecraft:potion";
 const TIPPED_ARROW: &str = "minecraft:tipped_arrow";
+const SPLASH_POTION: &str = "minecraft:splash_potion";
+const LINGERING_POTION: &str = "minecraft:lingering_potion";
+// Named Java 1.21.1 potions also registered by the pinned Horizon 26.3 host.
+// Preserve the registry reference, never infer it from an effect or a color.
+pub(super) const VANILLA_THROWABLE_POTIONS: &[&str] = &[
+    "awkward",
+    "fire_resistance",
+    "harming",
+    "healing",
+    "infested",
+    "invisibility",
+    "leaping",
+    "long_fire_resistance",
+    "long_invisibility",
+    "long_leaping",
+    "long_night_vision",
+    "long_poison",
+    "long_regeneration",
+    "long_slow_falling",
+    "long_slowness",
+    "long_strength",
+    "long_swiftness",
+    "long_turtle_master",
+    "long_water_breathing",
+    "long_weakness",
+    "luck",
+    "mundane",
+    "night_vision",
+    "oozing",
+    "poison",
+    "regeneration",
+    "slow_falling",
+    "slowness",
+    "strength",
+    "strong_harming",
+    "strong_healing",
+    "strong_leaping",
+    "strong_poison",
+    "strong_regeneration",
+    "strong_slowness",
+    "strong_strength",
+    "strong_swiftness",
+    "strong_turtle_master",
+    "swiftness",
+    "thick",
+    "turtle_master",
+    "water",
+    "water_breathing",
+    "weakness",
+    "weaving",
+    "wind_charged",
+];
 const POTION_CONTENTS: &str = "minecraft:potion_contents";
 const SUSPICIOUS_STEW: &str = "minecraft:suspicious_stew";
 const STEW_EFFECTS: &str = "minecraft:suspicious_stew_effects";
@@ -687,7 +739,13 @@ pub(super) fn portable_stack(item: &Tag) -> Result<Tag> {
     let count = int(item, "count")?;
     let limit = if matches!(
         id.as_str(),
-        ENCHANTED_BOOK | POTION | SUSPICIOUS_STEW | SHIELD | super::map_refs::ITEM
+        ENCHANTED_BOOK
+            | POTION
+            | SPLASH_POTION
+            | LINGERING_POTION
+            | SUSPICIOUS_STEW
+            | SHIELD
+            | super::map_refs::ITEM
     ) || is_shulker_box(&id)
     {
         1
@@ -730,7 +788,9 @@ pub(super) fn portable_stack(item: &Tag) -> Result<Tag> {
             stack.insert("id".into(), Tag::String("minecraft:iron_chain".into()));
             Compound::new()
         }
-        POTION | TIPPED_ARROW => migrate_standard_potion_contents(&id, patch)?,
+        POTION | TIPPED_ARROW | SPLASH_POTION | LINGERING_POTION => {
+            migrate_standard_potion_contents(&id, patch)?
+        }
         SUSPICIOUS_STEW => migrate_shipwreck_stew(patch)?,
         DIAMOND_PICKAXE | DIAMOND_HOE | "minecraft:diamond_shovel" => {
             migrate_equipment_components(&patch, 1561, MINING_TOOL_ENCHANTMENT_LIMITS)?
@@ -1204,16 +1264,20 @@ fn migrate_standard_potion_contents(item: &str, patch: Compound) -> Result<Compo
     let Some(Tag::String(potion)) = contents.get(&"potion".into()) else {
         return Err(unsupported.into());
     };
+    let potion = potion.to_string().map_err(|_| unsupported)?;
     let supported = matches!(
-        (item, potion.to_string().as_deref()),
+        (item, potion.as_str()),
         (
             POTION,
-            Ok("minecraft:water_breathing"
+            "minecraft:water_breathing"
                 | "minecraft:regeneration"
                 | "minecraft:strong_regeneration"
-                | "minecraft:strength")
-        ) | (TIPPED_ARROW, Ok("minecraft:poison" | "minecraft:slowness"))
-    );
+                | "minecraft:strength"
+        ) | (TIPPED_ARROW, "minecraft:poison" | "minecraft:slowness")
+    ) || matches!(item, SPLASH_POTION | LINGERING_POTION)
+        && potion
+            .strip_prefix("minecraft:")
+            .is_some_and(|name| VANILLA_THROWABLE_POTIONS.contains(&name));
     if patch.len() != 1 || contents.len() != 1 || !supported {
         return Err(unsupported.into());
     }

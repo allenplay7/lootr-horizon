@@ -224,6 +224,17 @@ public final class JavaLootrFixture implements FabricGameTest {
             enchantments.method_57547(bookEnchant, 3);
             class_1890.method_57530(book, enchantments.method_57549().method_58449(false));
             inventory.method_5447(9, book);
+            if (Boolean.getBoolean("lootr.fixture.throwable_potions")) {
+                var splash = class_1844.method_57400(class_7923.field_41178.method_10223(
+                    class_2960.method_60654("minecraft:splash_potion")), class_1847.field_8970);
+                var lingering = class_1844.method_57400(class_7923.field_41178.method_10223(
+                    class_2960.method_60654("minecraft:lingering_potion")), class_1847.field_8974);
+                if (splash.method_7914() != 1 || lingering.method_7914() != 1) {
+                    throw new IllegalStateException("unexpected throwable potion stack limit");
+                }
+                inventory.method_5447(17, splash);
+                inventory.method_5447(18, lingering);
+            }
             if (Boolean.getBoolean("lootr.fixture.dyed_leather")) {
                 var armor = new class_1799(class_7923.field_41178.method_10223(
                     class_2960.method_60654("minecraft:leather_chestplate")), 1);

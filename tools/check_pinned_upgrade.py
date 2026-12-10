@@ -80,7 +80,8 @@ def check(horizon, java_inputs, fixture_export=None, fixture_owners=None, fixtur
           fixture_filled_map=False, fixture_treasure_map=False, fixture_dimension="overworld",
           *, horizon_revision=REV, fixture_reference_refusal=False, fixture_armor_trims=False,
           fixture_loaded_crossbow=False, fixture_multishot_crossbow=False, fixture_lodestone_compass=False,
-          fixture_packed_shulker=False, fixture_signed_book=False):
+          fixture_packed_shulker=False, fixture_signed_book=False,
+          fixture_patterned_banner=False):
     verify_horizon_source(horizon, horizon_revision)
     install()
     preflight = ROOT / "tools/save-preflight/Cargo.toml"
@@ -144,7 +145,8 @@ def check(horizon, java_inputs, fixture_export=None, fixture_owners=None, fixtur
                                   with_multishot_crossbow=fixture_multishot_crossbow,
                                   with_lodestone_compass=fixture_lodestone_compass,
                                   with_packed_shulker=fixture_packed_shulker,
-                                  with_signed_book=fixture_signed_book)
+                                  with_signed_book=fixture_signed_book,
+                                  with_patterned_banner=fixture_patterned_banner)
             checked = root / "checked-world"
             env.update(LOOTR_JAVA_FIXTURE=str(world), LOOTR_JAVA_FIXTURE_POS=pos,
                        LOOTR_FIXTURE_EMPTY=owners[0].hex, LOOTR_FIXTURE_STOCKED=owners[1].hex,
@@ -161,6 +163,7 @@ def check(horizon, java_inputs, fixture_export=None, fixture_owners=None, fixtur
                        LOOTR_FIXTURE_LODESTONE_COMPASS="yes" if fixture_lodestone_compass else "no",
                        LOOTR_FIXTURE_PACKED_SHULKER="yes" if fixture_packed_shulker else "no",
                        LOOTR_FIXTURE_SIGNED_BOOK="yes" if fixture_signed_book else "no",
+                       LOOTR_FIXTURE_PATTERNED_BANNER="yes" if fixture_patterned_banner else "no",
                        LOOTR_FIXTURE_CONTAINER=fixture_container,
                        LOOTR_FIXTURE_DIMENSION=FIXTURE_DIMENSIONS[fixture_dimension],
                        LOOTR_FIXTURE_TABLE=fixture_table)
@@ -199,6 +202,7 @@ def check(horizon, java_inputs, fixture_export=None, fixture_owners=None, fixtur
                     "lodestone": [x + (-5 if x & 15 > 10 else 5), y, z] if fixture_lodestone_compass else None,
                     "packed_shulker": fixture_packed_shulker,
                     "signed_book": fixture_signed_book,
+                    "patterned_banner": fixture_patterned_banner,
                 }
                 if fixture_container == "chest":
                     manifest["lootr_chest"] = [x, y, z]
@@ -255,6 +259,8 @@ if __name__ == "__main__":
                         help="add a tracked compass bound to a separate vanilla lodestone to the stronghold library fixture")
     parser.add_argument("--fixture-packed-shulker", action="store_true",
                         help="add a shulker box with three ordinary stacks to the stronghold library fixture")
+    parser.add_argument("--fixture-patterned-banner", action="store_true",
+                        help="save one blue banner with three vanilla layers through Java Lootr")
     parser.add_argument("--fixture-signed-book", action="store_true",
                         help="add a resolved signed book with two plain pages to the stronghold library fixture")
     args = parser.parse_args()
@@ -262,6 +268,7 @@ if __name__ == "__main__":
         or args.fixture_reference_refusal or args.fixture_armor_trims or args.fixture_loaded_crossbow
         or args.fixture_multishot_crossbow or args.fixture_lodestone_compass or args.fixture_packed_shulker
         or args.fixture_signed_book
+        or args.fixture_patterned_banner
         or args.fixture_filled_map or args.fixture_treasure_map or args.fixture_container != "chest"
         or args.fixture_table != "simple_dungeon" or args.fixture_dimension != "overworld"
         ) and not args.java_fixture_inputs:
@@ -276,6 +283,8 @@ if __name__ == "__main__":
         parser.error("--fixture-lodestone-compass requires the Overworld stronghold_library fixture")
     if args.fixture_packed_shulker and args.fixture_table != "stronghold_library":
         parser.error("--fixture-packed-shulker requires --fixture-table stronghold_library")
+    if args.fixture_patterned_banner and args.fixture_table != "stronghold_library":
+        parser.error("--fixture-patterned-banner requires --fixture-table stronghold_library")
     if args.fixture_signed_book and args.fixture_table != "stronghold_library":
         parser.error("--fixture-signed-book requires --fixture-table stronghold_library")
     if args.fixture_dimension != "overworld" and (
@@ -307,4 +316,5 @@ if __name__ == "__main__":
           fixture_multishot_crossbow=args.fixture_multishot_crossbow,
           fixture_lodestone_compass=args.fixture_lodestone_compass,
           fixture_packed_shulker=args.fixture_packed_shulker,
-          fixture_signed_book=args.fixture_signed_book)
+          fixture_signed_book=args.fixture_signed_book,
+          fixture_patterned_banner=args.fixture_patterned_banner)

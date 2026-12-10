@@ -169,6 +169,72 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
 const ENCHANTED_BOOK: &str = "minecraft:enchanted_book";
 const WRITTEN_BOOK: &str = "minecraft:written_book";
 const WRITTEN_BOOK_CONTENT: &str = "minecraft:written_book_content";
+const BANNER_PATTERNS: &str = "minecraft:banner_patterns";
+const DYE_COLORS: &[&str] = &[
+    "white",
+    "orange",
+    "magenta",
+    "light_blue",
+    "yellow",
+    "lime",
+    "pink",
+    "gray",
+    "light_gray",
+    "cyan",
+    "purple",
+    "blue",
+    "brown",
+    "green",
+    "red",
+    "black",
+];
+// Shared named entries in the vanilla 1.21.1 and pinned 26.3 banner_pattern
+// registries. A datapack identifier or inline holder is not a portable layer.
+const VANILLA_BANNER_PATTERNS: &[&str] = &[
+    "base",
+    "border",
+    "bricks",
+    "circle",
+    "creeper",
+    "cross",
+    "curly_border",
+    "diagonal_left",
+    "diagonal_right",
+    "diagonal_up_left",
+    "diagonal_up_right",
+    "flow",
+    "flower",
+    "globe",
+    "gradient",
+    "gradient_up",
+    "guster",
+    "half_horizontal",
+    "half_horizontal_bottom",
+    "half_vertical",
+    "half_vertical_right",
+    "mojang",
+    "piglin",
+    "rhombus",
+    "skull",
+    "small_stripes",
+    "square_bottom_left",
+    "square_bottom_right",
+    "square_top_left",
+    "square_top_right",
+    "straight_cross",
+    "stripe_bottom",
+    "stripe_center",
+    "stripe_downleft",
+    "stripe_downright",
+    "stripe_left",
+    "stripe_middle",
+    "stripe_right",
+    "stripe_top",
+    "triangle_bottom",
+    "triangle_top",
+    "triangles_bottom",
+    "triangles_top",
+];
 const POTION: &str = "minecraft:potion";
 const TIPPED_ARROW: &str = "minecraft:tipped_arrow";
 const POTION_CONTENTS: &str = "minecraft:potion_contents";
@@ -619,7 +685,7 @@ pub(super) fn portable_stack(item: &Tag) -> Result<Tag> {
         ENCHANTED_BOOK | POTION | SUSPICIOUS_STEW | SHULKER_BOX | super::map_refs::ITEM
     ) {
         1
-    } else if id == WRITTEN_BOOK {
+    } else if id == WRITTEN_BOOK || is_colored_banner(&id) {
         16
     } else if id == TIPPED_ARROW {
         64
@@ -699,6 +765,7 @@ pub(super) fn portable_stack(item: &Tag) -> Result<Tag> {
         | "minecraft:leather_helmet"
         | "minecraft:leather_leggings" => migrate_single_loot_enchantment(&id, &patch)?,
         _ if armor_profile(&id).is_some() => migrate_loot_armor(&id, patch)?,
+        _ if is_colored_banner(&id) => migrate_banner(patch)?,
         _ if patch.is_empty() => Compound::new(),
         _ => return Err("item components need host data-fixing".into()),
     };
@@ -854,6 +921,42 @@ fn portable_stack_limit(id: &str) -> Option<i32> {
     PORTABLE_STACK_LIMITS
         .iter()
         .find_map(|&(name, limit)| (id == name).then_some(limit))
+}
+
+fn is_colored_banner(id: &str) -> bool {
+    id.strip_prefix("minecraft:")
+        .and_then(|item| item.strip_suffix("_banner"))
+        .is_some_and(|dye| DYE_COLORS.contains(&dye))
+}
+
+fn migrate_banner(patch: Compound) -> Result<Compound> {
+    if patch.is_empty() {
+        return Ok(patch);
+    }
+    let unsupported = "unsupported Java banner patterns";
+    let Some(Tag::List(layers)) = patch.get(&BANNER_PATTERNS.into()) else {
+        return Err(unsupported.into());
+    };
+    // The ordinary loom profile allows at most six layers. In particular
+    // this does not accept the special eight-layer ominous banner.
+    if patch.len() != 1 || !(1..=6).contains(&layers.len()) {
+        return Err(unsupported.into());
+    }
+    for layer in layers {
+        let Tag::Compound(fields) = layer else {
+            return Err(unsupported.into());
+        };
+        if fields.len() != 2
+            || !string(layer, "pattern")?
+                .strip_prefix("minecraft:")
+                .is_some_and(|pattern| VANILLA_BANNER_PATTERNS.contains(&pattern))
+            || !DYE_COLORS.contains(&string(layer, "color")?.as_str())
+        {
+            return Err(unsupported.into());
+        }
+    }
+    // Keep the entire ordered patch, including repeated patterns.
+    Ok(patch)
 }
 
 fn migrate_shulker_box(patch: Compound) -> Result<Compound> {

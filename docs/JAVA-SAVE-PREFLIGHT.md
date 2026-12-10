@@ -588,6 +588,23 @@ open the lectern and go to page two. Restart again and verify the same
 book, page number and exhausted private claims. The neighboring
 ordinary chest should still hold both iron ingots.
 
+#### Check a decorated shield
+
+Use `--fixture-table stronghold_library --fixture-container barrel --fixture-patterned-shield`.
+The Java Lootr fixture saves one shield with wear 37, a blue base and three
+ordered vanilla banner layers in the stocked owner's slot 21. The exporter
+keeps unmodified or dyed shields, with ordinary wear below 336 and at most
+six verified vanilla layers. Patterns require a known base dye. Stacked
+shields, custom layers, unsupported enchantments and unverified patches
+refuse export.
+
+After only the stocked owner withdraws the shield, restart the disposable
+world and raise it while facing a controlled frontal hit in Survival.
+Compare health with the unshielded control and check the shield took normal
+vanilla wear while the base dye and layers remained unchanged. Restart again
+and confirm that only one shield exists in the owner's inventory, neither
+claim refills, and the adjacent vanilla chest still holds two iron ingots.
+
 #### Check a crafted firework rocket
 
 Use `--fixture-table stronghold_library --fixture-container barrel --fixture-firework-rocket`.

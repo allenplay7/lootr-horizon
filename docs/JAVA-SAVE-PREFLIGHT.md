@@ -571,6 +571,23 @@ players. After a full restart, the shared box and both original Lootr
 claims must remain empty, and the neighboring ordinary chest must
 still hold both iron ingots.
 
+#### Check a plain signed book
+
+Add `--fixture-signed-book --fixture-container barrel` to the
+stronghold-library fixture. It saves an already-resolved signed book
+with a title, author, copy generation and two plain pages, including
+Unicode, quotes and a line break. The exporter upgrades raw literal
+page text without changing those values. It refuses styled or dynamic
+pages, filtered variants, malformed metadata and unresolved books
+instead of flattening or resolving them.
+
+Only the stocked owner should be able to withdraw the book. Restart,
+then place it on an empty vanilla lectern in Survival. The item should
+leave the owner's inventory once. The other player should be able to
+open the lectern and go to page two. Restart again and verify the same
+book, page number and exhausted private claims. The neighboring
+ordinary chest should still hold both iron ingots.
+
 Use `--fixture-table trial_chambers/corridor --fixture-container barrel` for the
 ten corridor stacks. The stocked owner has a damage-124 iron axe with hidden
 Sharpness IV, damage-88 and damage-109 stone tools, both 16-stack supplies

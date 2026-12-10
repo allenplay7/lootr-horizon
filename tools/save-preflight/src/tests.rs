@@ -3593,6 +3593,100 @@ fn fixture_shulker_contents() -> Vec<Tag> {
     ]
 }
 
+fn signed_book_fixture(java: bool, wrapped: bool, count: i32) -> Tag {
+    let wrap = |tag| {
+        if wrapped {
+            Tag::compound([("raw", tag)])
+        } else {
+            tag
+        }
+    };
+    let pages = ["Route \"A\"\n南 → north", "Counted 16 — finished."]
+        .into_iter()
+        .map(|line| {
+            let page = if java {
+                text(&serde_json::to_string(line).unwrap())
+            } else {
+                text(line)
+            };
+            wrap(page)
+        })
+        .collect();
+    Tag::compound([
+        ("id", text("minecraft:written_book")),
+        ("count", Tag::Int(count)),
+        (
+            "components",
+            Tag::compound([(
+                "minecraft:written_book_content",
+                Tag::compound([
+                    ("title", wrap(text("Field Notes Δ"))),
+                    ("author", text("LootrFixture")),
+                    ("generation", Tag::Int(1)),
+                    ("resolved", Tag::Byte(1)),
+                    ("pages", Tag::List(pages)),
+                ]),
+            )]),
+        ),
+    ])
+}
+
+#[test]
+fn resolved_signed_book_retains_literal_pages_and_refuses_lossy_conversion() {
+    for wrapped in [false, true] {
+        for count in [1, 16] {
+            assert_eq!(
+                stage::portable_stack(&signed_book_fixture(true, wrapped, count)),
+                Ok(signed_book_fixture(false, wrapped, count))
+            );
+        }
+    }
+    assert!(stage::portable_stack(&signed_book_fixture(true, true, 17)).is_err());
+    assert!(stage::portable_stack(&plain_stack("minecraft:written_book", 1)).is_err());
+    for (key, value) in [
+        (
+            "title",
+            Tag::compound([("raw", text("title")), ("filtered", text("alternate"))]),
+        ),
+        ("title", text(&"a".repeat(33))),
+        ("author", text("custom author")),
+        ("resolved", Tag::Byte(0)),
+        ("generation", Tag::Int(4)),
+        ("discard_me", Tag::Byte(1)),
+        ("pages", Tag::List(vec![])),
+        ("pages", Tag::List(vec![text("\"x\""); 101])),
+        (
+            "pages",
+            Tag::List(vec![text(
+                &serde_json::to_string(&"x".repeat(1025)).unwrap(),
+            )]),
+        ),
+        (
+            "pages",
+            Tag::List(vec![text(r#"{"text":"notes","color":"red"}"#)]),
+        ),
+        ("pages", Tag::List(vec![text(r#"{"translate":"books.x"}"#)])),
+        (
+            "pages",
+            Tag::List(vec![Tag::compound([
+                ("raw", text("\"x\"")),
+                ("filtered", text("\"y\"")),
+            ])]),
+        ),
+    ] {
+        let mut item = signed_book_fixture(true, true, 1);
+        let Some(Tag::Compound(book)) = item
+            .get_mut("components")
+            .unwrap()
+            .get_mut("minecraft:written_book_content")
+        else {
+            unreachable!()
+        };
+        book.insert(key.into(), value);
+        assert!(stage::portable_stack(&item).is_err(), "{key}");
+    }
+}
+
 #[test]
 fn packed_shulker_keeps_sparse_slots_and_refuses_ambiguous_or_nested_items() {
     let empty = plain_stack("minecraft:shulker_box", 1);
@@ -4656,6 +4750,14 @@ fn pinned_offline_datafix_checks_portable_item_shapes() {
         packed_shulker(fixture_shulker_contents(), 1),
     );
     samples.insert(
+        "signed_book_raw_wrapper".into(),
+        signed_book_fixture(true, true, 1),
+    );
+    samples.insert(
+        "signed_book_shorthand".into(),
+        signed_book_fixture(true, false, 16),
+    );
+    samples.insert(
         "plain_filled_map".into(),
         stage::portable_stack(&plain_map(17)).unwrap(),
     );
@@ -5709,13 +5811,21 @@ fn upstream_java_gametest_then_lootr_overlay() {
     };
     let with_seek_horn = table == "minecraft:chests/pillager_outpost";
     let with_packed_shulker = std::env::var("LOOTR_FIXTURE_PACKED_SHULKER").as_deref() == Ok("yes");
+    let with_signed_book = std::env::var("LOOTR_FIXTURE_SIGNED_BOOK").as_deref() == Ok("yes");
     assert_eq!(
         items.len(),
         3 + extra_stacks.len()
             + usize::from(with_map)
             + usize::from(with_seek_horn)
             + usize::from(with_packed_shulker)
+            + usize::from(with_signed_book)
     );
+    if with_signed_book {
+        assert_eq!(
+            items.get(&"24".into()),
+            Some(&signed_book_fixture(false, true, 1))
+        );
+    }
     if with_packed_shulker {
         assert_eq!(
             items.get(&"25".into()),

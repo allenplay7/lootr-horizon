@@ -74,7 +74,8 @@ def fixture_receipt(output, expected_dimension):
 def generate(inputs, root, owners, with_timers=False, container="chest", table="simple_dungeon",
              *, dimension="overworld", with_unclaimed_entity=False, with_filled_map=False,
              with_treasure_map=False, with_reference_inventory=False, with_armor_trims=False,
-             with_loaded_crossbow=False, with_multishot_crossbow=False, with_lodestone_compass=False):
+             with_loaded_crossbow=False, with_multishot_crossbow=False, with_lodestone_compass=False,
+             with_packed_shulker=False):
     historic, visual = opener_controls(owners).values()
     provision(inputs, root)
     fixtures = ROOT / "tools/save-preflight/fixtures"
@@ -113,6 +114,7 @@ def generate(inputs, root, owners, with_timers=False, container="chest", table="
          f"-Dlootr.fixture.loaded_crossbow={str(with_loaded_crossbow).lower()}",
          f"-Dlootr.fixture.multishot_crossbow={str(with_multishot_crossbow).lower()}",
          f"-Dlootr.fixture.lodestone_compass={str(with_lodestone_compass).lower()}",
+         f"-Dlootr.fixture.packed_shulker={str(with_packed_shulker).lower()}",
          "-jar", LAUNCHER, "--world", world.name, "nogui"],
         cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
         encoding="utf-8", errors="replace", timeout=180,

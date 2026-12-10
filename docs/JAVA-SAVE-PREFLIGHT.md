@@ -551,6 +551,26 @@ should lose its target and keep its item count. Restart again and check
 that the compass stays unbound, neither private claim pays again, and
 the separate ordinary chest still holds both iron ingots.
 
+#### Check a packed shulker box
+
+Add `--fixture-packed-shulker --fixture-container barrel` to the
+stronghold-library fixture command. The stocked claim includes one
+undyed vanilla shulker box with 13 emeralds in slot 0, 16 ender pearls
+in slot 8, and one apple in slot 26. The exporter preserves the exact
+slots and counts for supported plain item types. It refuses nested
+containers, item patches inside the box, unresolved IDs, invalid counts,
+and repeated or out-of-range slots.
+
+Withdraw the box only as its stocked owner and restart. Before placing
+it, verify the other player cannot take either the box or its contents
+from the original Lootr claim. Place the saved item on a clear floor.
+One item must leave the owner's inventory and become an ordinary
+shulker block with the same three loaded slots. Open that ordinary box
+as the other player, take its contents once, and reopen it with both
+players. After a full restart, the shared box and both original Lootr
+claims must remain empty, and the neighboring ordinary chest must
+still hold both iron ingots.
+
 Use `--fixture-table trial_chambers/corridor --fixture-container barrel` for the
 ten corridor stacks. The stocked owner has a damage-124 iron axe with hidden
 Sharpness IV, damage-88 and damage-109 stone tools, both 16-stack supplies

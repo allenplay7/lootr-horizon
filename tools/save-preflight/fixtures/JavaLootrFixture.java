@@ -36,6 +36,7 @@ import net.minecraft.class_7923;
 import net.minecraft.class_8053;
 import net.minecraft.class_8934;
 import net.minecraft.class_9278;
+import net.minecraft.class_9288;
 import net.minecraft.class_9298;
 import net.minecraft.class_9291;
 import net.minecraft.class_9304;
@@ -215,6 +216,20 @@ public final class JavaLootrFixture implements FabricGameTest {
             enchantments.method_57547(bookEnchant, 3);
             class_1890.method_57530(book, enchantments.method_57549().method_58449(false));
             inventory.method_5447(9, book);
+            if (Boolean.getBoolean("lootr.fixture.packed_shulker")) {
+                var packed = new class_1799(class_7923.field_41178.method_10223(
+                    class_2960.method_60654("minecraft:shulker_box")), 1);
+                var payload = new java.util.ArrayList<>(java.util.Collections.nCopies(27,
+                    class_1799.field_8037));
+                payload.set(0, new class_1799(class_7923.field_41178.method_10223(
+                    class_2960.method_60654("minecraft:emerald")), 13));
+                payload.set(8, new class_1799(class_7923.field_41178.method_10223(
+                    class_2960.method_60654("minecraft:ender_pearl")), 16));
+                payload.set(26, new class_1799(class_7923.field_41178.method_10223(
+                    class_2960.method_60654("minecraft:apple")), 1));
+                packed.method_57379(class_9334.field_49622, class_9288.method_57493(payload));
+                inventory.method_5447(25, packed);
+            }
             var treasureMap = Boolean.getBoolean("lootr.fixture.treasure_map");
             if (treasureMap || Boolean.getBoolean("lootr.fixture.filled_map")) {
                 var map = class_1806.method_8005(world, 96, -160, (byte) 1, true, treasureMap);

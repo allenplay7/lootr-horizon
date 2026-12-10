@@ -3570,6 +3570,68 @@ fn compass_with_tracker(tracker: Tag, count: i32) -> Tag {
     ])
 }
 
+fn packed_slot(slot: i32, item: Tag) -> Tag {
+    Tag::compound([("slot", Tag::Int(slot)), ("item", item)])
+}
+
+fn packed_shulker(slots: Vec<Tag>, count: i32) -> Tag {
+    Tag::compound([
+        ("id", text("minecraft:shulker_box")),
+        ("count", Tag::Int(count)),
+        (
+            "components",
+            Tag::compound([("minecraft:container", Tag::List(slots))]),
+        ),
+    ])
+}
+
+fn fixture_shulker_contents() -> Vec<Tag> {
+    vec![
+        packed_slot(0, plain_stack("minecraft:emerald", 13)),
+        packed_slot(8, plain_stack("minecraft:ender_pearl", 16)),
+        packed_slot(26, plain_stack("minecraft:apple", 1)),
+    ]
+}
+
+#[test]
+fn packed_shulker_keeps_sparse_slots_and_refuses_ambiguous_or_nested_items() {
+    let empty = plain_stack("minecraft:shulker_box", 1);
+    assert_eq!(stage::portable_stack(&empty), Ok(empty));
+    let source = packed_shulker(fixture_shulker_contents(), 1);
+    assert_eq!(stage::portable_stack(&source), Ok(source));
+    assert!(stage::portable_stack(&packed_shulker(fixture_shulker_contents(), 2)).is_err());
+    let cap = packed_shulker(
+        (0..27)
+            .map(|i| packed_slot(i, plain_stack("minecraft:emerald", 64)))
+            .collect(),
+        1,
+    );
+    assert_eq!(stage::portable_stack(&cap), Ok(cap));
+    let box_in_box = packed_shulker(fixture_shulker_contents(), 1);
+    for (slot, item) in [
+        (-1, plain_stack("minecraft:apple", 1)),
+        (27, plain_stack("minecraft:apple", 1)),
+        (1, plain_stack("minecraft:ender_pearl", 17)),
+        (1, plain_stack("minecraft:diamond_pickaxe", 2)),
+        (1, plain_stack("minecraft:apple", 0)),
+        (1, plain_stack("minecraft:chain", 1)),
+        (1, plain_stack("other:emerald", 1)),
+        (1, plain_stack("minecraft:shulker_box", 1)),
+        (1, box_in_box),
+        (1, bound_compass("minecraft:overworld", [0, 63, 0], None)),
+    ] {
+        assert!(stage::portable_stack(&packed_shulker(vec![packed_slot(slot, item)], 1)).is_err());
+    }
+    let mut duplicate = fixture_shulker_contents();
+    duplicate.push(packed_slot(8, plain_stack("minecraft:emerald", 1)));
+    assert!(stage::portable_stack(&packed_shulker(duplicate, 1)).is_err());
+    let malformed = Tag::compound([
+        ("slot", Tag::Byte(8)),
+        ("item", plain_stack("minecraft:emerald", 1)),
+    ]);
+    assert!(stage::portable_stack(&packed_shulker(vec![malformed], 1)).is_err());
+}
+
 #[test]
 fn lodestone_compass_keeps_only_one_canonical_tracked_vanilla_target() {
     for dim in [
@@ -4589,6 +4651,10 @@ fn pinned_offline_datafix_checks_portable_item_shapes() {
             bound_compass(dimension, [-273, 82, 291], tracked),
         );
     }
+    samples.insert(
+        "packed_shulker_box".into(),
+        packed_shulker(fixture_shulker_contents(), 1),
+    );
     samples.insert(
         "plain_filled_map".into(),
         stage::portable_stack(&plain_map(17)).unwrap(),
@@ -5642,10 +5708,21 @@ fn upstream_java_gametest_then_lootr_overlay() {
         panic!("missing second claim");
     };
     let with_seek_horn = table == "minecraft:chests/pillager_outpost";
+    let with_packed_shulker = std::env::var("LOOTR_FIXTURE_PACKED_SHULKER").as_deref() == Ok("yes");
     assert_eq!(
         items.len(),
-        3 + extra_stacks.len() + usize::from(with_map) + usize::from(with_seek_horn)
+        3 + extra_stacks.len()
+            + usize::from(with_map)
+            + usize::from(with_seek_horn)
+            + usize::from(with_packed_shulker)
     );
+    if with_packed_shulker {
+        assert_eq!(
+            items.get(&"25".into()),
+            Some(&packed_shulker(fixture_shulker_contents(), 1)),
+            "the migrated private item must retain exact vanilla box slots and counts"
+        );
+    }
     if with_map {
         let map = items.get(&"26".into()).expect("stocked map slot");
         let id = int(map.get("components").unwrap(), "minecraft:map_id").unwrap();

@@ -39,6 +39,7 @@ import net.minecraft.class_8934;
 import net.minecraft.class_9278;
 import net.minecraft.class_9262;
 import net.minecraft.class_9288;
+import net.minecraft.class_9282;
 import net.minecraft.class_9283;
 import net.minecraft.class_9284;
 import it.unimi.dsi.fastutil.ints.IntList;
@@ -223,6 +224,22 @@ public final class JavaLootrFixture implements FabricGameTest {
             enchantments.method_57547(bookEnchant, 3);
             class_1890.method_57530(book, enchantments.method_57549().method_58449(false));
             inventory.method_5447(9, book);
+            if (Boolean.getBoolean("lootr.fixture.dyed_leather")) {
+                var armor = new class_1799(class_7923.field_41178.method_10223(
+                    class_2960.method_60654("minecraft:leather_chestplate")), 1);
+                if (armor.method_7914() != 1 || armor.method_7936() != 80) {
+                    throw new IllegalStateException("unexpected leather chestplate limits");
+                }
+                armor.method_7974(37);
+                armor.method_57379(class_9334.field_49644, new class_9282(0x336699, false));
+                var protection = world.method_30349().method_46762(class_7924.field_41265)
+                    .method_46747(class_5321.method_29179(class_7924.field_41265,
+                        class_2960.method_60654("minecraft:protection")));
+                var armorEnchants = new class_9304.class_9305(class_9304.field_49385);
+                armorEnchants.method_57547(protection, 2);
+                class_1890.method_57530(armor, armorEnchants.method_57549().method_58449(false));
+                inventory.method_5447(19, armor);
+            }
             if (Boolean.getBoolean("lootr.fixture.patterned_shield")) {
                 var shield = new class_1799(class_7923.field_41178.method_10223(
                     class_2960.method_60654("minecraft:shield")), 1);

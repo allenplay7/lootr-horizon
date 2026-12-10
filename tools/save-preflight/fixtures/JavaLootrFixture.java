@@ -33,6 +33,7 @@ import net.minecraft.class_7924;
 import net.minecraft.class_7923;
 import net.minecraft.class_8053;
 import net.minecraft.class_8934;
+import net.minecraft.class_9278;
 import net.minecraft.class_9298;
 import net.minecraft.class_9304;
 import net.minecraft.class_9334;
@@ -262,6 +263,12 @@ public final class JavaLootrFixture implements FabricGameTest {
                         var applied = new class_9304.class_9305(class_9304.field_49385);
                         applied.method_57547(piercing, 4);
                         class_1890.method_57530(sample, applied.method_57549().method_58449(false));
+                        if (Boolean.getBoolean("lootr.fixture.loaded_crossbow")) {
+                            var arrow = class_7923.field_41178.method_10223(
+                                class_2960.method_60654("minecraft:arrow"));
+                            sample.method_57379(class_9334.field_49649,
+                                class_9278.method_57439(new class_1799(arrow, 1)));
+                        }
                     }
                 }
                 if (table.equals("trial_chambers/supply")) {

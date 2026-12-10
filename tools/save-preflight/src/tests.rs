@@ -2633,6 +2633,123 @@ const ANCIENT_CITY_SAMPLE: &[(&str, i32)] = &[
     ("minecraft:diamond_leggings", 1),
 ];
 
+const END_CITY_SAMPLE: &[(&str, i32)] = &[
+    ("minecraft:diamond_sword", 1),
+    ("minecraft:diamond_helmet", 1),
+    ("minecraft:diamond_chestplate", 1),
+    ("minecraft:diamond_leggings", 1),
+    ("minecraft:diamond_boots", 1),
+    ("minecraft:diamond_shovel", 1),
+    ("minecraft:iron_sword", 1),
+    ("minecraft:iron_helmet", 1),
+    ("minecraft:iron_chestplate", 1),
+    ("minecraft:iron_leggings", 1),
+    ("minecraft:iron_boots", 1),
+    ("minecraft:iron_shovel", 1),
+    ("minecraft:spire_armor_trim_smithing_template", 64),
+    ("minecraft:diamond_horse_armor", 1),
+    ("minecraft:iron_horse_armor", 1),
+    ("minecraft:golden_horse_armor", 1),
+    ("minecraft:beetroot_seeds", 64),
+];
+
+const END_CITY_DURABILITIES: [i32; 12] =
+    [1561, 363, 528, 495, 429, 1561, 250, 165, 240, 225, 195, 250];
+const END_CITY_ENCHANTS: [[(&str, i32); 2]; 6] = [
+    [("minecraft:sharpness", 4), ("minecraft:looting", 3)],
+    [("minecraft:aqua_affinity", 1), ("minecraft:respiration", 3)],
+    [("minecraft:protection", 4), ("minecraft:unbreaking", 3)],
+    [("minecraft:fire_protection", 3), ("minecraft:mending", 1)],
+    [
+        ("minecraft:feather_falling", 4),
+        ("minecraft:depth_strider", 3),
+    ],
+    [("minecraft:efficiency", 5), ("minecraft:silk_touch", 1)],
+];
+
+fn end_city_pair(index: usize) -> (Tag, Tag) {
+    let id = END_CITY_SAMPLE[index].0;
+    let [(first, first_level), (second, second_level)] = END_CITY_ENCHANTS[index % 6];
+    let hidden = index < 6;
+    let mut java = java_applied_enchant_stack(id, &END_CITY_ENCHANTS[index % 6], hidden);
+    let mut horizon = horizon_single_enchant_stack(id, first, first_level, hidden);
+    let parts = horizon.get_mut("components").unwrap();
+    let Some(Tag::Compound(levels)) = parts.get_mut("minecraft:enchantments") else {
+        unreachable!();
+    };
+    levels.insert(second.into(), Tag::Int(second_level));
+    for stack in [&mut java, &mut horizon] {
+        let Some(Tag::Compound(parts)) = stack.get_mut("components") else {
+            unreachable!();
+        };
+        parts.insert(
+            "minecraft:damage".into(),
+            Tag::Int(END_CITY_DURABILITIES[index] - 11),
+        );
+    }
+    (java, horizon)
+}
+
+#[test]
+fn end_city_equipment_keeps_exact_wear_levels_and_tooltip_and_refuses_invalid_patches() {
+    for (i, durability) in END_CITY_DURABILITIES.into_iter().enumerate() {
+        let (source, expected) = end_city_pair(i);
+        assert_eq!(stage::portable_stack(&source), Ok(expected));
+        assert!(stage::portable_stack(&plain_stack(END_CITY_SAMPLE[i].0, 2)).is_err());
+        let mut broken = source;
+        let Some(Tag::Compound(parts)) = broken.get_mut("components") else {
+            unreachable!();
+        };
+        parts.insert("minecraft:damage".into(), Tag::Int(durability));
+        assert!(stage::portable_stack(&broken).is_err());
+    }
+    for (item, enchantments) in [
+        (
+            "iron_sword",
+            vec![("minecraft:sharpness", 1), ("minecraft:smite", 1)],
+        ),
+        (
+            "diamond_chestplate",
+            vec![
+                ("minecraft:protection", 4),
+                ("minecraft:blast_protection", 1),
+            ],
+        ),
+        (
+            "iron_boots",
+            vec![
+                ("minecraft:depth_strider", 2),
+                ("minecraft:frost_walker", 1),
+            ],
+        ),
+        (
+            "diamond_shovel",
+            vec![("minecraft:fortune", 3), ("minecraft:silk_touch", 1)],
+        ),
+        ("diamond_leggings", vec![("minecraft:feather_falling", 1)]),
+        ("iron_helmet", vec![("minecraft:respiration", 4)]),
+    ] {
+        let item = java_applied_enchant_stack(&format!("minecraft:{item}"), &enchantments, false);
+        assert!(stage::portable_stack(&item).is_err());
+    }
+    let mut trimmed = end_city_pair(2).0;
+    let Some(Tag::Compound(parts)) = trimmed.get_mut("components") else {
+        unreachable!();
+    };
+    parts.insert("minecraft:trim".into(), Tag::Compound(Compound::new()));
+    assert!(stage::portable_stack(&trimmed).is_err());
+    assert_eq!(
+        stage::portable_stack(&plain_stack(
+            "minecraft:spire_armor_trim_smithing_template",
+            64
+        )),
+        Ok(plain_stack(
+            "minecraft:spire_armor_trim_smithing_template",
+            64
+        ))
+    );
+}
+
 fn ancient_equipment_pair(id: &str) -> (Tag, Tag) {
     let (first, level, second, hidden) = match id {
         "minecraft:diamond_hoe" => ("minecraft:efficiency", 5, "minecraft:fortune", true),
@@ -2975,7 +3092,7 @@ const WEAPONSMITH_SAMPLE: &[(&str, i32)] = &[
 ];
 
 #[test]
-fn weaponsmith_plain_items_round_trip_without_accepting_overflow_or_armor_patches() {
+fn weaponsmith_plain_items_round_trip_without_accepting_overflow_or_unknown_patches() {
     for &(id, limit) in WEAPONSMITH_SAMPLE {
         let plain = plain_stack(id, limit);
         assert_eq!(stage::portable_stack(&plain), Ok(plain), "{id}");
@@ -2990,7 +3107,7 @@ fn weaponsmith_plain_items_round_trip_without_accepting_overflow_or_armor_patche
     };
     item.insert(
         "components".into(),
-        Tag::compound([("minecraft:damage", Tag::Int(1))]),
+        Tag::compound([("minecraft:repair_cost", Tag::Int(1))]),
     );
     assert!(stage::portable_stack(&armor).is_err());
 }
@@ -4306,6 +4423,7 @@ fn upstream_java_gametest_then_lootr_overlay() {
     let (table, extra_stacks) = match std::env::var("LOOTR_FIXTURE_TABLE").as_deref() {
         Ok("simple_dungeon") => (TABLE, &[][..]),
         Ok("ancient_city") => ("minecraft:chests/ancient_city", ANCIENT_CITY_SAMPLE),
+        Ok("end_city_treasure") => ("minecraft:chests/end_city_treasure", END_CITY_SAMPLE),
         Ok("abandoned_mineshaft") => ("minecraft:chests/abandoned_mineshaft", MINESHAFT_SAMPLE),
         Ok("desert_pyramid") => ("minecraft:chests/desert_pyramid", DESERT_PYRAMID_SAMPLE),
         Ok("buried_treasure") => ("minecraft:chests/buried_treasure", BURIED_TREASURE_SAMPLE),
@@ -5003,6 +5121,12 @@ fn upstream_java_gametest_then_lootr_overlay() {
             };
             patch.insert("minecraft:damage".into(), Tag::Int(damage));
             assert_eq!(stack, &expected, "saved trial corridor tool at slot {slot}");
+        } else if table == "minecraft:chests/end_city_treasure" && offset < 12 {
+            assert_eq!(
+                stack,
+                &end_city_pair(offset).1,
+                "saved End City equipment slot {slot}"
+            );
         } else if table == "minecraft:chests/ancient_city"
             && matches!(id, "minecraft:diamond_hoe" | "minecraft:diamond_leggings")
         {

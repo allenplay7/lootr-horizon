@@ -17,7 +17,8 @@ const MAX_OPEN_HISTORY: usize = 4096;
 
 // Plain simple_dungeon, abandoned_mineshaft, desert_pyramid,
 // buried_treasure, shipwreck supply and map, ocean ruin, village weaponsmith,
-// pillager outpost, Nether fortress, stronghold, trial corridor and the verified ancient city subset plus fixture items.
+// pillager outpost, Nether fortress, stronghold, trial corridor and the verified
+// Ancient City and End City subsets plus fixture items.
 // The pinned DataFixer fixture checks that their saved IDs and counts do not change.
 pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:acacia_planks", 64),
@@ -56,10 +57,15 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:dark_oak_log", 64),
     ("minecraft:detector_rail", 64),
     ("minecraft:diamond", 64),
+    ("minecraft:diamond_boots", 1),
+    ("minecraft:diamond_chestplate", 1),
+    ("minecraft:diamond_helmet", 1),
     ("minecraft:diamond_horse_armor", 1),
     (DIAMOND_HOE, 1),
     (DIAMOND_LEGGINGS, 1),
     ("minecraft:diamond_pickaxe", 1),
+    ("minecraft:diamond_shovel", 1),
+    ("minecraft:diamond_sword", 1),
     ("minecraft:dune_armor_trim_smithing_template", 64),
     ("minecraft:feather", 64),
     (FISHING_ROD, 1),
@@ -90,6 +96,7 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:iron_leggings", 1),
     ("minecraft:iron_pickaxe", 1),
     ("minecraft:iron_sword", 1),
+    ("minecraft:iron_shovel", 1),
     ("minecraft:lapis_lazuli", 64),
     ("minecraft:leather_boots", 1),
     ("minecraft:leather_chestplate", 1),
@@ -122,6 +129,7 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:scaffolding", 64),
     ("minecraft:sentry_armor_trim_smithing_template", 64),
     ("minecraft:spider_eye", 64),
+    ("minecraft:spire_armor_trim_smithing_template", 64),
     (STONE_AXE, 1),
     (STONE_PICKAXE, 1),
     ("minecraft:string", 64),
@@ -173,7 +181,7 @@ const MINING_TOOL_ENCHANTMENT_LIMITS: &[(&str, i32)] = &[
 ];
 
 // Intersection of the two vanilla supported-item and loot enchantment tags.
-const LEGGINGS_LOOT_ENCHANTMENT_LIMITS: &[(&str, i32)] = &[
+const ARMOR_LOOT_ENCHANTMENT_LIMITS: &[(&str, i32)] = &[
     ("binding_curse", 1),
     ("blast_protection", 4),
     ("fire_protection", 4),
@@ -189,6 +197,30 @@ const PROTECTION_FAMILY: &[&str] = &[
     "minecraft:fire_protection",
     "minecraft:projectile_protection",
     "minecraft:protection",
+];
+const SWORD_LOOT_ENCHANTMENT_LIMITS: &[(&str, i32)] = &[
+    ("bane_of_arthropods", 5),
+    ("fire_aspect", 2),
+    ("knockback", 2),
+    ("looting", 3),
+    ("mending", 1),
+    ("sharpness", 5),
+    ("smite", 5),
+    ("sweeping_edge", 3),
+    ("unbreaking", 3),
+    ("vanishing_curse", 1),
+];
+const SWORD_DAMAGE_FAMILY: &[&str] = &[
+    "minecraft:bane_of_arthropods",
+    "minecraft:sharpness",
+    "minecraft:smite",
+];
+const BOOT_MOVEMENT_FAMILY: &[&str] = &["minecraft:depth_strider", "minecraft:frost_walker"];
+const HELMET_LOOT_EXTRAS: &[(&str, i32)] = &[("aqua_affinity", 1), ("respiration", 3)];
+const BOOT_LOOT_EXTRAS: &[(&str, i32)] = &[
+    ("depth_strider", 3),
+    ("feather_falling", 4),
+    ("frost_walker", 2),
 ];
 
 // All built-in Java 1.21.1 enchantment IDs and max_level values agree with
@@ -534,22 +566,21 @@ pub(super) fn portable_stack(item: &Tag) -> Result<Tag> {
         GOAT_HORN => migrate_horn(patch)?,
         POTION | TIPPED_ARROW => migrate_standard_potion_contents(&id, patch)?,
         SUSPICIOUS_STEW => migrate_shipwreck_stew(patch)?,
-        DIAMOND_PICKAXE | DIAMOND_HOE => {
+        DIAMOND_PICKAXE | DIAMOND_HOE | "minecraft:diamond_shovel" => {
             migrate_equipment_components(&patch, 1561, MINING_TOOL_ENCHANTMENT_LIMITS)?
         }
-        IRON_PICKAXE => migrate_equipment_components(&patch, 250, MINING_TOOL_ENCHANTMENT_LIMITS)?,
-        DIAMOND_LEGGINGS => {
+        IRON_PICKAXE | "minecraft:iron_shovel" => {
+            migrate_equipment_components(&patch, 250, MINING_TOOL_ENCHANTMENT_LIMITS)?
+        }
+        "minecraft:iron_sword" | "minecraft:diamond_sword" => {
+            let durability = if id == "minecraft:iron_sword" {
+                250
+            } else {
+                1561
+            };
             let converted =
-                migrate_equipment_components(&patch, 495, LEGGINGS_LOOT_ENCHANTMENT_LIMITS)?;
-            if let Some(Tag::Compound(levels)) = converted.get(&APPLIED_ENCHANTMENTS.into())
-                && PROTECTION_FAMILY
-                    .iter()
-                    .filter(|&&id| levels.contains_key(&id.into()))
-                    .count()
-                    > 1
-            {
-                return Err("leggings cannot combine incompatible protection enchantments".into());
-            }
+                migrate_equipment_components(&patch, durability, SWORD_LOOT_ENCHANTMENT_LIMITS)?;
+            reject_enchantment_conflict(&converted, SWORD_DAMAGE_FAMILY)?;
             converted
         }
         IRON_AXE | STONE_AXE | STONE_PICKAXE => migrate_trial_tool(&id, patch)?,
@@ -558,6 +589,7 @@ pub(super) fn portable_stack(item: &Tag) -> Result<Tag> {
         | "minecraft:leather_chestplate"
         | "minecraft:leather_helmet"
         | "minecraft:leather_leggings" => migrate_single_loot_enchantment(&id, &patch)?,
+        _ if armor_profile(&id).is_some() => migrate_loot_armor(&id, &patch)?,
         _ if patch.is_empty() => Compound::new(),
         _ => return Err("item components need host data-fixing".into()),
     };
@@ -576,6 +608,48 @@ pub(super) fn portable_stack(item: &Tag) -> Result<Tag> {
         stack.insert("components".into(), Tag::Compound(converted));
     }
     Ok(Tag::Compound(stack))
+}
+
+// Exact 1.21.1/26.3 durability and built-in loot compatibility for the iron
+// and diamond End City armor. This does not admit trims or generic gear patches.
+fn armor_profile(id: &str) -> Option<(i32, &'static [(&'static str, i32)])> {
+    Some(match id {
+        "minecraft:iron_helmet" => (165, HELMET_LOOT_EXTRAS),
+        "minecraft:diamond_helmet" => (363, HELMET_LOOT_EXTRAS),
+        "minecraft:iron_chestplate" => (240, &[]),
+        "minecraft:diamond_chestplate" => (528, &[]),
+        "minecraft:iron_leggings" => (225, &[]),
+        DIAMOND_LEGGINGS => (495, &[]),
+        "minecraft:iron_boots" => (195, BOOT_LOOT_EXTRAS),
+        "minecraft:diamond_boots" => (429, BOOT_LOOT_EXTRAS),
+        _ => return None,
+    })
+}
+
+fn migrate_loot_armor(id: &str, patch: &Compound) -> Result<Compound> {
+    let (durability, extra) = armor_profile(id).ok_or("unsupported Java loot armor")?;
+    let limits: Vec<_> = ARMOR_LOOT_ENCHANTMENT_LIMITS
+        .iter()
+        .chain(extra)
+        .copied()
+        .collect();
+    let converted = migrate_equipment_components(patch, durability, &limits)?;
+    reject_enchantment_conflict(&converted, PROTECTION_FAMILY)?;
+    reject_enchantment_conflict(&converted, BOOT_MOVEMENT_FAMILY)?;
+    Ok(converted)
+}
+
+fn reject_enchantment_conflict(data: &Compound, family: &[&str]) -> Result<()> {
+    if let Some(Tag::Compound(levels)) = data.get(&APPLIED_ENCHANTMENTS.into())
+        && family
+            .iter()
+            .filter(|&&id| levels.contains_key(&id.into()))
+            .count()
+            > 1
+    {
+        return Err("equipment cannot combine mutually exclusive enchantments".into());
+    }
+    Ok(())
 }
 
 fn migrate_horn(patch: Compound) -> Result<Compound> {

@@ -97,6 +97,11 @@ public final class JavaLootrFixture implements FabricGameTest {
                 "echo_shard", "lead", "sculk", "sculk_catalyst", "sculk_sensor",
                 "silence_armor_trim_smithing_template", "soul_torch", "ward_armor_trim_smithing_template",
                 "potion", "diamond_hoe", "diamond_leggings"};
+            case "end_city_treasure" -> new String[]{"diamond_sword", "diamond_helmet",
+                "diamond_chestplate", "diamond_leggings", "diamond_boots", "diamond_shovel",
+                "iron_sword", "iron_helmet", "iron_chestplate", "iron_leggings", "iron_boots",
+                "iron_shovel", "spire_armor_trim_smithing_template", "diamond_horse_armor",
+                "iron_horse_armor", "golden_horse_armor", "beetroot_seeds"};
             case "abandoned_mineshaft" -> new String[]{"activator_rail", "detector_rail",
                 "glow_berries", "iron_pickaxe", "lapis_lazuli", "powered_rail", "rail", "torch"};
             case "desert_pyramid" -> new String[]{"dune_armor_trim_smithing_template", "sand", "spider_eye"};
@@ -207,7 +212,10 @@ public final class JavaLootrFixture implements FabricGameTest {
                          "stone_axe", "golden_helmet", "fishing_rod", "iron_boots",
                          "iron_chestplate", "iron_helmet", "iron_leggings", "crossbow", "goat_horn",
                          "flint_and_steel", "golden_chestplate", "golden_sword", "iron_axe",
-                         "stone_pickaxe", "milk_bucket" -> 1;
+                         "stone_pickaxe", "milk_bucket", "diamond_sword", "diamond_helmet",
+                         "diamond_chestplate", "diamond_leggings", "diamond_boots",
+                         "diamond_shovel", "iron_shovel", "iron_horse_armor", "diamond_horse_armor",
+                         "golden_horse_armor" -> 1;
                     case "tipped_arrow" -> 8;
                     case "ender_pearl", "bamboo_hanging_sign" -> 16;
                     default -> 64;
@@ -260,6 +268,40 @@ public final class JavaLootrFixture implements FabricGameTest {
                     applied.method_57547(first, hoe ? 5 : 4);
                     applied.method_57547(second, 3);
                     class_1890.method_57530(sample, applied.method_57549().method_58449(!hoe));
+                }
+                if (table.equals("end_city_treasure") && i < 12) {
+                    var durability = switch (extras[i]) {
+                        case "diamond_sword", "diamond_shovel" -> 1561;
+                        case "diamond_helmet" -> 363;
+                        case "diamond_chestplate" -> 528;
+                        case "diamond_leggings" -> 495;
+                        case "diamond_boots" -> 429;
+                        case "iron_sword", "iron_shovel" -> 250;
+                        case "iron_helmet" -> 165;
+                        case "iron_chestplate" -> 240;
+                        case "iron_leggings" -> 225;
+                        case "iron_boots" -> 195;
+                        default -> throw new IllegalStateException("unexpected End City equipment");
+                    };
+                    if (sample.method_7936() != durability) {
+                        throw new IllegalStateException("unexpected End City durability for " + id);
+                    }
+                    sample.method_7974(durability - 11);
+                    var group = i % 6;
+                    var names = new String[][]{
+                        {"sharpness", "looting"}, {"aqua_affinity", "respiration"},
+                        {"protection", "unbreaking"}, {"fire_protection", "mending"},
+                        {"feather_falling", "depth_strider"}, {"efficiency", "silk_touch"}
+                    };
+                    var levels = new int[][]{{4, 3}, {1, 3}, {4, 3}, {3, 1}, {4, 3}, {5, 1}};
+                    var registry = world.method_30349().method_46762(class_7924.field_41265);
+                    var applied = new class_9304.class_9305(class_9304.field_49385);
+                    for (int enchant = 0; enchant < 2; enchant++) {
+                        var entry = registry.method_46747(class_5321.method_29179(class_7924.field_41265,
+                            class_2960.method_60654("minecraft:" + names[group][enchant])));
+                        applied.method_57547(entry, levels[group][enchant]);
+                    }
+                    class_1890.method_57530(sample, applied.method_57549().method_58449(i >= 6));
                 }
                 var stackCap = (table.equals("ancient_city") && !extras[i].equals("potion") && !ancientEquipment)
                     || extras[i].equals("tipped_arrow") ? 64 : count;

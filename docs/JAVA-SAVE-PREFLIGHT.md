@@ -96,7 +96,7 @@ Staging accepts supported plain items from the 1.21.1 `simple_dungeon`,
 `shipwreck_supply`, `shipwreck_map`, `underwater_ruin_big`, `underwater_ruin_small`,
 `village/village_weaponsmith`, `pillager_outpost`, `nether_bridge`,
 `stronghold_library`, `stronghold_corridor`, `trial_chambers/corridor`, and the
-checked `ancient_city` subset, the standard Water Breathing potion from
+checked `ancient_city` and `end_city_treasure` subsets, the standard Water Breathing potion from
 buried treasure, single-effect shipwreck stew, standard enchanted books, plain emeralds
 and diamonds, and iron and diamond pickaxes with optional damage and vanilla
 enchantments. Item-specific stack limits must agree with the Java 1.21.1 and
@@ -116,9 +116,7 @@ one compatible built-in loot enchantment, including whether its enchantment tool
 The buried treasure potion must contain exactly the verified vanilla
 Water Breathing profile, with a count of one. Potion variants outside
 the verified profiles, colors, custom effects, and unsupported stack
-patches still refuse the entire export. The buried
-treasure sword and chestplate support only their plain versions, with the
-same literal-name handling as other supported stacks.
+patches still refuse the entire export.
 The Ancient City subset adds plain amethyst shards, candles, Disc Fragment
 5, echo shards, leads, sculk, catalysts, sensors, soul torches, and the
 Silence and Ward templates. It preserves the standard Strong Regeneration
@@ -133,6 +131,16 @@ and arbitrary component patches are refused rather than stripped.
 Swift Sneak on leggings is outside the verified loot set, even though
 the separate Swift Sneak book is supported. Custom potion contents and
 a multi-potion stack still refuse the whole export.
+
+The End City subset preserves the built-in loot enchantments, their
+tooltip visibility and in-range wear on iron and diamond swords,
+pickaxes, shovels and all four armor pieces. The allowed levels and
+compatible item groups are shared by both vanilla registries. Mutually
+exclusive damage, protection, mining, and boot movement enchantments
+are refused rather than silently changed. Plain Spire smithing templates
+and horse armor keep their original IDs and counts. This does not apply
+a trim to a piece of armor. Trimmed, custom or otherwise unsupported
+patches still block the whole copy.
 
 Shipwreck stew must contain exactly one of the six vanilla supply-table
 effects with a duration the table can roll. Non-instant effects keep their
@@ -483,8 +491,8 @@ to save apples in slot 10, the four undamaged iron armor pieces in slots
 and obsidian in slot 16. Each armor stack contains one item. The other
 stacks contain 64 each. Apply the two-player withdrawal and restart
 checks below to all seven slots. The fixture does not generate a village
-or test loot rolls. Damaged, enchanted or otherwise unsupported iron
-armor components still refuse the export.
+or test loot rolls. Iron armor with supported wear and enchantments uses
+the same rules as the End City subset. Other armor components are refused.
 
 Use `--fixture-table pillager_outpost --fixture-container barrel` to save
 arrows, a plain crossbow, dark oak logs, experience bottles, a plain goat
@@ -640,6 +648,26 @@ Their diamond leggings keep visible Protection IV and Unbreaking III
 with no added wear. Neither
 owner should receive any new items, the neighboring vanilla chest must
 keep both iron ingots, and the stopped input export must remain unchanged.
+
+### Generate an End City claim fixture
+
+Pass `--fixture-table end_city_treasure --fixture-container barrel
+--fixture-dimension end` to the pinned Java GameTest with a new
+`--export-fixture` directory. Java places a barrel with the real End City
+loot-table ID in the End and saves the two owners' claims and a separate
+vanilla chest. It deliberately seeds representative gear through the Lootr
+save API, so this procedure does not reproduce generation of an End City
+or a random loot roll.
+
+Open the disposable copy with each owner, targeting the saved End
+coordinates in `fixture.json`. Reload it and withdraw all 20 stocked
+stacks, then restart and attempt withdrawal again. Verify the original
+wear and enchantment levels of all 12 sword, shovel and armor stacks.
+The six diamond stacks hide applied enchantments and the six iron stacks
+show them. The depleted owner's inventory must stay empty, the other
+owner must get each exported stack exactly once, and the neighboring
+vanilla chest must still contain its two iron ingots. The source export
+must not be opened or changed by either client.
 
 ### Generate a Nether or End fixture
 

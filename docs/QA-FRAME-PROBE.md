@@ -19,7 +19,7 @@ new output directory and does not open or modify any save.
 1. Install `dist/lootr_frame_probe.hmod` on the authority for a disposable
    world. Copy the generated `generated` directory into that world while the
    authority is stopped. Launch with `--game-tests`. The probe only examines
-   joins in the test area of the Overworld. Do not use personal worlds for this.
+   the documented test areas. Do not use personal worlds for this.
 2. Prepare a safe floor around the following positions and place both frames.
 
    ```text
@@ -80,3 +80,50 @@ The pinned host [builds the End City ship frame from a data marker](https://gith
 That separate path is why a template-entity-only extension would be insufficient.
 Linux and Windows CI build and test the fixture and generate its template. They
 do not install the probe or run the world. The installed Windows rerun is pending.
+
+## Compare a naturally generated End ship and an ordinary frame
+
+Use the pinned December Horizon 26.3 host
+(`11cd4438f756aa5ed1fb90802dfde0cf7a9e38be`), a fresh **disposable** world
+with seed 42 and structures enabled, and two separate clients. Install
+the standalone frame probe on the server. For a Wasm fixture, build it
+with `python tools/frame_probe.py --cli <pinned-cli> --wasm` and install
+`dist/lootr_frame_probe-wasm.hmod`. The production Lootr package is separate.
+
+1. Start the server with game tests enabled. Run these commands in the
+   server console. Do not place a template or manually summon the ship's
+   test frame. The positive control is natural structure generation.
+
+   ```text
+   execute in minecraft:the_end positioned 1200 85 1200 run locate structure minecraft:end_city
+   execute in minecraft:the_end run forceload add 1888 608 2080 800
+   execute in minecraft:the_end positioned 2078 93 713 run data get entity @e[type=minecraft:item_frame,distance=..2,limit=1,sort=nearest]
+   lootr-frame-probe-report
+   ```
+
+   The locate result must be around `1984 ~ 704`. The resulting frame's
+   anchor must be `2078 93 713`, west-facing at rotation 0 with exactly one
+   elytra. The report must not overflow. Capture the join's disk flag and
+   appearance independently of the vanilla data command. The report is
+   console-only and refuses when game tests are disabled.
+2. Place a separate stone support at `2094 117 713` and summon a normal
+   frame at `2093 117 713` in the End with
+   `{block_pos:[I;2093,117,713],Facing:4b,ItemRotation:0b,Item:{id:"minecraft:elytra",count:1}}`.
+   Compare its join with the natural frame, then tag **only** the natural
+   frame with `lootr_frame_probe`. From safe platforms west of each frame,
+   rotate the natural frame with each client in turn and the control
+   with one of them. Only the acting player should receive the counter
+   for a tagged click. Neither click pathway pays the player any item.
+3. Restart and compare both disk-load receipts, actual frame data and
+   saved rotations. Reconnect the same second player, rotate the ship
+   frame again and check that its counter resumes from 2. Then take both
+   players out of range and remove the two supports separately. Each
+   normal shared frame must drop one frame and one elytra.
+4. Keep a separate already-converted Lootr holder and ordinary stocked
+   barrel in the Overworld. Verify both existing personal claims, their
+   signed seed and the ordinary stock through restart. The spent owner
+   gets no repeat loot and the stocked owner gets exactly one item.
+
+This diagnostic distinguishes known test inputs externally. It does
+not infer provenance from any join flag or appearance, modify frame
+contents, or implement private frame loot.

@@ -695,6 +695,16 @@ stays empty. Neither owner should receive anything on the final reopen.
 The separate ordinary chest must retain both iron ingots, and the stopped
 input export must remain byte-identical.
 
+This sequence passed on the pinned `11cd443` Horizon 26.3 Linux dedicated
+host with the checked v0.4.5 Wasm package and two loopback clients. The
+DataFixer converted the Java 1.21.1 save and the staged claims retained
+the two distinct owners, the signed seed, all nine gear component
+patches, and exact item counts. The stocked owner withdrew all 20 stacks
+on the second launch. Neither owner got more on the third, and the
+ordinary chest and all 31 stopped export files stayed unchanged. The
+spent owner's inventory stayed empty and no loose items appeared. This
+is a disposable fixture result, not a general migration guarantee.
+
 ### Generate a Nether or End fixture
 
 Add `--fixture-dimension nether` or `--fixture-dimension end` to the

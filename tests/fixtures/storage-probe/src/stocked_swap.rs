@@ -49,8 +49,15 @@ fn fixture_payload(title: Option<&str>, viewers: Option<usize>, data: &Compound)
     title == Some(MARKER)
         && viewers == Some(0)
         && data
-            .keys()
-            .all(|key| matches!(key.to_string().as_deref(), Ok("Items" | "CustomName")))
+            .iter()
+            .all(|(key, value)| match key.to_string().as_deref() {
+                Ok("Items" | "CustomName") => true,
+                Ok("components") => {
+                    matches!(value, Tag::Compound(components) if components.is_empty())
+                }
+                Ok("keepPacked") => value == &Tag::Byte(0),
+                _ => false,
+            })
         && matches!(data.get(&"Items".into()), Some(Tag::List(items)) if items.len() == 1)
 }
 
@@ -155,6 +162,18 @@ mod tests {
         assert!(!fixture_payload(Some(MARKER), Some(1), &data));
         assert!(!fixture_payload(Some(MARKER), None, &data));
         assert!(!fixture_payload(Some("Someone's chest"), Some(0), &data));
+        data.insert("components".into(), Tag::Compound(Compound::new()));
+        data.insert("keepPacked".into(), Tag::Byte(0));
+        assert!(fixture_payload(Some(MARKER), Some(0), &data));
+        data.insert("keepPacked".into(), Tag::Byte(1));
+        assert!(!fixture_payload(Some(MARKER), Some(0), &data));
+        data.insert("keepPacked".into(), Tag::Byte(0));
+        data.insert(
+            "components".into(),
+            Tag::compound([("fixture:unknown", Tag::Int(1))]),
+        );
+        assert!(!fixture_payload(Some(MARKER), Some(0), &data));
+        data.insert("components".into(), Tag::Compound(Compound::new()));
         data.insert(
             "LootTable".into(),
             Tag::String("minecraft:chests/simple_dungeon".into()),

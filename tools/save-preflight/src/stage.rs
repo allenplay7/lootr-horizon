@@ -18,7 +18,7 @@ const MAX_OPEN_HISTORY: usize = 4096;
 // Plain simple_dungeon, abandoned_mineshaft, desert_pyramid,
 // buried_treasure, shipwreck supply and map, ocean ruin, village weaponsmith,
 // pillager outpost, Nether fortress, stronghold, trial corridor and the verified
-// Ancient City and End City subsets plus fixture items.
+// Ancient City, End City and ruined portal subsets plus fixture items.
 // The pinned DataFixer fixture checks that their saved IDs and counts do not change.
 pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:acacia_planks", 64),
@@ -40,6 +40,7 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:bamboo", 64),
     ("minecraft:bamboo_hanging_sign", 16),
     ("minecraft:bamboo_planks", 64),
+    ("minecraft:bell", 64),
     ("minecraft:beetroot_seeds", 64),
     ("minecraft:bone", 64),
     ("minecraft:bone_meal", 64),
@@ -68,6 +69,8 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:diamond_sword", 1),
     ("minecraft:dune_armor_trim_smithing_template", 64),
     ("minecraft:feather", 64),
+    ("minecraft:fire_charge", 64),
+    ("minecraft:flint", 64),
     (FISHING_ROD, 1),
     ("minecraft:flint_and_steel", 1),
     ("minecraft:emerald", 64),
@@ -78,11 +81,20 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:glow_berries", 64),
     (GOAT_HORN, 1),
     ("minecraft:gold_ingot", 64),
+    ("minecraft:gold_block", 64),
+    ("minecraft:glistering_melon_slice", 64),
     ("minecraft:gold_nugget", 64),
     ("minecraft:golden_apple", 64),
+    ("minecraft:golden_axe", 1),
+    ("minecraft:golden_boots", 1),
+    ("minecraft:golden_carrot", 64),
     ("minecraft:golden_chestplate", 1),
     ("minecraft:golden_helmet", 1),
     ("minecraft:golden_horse_armor", 1),
+    ("minecraft:golden_hoe", 1),
+    ("minecraft:golden_leggings", 1),
+    ("minecraft:golden_pickaxe", 1),
+    ("minecraft:golden_shovel", 1),
     ("minecraft:golden_sword", 1),
     ("minecraft:gunpowder", 64),
     ("minecraft:heart_of_the_sea", 64),
@@ -93,11 +105,13 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:iron_helmet", 1),
     ("minecraft:iron_horse_armor", 1),
     ("minecraft:iron_ingot", 64),
+    ("minecraft:iron_nugget", 64),
     ("minecraft:iron_leggings", 1),
     ("minecraft:iron_pickaxe", 1),
     ("minecraft:iron_sword", 1),
     ("minecraft:iron_shovel", 1),
     ("minecraft:lapis_lazuli", 64),
+    ("minecraft:light_weighted_pressure_plate", 64),
     ("minecraft:leather_boots", 1),
     ("minecraft:leather_chestplate", 1),
     ("minecraft:leather_helmet", 1),
@@ -215,6 +229,9 @@ const SWORD_DAMAGE_FAMILY: &[&str] = &[
     "minecraft:sharpness",
     "minecraft:smite",
 ];
+const AXE_DAMAGE_ENCHANTMENTS: &[(&str, i32)] =
+    &[("bane_of_arthropods", 5), ("sharpness", 5), ("smite", 5)];
+const GOLD_TOOL_DURABILITY: i32 = 32;
 const BOOT_MOVEMENT_FAMILY: &[&str] = &["minecraft:depth_strider", "minecraft:frost_walker"];
 const HELMET_LOOT_EXTRAS: &[(&str, i32)] = &[("aqua_affinity", 1), ("respiration", 3)];
 const BOOT_LOOT_EXTRAS: &[(&str, i32)] = &[
@@ -572,11 +589,28 @@ pub(super) fn portable_stack(item: &Tag) -> Result<Tag> {
         IRON_PICKAXE | "minecraft:iron_shovel" => {
             migrate_equipment_components(&patch, 250, MINING_TOOL_ENCHANTMENT_LIMITS)?
         }
-        "minecraft:iron_sword" | "minecraft:diamond_sword" => {
-            let durability = if id == "minecraft:iron_sword" {
-                250
-            } else {
-                1561
+        "minecraft:golden_hoe" | "minecraft:golden_pickaxe" | "minecraft:golden_shovel" => {
+            migrate_equipment_components(
+                &patch,
+                GOLD_TOOL_DURABILITY,
+                MINING_TOOL_ENCHANTMENT_LIMITS,
+            )?
+        }
+        "minecraft:golden_axe" => {
+            let limits: Vec<_> = MINING_TOOL_ENCHANTMENT_LIMITS
+                .iter()
+                .chain(AXE_DAMAGE_ENCHANTMENTS)
+                .copied()
+                .collect();
+            let converted = migrate_equipment_components(&patch, GOLD_TOOL_DURABILITY, &limits)?;
+            reject_enchantment_conflict(&converted, SWORD_DAMAGE_FAMILY)?;
+            converted
+        }
+        id @ ("minecraft:iron_sword" | "minecraft:diamond_sword" | "minecraft:golden_sword") => {
+            let durability = match id {
+                "minecraft:iron_sword" => 250,
+                "minecraft:golden_sword" => GOLD_TOOL_DURABILITY,
+                _ => 1561,
             };
             let converted =
                 migrate_equipment_components(&patch, durability, SWORD_LOOT_ENCHANTMENT_LIMITS)?;
@@ -611,9 +645,13 @@ pub(super) fn portable_stack(item: &Tag) -> Result<Tag> {
 }
 
 // Exact 1.21.1/26.3 durability and built-in loot compatibility for the iron
-// and diamond End City armor. This does not admit trims or generic gear patches.
+// and diamond End City armor and golden ruined portal armor. No generic gear patches.
 fn armor_profile(id: &str) -> Option<(i32, &'static [(&'static str, i32)])> {
     Some(match id {
+        "minecraft:golden_helmet" => (77, HELMET_LOOT_EXTRAS),
+        "minecraft:golden_chestplate" => (112, &[]),
+        "minecraft:golden_leggings" => (105, &[]),
+        "minecraft:golden_boots" => (91, BOOT_LOOT_EXTRAS),
         "minecraft:iron_helmet" => (165, HELMET_LOOT_EXTRAS),
         "minecraft:diamond_helmet" => (363, HELMET_LOOT_EXTRAS),
         "minecraft:iron_chestplate" => (240, &[]),

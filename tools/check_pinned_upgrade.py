@@ -218,7 +218,7 @@ if __name__ == "__main__":
                         help="Java world dimension in which to write the two test containers")
     parser.add_argument("--fixture-table",
                         choices=("simple_dungeon", "abandoned_mineshaft", "desert_pyramid", "ancient_city",
-                                 "end_city_treasure",
+                                 "end_city_treasure", "ruined_portal",
                                  "buried_treasure", "shipwreck_supply", "shipwreck_map", "pillager_outpost",
                                  "underwater_ruin_big", "underwater_ruin_small",
                                  "village/village_weaponsmith", "nether_bridge", "stronghold_library",
@@ -236,6 +236,10 @@ if __name__ == "__main__":
         or args.fixture_reference_refusal
     ):
         parser.error("map and refusal fixtures require the Overworld")
+    if (args.fixture_filled_map or args.fixture_treasure_map) and args.fixture_table in (
+        "end_city_treasure", "ruined_portal"
+    ):
+        parser.error("these equipment fixtures use slot 26 and cannot also carry a map")
     if (args.fixture_entity_refusal or args.fixture_reference_refusal) and args.export_fixture:
         parser.error("an unsupported-holder fixture must not be exported")
     if args.fixture_owners and (len(set(args.fixture_owners)) != 2 or any(not u.int for u in args.fixture_owners)):

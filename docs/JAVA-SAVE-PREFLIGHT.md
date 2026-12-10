@@ -152,11 +152,12 @@ effects with a duration the table can roll. Non-instant effects keep their
 20-tick steps, saturation keeps its original 7–10 ticks, and an omitted
 duration retains the vanilla 160-tick default where applicable. Unknown
 effects, extra effect fields, and stacks of stew still refuse the export.
-Undamaged, undyed leather armor may carry one compatible vanilla
-`on_random_loot` enchantment at a valid level. The exporter preserves the
-level and hidden-tooltip setting. It refuses multiple enchantments, dye,
-damage, trims, and unsupported component patches instead of discarding
-them. Undamaged fishing rods can likewise preserve one compatible vanilla
+Leather armor may carry ordinary wear, a 24-bit RGB dye and one compatible
+vanilla `on_random_loot` enchantment at a valid level. The exporter preserves
+the dye and enchantment tooltip settings independently. It refuses broken
+or stacked armor, malformed dyes, multiple enchantments, trims and
+unsupported patches instead of discarding them. Undamaged fishing rods
+can likewise preserve one compatible vanilla
 `on_random_loot` enchantment with its tooltip visibility. Unknown or
 multiple enchantments and other custom rod components are refused.
 
@@ -570,6 +571,21 @@ as the other player, take its contents once, and reopen it with both
 players. After a full restart, the shared box and both original Lootr
 claims must remain empty, and the neighboring ordinary chest must
 still hold both iron ingots.
+
+#### Check dyed and worn leather armor
+
+Use `--fixture-table stronghold_library --fixture-container barrel --fixture-dyed-leather`.
+Java Lootr saves one leather chestplate in the stocked owner's slot 19
+with RGB `#336699`, damage 37, and Protection II. Both the dye and
+enchantment tooltips are hidden. The pinned upgrade converts the dye to an
+RGB integer and retains both independent visibility flags.
+
+Withdraw the chestplate only with its stocked owner, restart, and equip it
+normally in Survival. Apply the same controlled eight-point hit to both
+players and verify that only the player wearing the dyed chestplate gets
+armor and enchantment protection. After restart, check for one equipped
+chestplate with the expected wear, original dye and tooltip settings, no
+payout from either spent claim, and an unchanged ordinary chest.
 
 #### Check a dyed packed shulker box
 

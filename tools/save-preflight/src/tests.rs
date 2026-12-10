@@ -2560,8 +2560,119 @@ fn shipwreck_leather_preserves_compatible_single_enchantments_only() {
     let Some(Tag::Compound(components)) = altered.get_mut("components") else {
         unreachable!();
     };
-    components.insert("minecraft:dyed_color".into(), Tag::Int(0x336699));
+    components.insert("minecraft:dyed_color".into(), Tag::Int(0x01336699));
     assert!(stage::portable_stack(&altered).is_err());
+}
+
+const DYED_CHESTPLATE: &str = "minecraft:leather_chestplate";
+const DYE_RGB: i32 = 0x336699;
+
+fn dyed_chestplate(java: bool, dye_hidden: bool, enchant_hidden: bool) -> Tag {
+    let mut armor = if java {
+        java_applied_enchant_stack(
+            DYED_CHESTPLATE,
+            &[("minecraft:protection", 2)],
+            enchant_hidden,
+        )
+    } else {
+        horizon_single_enchant_stack(DYED_CHESTPLATE, "minecraft:protection", 2, enchant_hidden)
+    };
+    let Some(Tag::Compound(parts)) = armor.get_mut("components") else {
+        unreachable!()
+    };
+    parts.insert("minecraft:damage".into(), Tag::Int(37));
+    let dye = if java {
+        Tag::compound([
+            ("rgb", Tag::Int(DYE_RGB)),
+            ("show_in_tooltip", Tag::Byte(i8::from(!dye_hidden))),
+        ])
+    } else {
+        Tag::Int(DYE_RGB)
+    };
+    parts.insert("minecraft:dyed_color".into(), dye);
+    if !java && dye_hidden {
+        let mut hidden = Vec::new();
+        if enchant_hidden {
+            hidden.push(text("minecraft:enchantments"));
+        }
+        hidden.push(text("minecraft:dyed_color"));
+        parts.insert(
+            "minecraft:tooltip_display".into(),
+            Tag::compound([
+                ("hide_tooltip", Tag::Byte(0)),
+                ("hidden_components", Tag::List(hidden)),
+            ]),
+        );
+    }
+    armor
+}
+
+#[test]
+fn leather_dye_and_enchantment_hide_independently() {
+    for dye in [false, true] {
+        for enchant in [false, true] {
+            assert_eq!(
+                stage::portable_stack(&dyed_chestplate(true, dye, enchant)),
+                Ok(dyed_chestplate(false, dye, enchant))
+            );
+        }
+    }
+    let mut shorthand = dyed_chestplate(true, false, false);
+    *shorthand
+        .get_mut("components")
+        .unwrap()
+        .get_mut("minecraft:dyed_color")
+        .unwrap() = Tag::Int(DYE_RGB);
+    assert_eq!(
+        stage::portable_stack(&shorthand),
+        Ok(dyed_chestplate(false, false, false))
+    );
+}
+
+#[test]
+fn leather_refuses_malformed_dyes_and_each_items_broken_damage() {
+    for (piece, cap) in [
+        ("boots", 65),
+        ("helmet", 55),
+        ("chestplate", 80),
+        ("leggings", 75),
+    ] {
+        let id = format!("minecraft:leather_{piece}");
+        let sample = |wear| {
+            Tag::compound([
+                ("id", text(&id)),
+                ("count", Tag::Int(1)),
+                (
+                    "components",
+                    Tag::compound([
+                        ("minecraft:damage", Tag::Int(wear)),
+                        ("minecraft:dyed_color", Tag::Int(0xffffff)),
+                    ]),
+                ),
+            ])
+        };
+        let valid = sample(cap - 1);
+        assert_eq!(stage::portable_stack(&valid), Ok(valid));
+        assert!(stage::portable_stack(&sample(cap)).is_err());
+        assert!(stage::portable_stack(&sample(-1)).is_err());
+    }
+    for dye in [
+        Tag::Int(-1),
+        Tag::Int(0x1000000),
+        text("#336699"),
+        Tag::Byte(1),
+        Tag::compound([("rgb", Tag::Int(4)), ("show_in_tooltip", Tag::Byte(2))]),
+        Tag::compound([("rgb", Tag::Int(4)), ("extra", Tag::Int(1))]),
+        Tag::compound([("show_in_tooltip", Tag::Byte(0))]),
+    ] {
+        let mut invalid = dyed_chestplate(true, false, false);
+        *invalid
+            .get_mut("components")
+            .unwrap()
+            .get_mut("minecraft:dyed_color")
+            .unwrap() = dye;
+        assert!(stage::portable_stack(&invalid).is_err());
+    }
 }
 
 const RUIN_BIG_SAMPLE: &[(&str, i32)] = &[
@@ -5080,6 +5191,14 @@ fn pinned_offline_datafix_checks_portable_item_shapes() {
         "firework_rocket".into(),
         rocket_stack(2, Tag::Byte(2), Some(rocket_explosions())),
     );
+    for dye in [false, true] {
+        for enchant in [false, true] {
+            samples.insert(
+                format!("dyed_leather_{dye}_{enchant}").as_str().into(),
+                dyed_chestplate(true, dye, enchant),
+            );
+        }
+    }
     samples.insert("patterned_shield".into(), patterned_shield(1, 37));
     samples.insert(
         "patterned_banner".into(),
@@ -6144,6 +6263,7 @@ fn upstream_java_gametest_then_lootr_overlay() {
     let with_seek_horn = table == "minecraft:chests/pillager_outpost";
     let with_packed_shulker = std::env::var("LOOTR_FIXTURE_PACKED_SHULKER").as_deref() == Ok("yes");
     let with_dyed_shulker = std::env::var("LOOTR_FIXTURE_DYED_SHULKER").as_deref() == Ok("yes");
+    let with_dyed_leather = std::env::var("LOOTR_FIXTURE_DYED_LEATHER").as_deref() == Ok("yes");
     let with_signed_book = std::env::var("LOOTR_FIXTURE_SIGNED_BOOK").as_deref() == Ok("yes");
     let with_patterned_banner =
         std::env::var("LOOTR_FIXTURE_PATTERNED_BANNER").as_deref() == Ok("yes");
@@ -6158,6 +6278,7 @@ fn upstream_java_gametest_then_lootr_overlay() {
             + usize::from(with_seek_horn)
             + usize::from(with_packed_shulker)
             + usize::from(with_dyed_shulker)
+            + usize::from(with_dyed_leather)
             + usize::from(with_signed_book)
             + usize::from(with_patterned_banner)
             + usize::from(with_firework_rocket)
@@ -6186,6 +6307,12 @@ fn upstream_java_gametest_then_lootr_overlay() {
         assert_eq!(
             items.get(&"24".into()),
             Some(&signed_book_fixture(false, true, 1))
+        );
+    }
+    if with_dyed_leather {
+        assert_eq!(
+            items.get(&"19".into()),
+            Some(&dyed_chestplate(false, true, true))
         );
     }
     if with_dyed_shulker {

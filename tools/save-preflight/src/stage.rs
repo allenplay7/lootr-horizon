@@ -172,6 +172,7 @@ const WRITTEN_BOOK_CONTENT: &str = "minecraft:written_book_content";
 const FIREWORK_ROCKET: &str = "minecraft:firework_rocket";
 const FIREWORKS: &str = "minecraft:fireworks";
 const SHIELD: &str = "minecraft:shield";
+const DYED_COLOR: &str = "minecraft:dyed_color";
 const BASE_COLOR: &str = "minecraft:base_color";
 const BANNER_PATTERNS: &str = "minecraft:banner_patterns";
 const DYE_COLORS: &[&str] = &[
@@ -766,11 +767,8 @@ pub(super) fn portable_stack(item: &Tag) -> Result<Tag> {
             converted
         }
         IRON_AXE | STONE_AXE | STONE_PICKAXE => migrate_trial_tool(&id, patch)?,
-        FISHING_ROD
-        | "minecraft:leather_boots"
-        | "minecraft:leather_chestplate"
-        | "minecraft:leather_helmet"
-        | "minecraft:leather_leggings" => migrate_single_loot_enchantment(&id, &patch)?,
+        FISHING_ROD => migrate_single_loot_enchantment(&id, &patch)?,
+        _ if leather_durability(&id).is_some() => migrate_leather_armor(&id, patch)?,
         _ if armor_profile(&id).is_some() => migrate_loot_armor(&id, patch)?,
         _ if is_colored_banner(&id) => migrate_banner(patch)?,
         _ if patch.is_empty() => Compound::new(),
@@ -1318,6 +1316,69 @@ fn migrate_single_loot_enchantment(id: &str, patch: &Compound) -> Result<Compoun
         }
     };
     migrate_enchantments(applied, APPLIED_ENCHANTMENTS, &[(enchantment, max)])
+}
+
+fn leather_durability(id: &str) -> Option<i32> {
+    Some(match id {
+        "minecraft:leather_boots" => 65,
+        "minecraft:leather_chestplate" => 80,
+        "minecraft:leather_helmet" => 55,
+        "minecraft:leather_leggings" => 75,
+        _ => return None,
+    })
+}
+
+fn migrate_leather_armor(id: &str, mut patch: Compound) -> Result<Compound> {
+    let unsupported = "unsupported Java leather armor dye or damage";
+    let durability = leather_durability(id).ok_or(unsupported)?;
+    let damage = patch.remove(&"minecraft:damage".into());
+    if damage
+        .as_ref()
+        .is_some_and(|tag| !matches!(tag, Tag::Int(n) if (0..durability).contains(n)))
+    {
+        return Err(unsupported.into());
+    }
+    let dye = patch.remove(&DYED_COLOR.into());
+    // Keep the existing single compatible enchantment profile.
+    let mut converted = migrate_single_loot_enchantment(id, &patch)?;
+    if let Some(damage) = damage {
+        converted.insert("minecraft:damage".into(), damage);
+    }
+    if let Some(dye) = dye {
+        let (rgb, hidden) = match dye {
+            Tag::Int(rgb) => (rgb, false),
+            Tag::Compound(mut fields) => {
+                let hidden = match fields.remove(&"show_in_tooltip".into()) {
+                    None | Some(Tag::Byte(1)) => false,
+                    Some(Tag::Byte(0)) => true,
+                    _ => return Err(unsupported.into()),
+                };
+                let Some(Tag::Int(rgb)) = fields.remove(&"rgb".into()) else {
+                    return Err(unsupported.into());
+                };
+                if !fields.is_empty() {
+                    return Err(unsupported.into());
+                }
+                (rgb, hidden)
+            }
+            _ => return Err(unsupported.into()),
+        };
+        if !(0..=0x00ff_ffff).contains(&rgb) {
+            return Err(unsupported.into());
+        }
+        converted.insert(DYED_COLOR.into(), Tag::Int(rgb));
+        if hidden {
+            // The pinned DataFixer's two-entry Java HashSet puts
+            // enchantments before dyed_color when both are hidden.
+            let display = if converted.contains_key(&TOOLTIP_DISPLAY.into()) {
+                tooltip_display(&[APPLIED_ENCHANTMENTS, DYED_COLOR])
+            } else {
+                tooltip_display(&[DYED_COLOR])
+            };
+            converted.insert(TOOLTIP_DISPLAY.into(), display);
+        }
+    }
+    Ok(converted)
 }
 
 fn migrate_trial_tool(id: &str, mut patch: Compound) -> Result<Compound> {

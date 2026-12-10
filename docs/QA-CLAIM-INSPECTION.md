@@ -23,6 +23,49 @@ player identities. Install the matching package and the [custom table fixture](Q
    the host. Check that the two private inventories, original seed and ordinary
    contents are unchanged. The spent player must not receive a second item.
 
+## Upstream `open_as` and the synthetic view probe
+
+Java `open_as` resolves a cached profile and `open_as_uuid` accepts a UUID.
+Both look for an existing saved inventory at the command position or below it
+and pass that live inventory to the command player's menu. Neither entry point
+uses a separate read-only copy. Horizon's production claim inspection reports
+markers only. It does not show that player's items or open that live inventory.
+[Pinned Java commands](https://github.com/LootrMinecraft/Lootr/blob/fef3d548482ce08ba43fa9acaeaac71bc842e9ed/common/src/main/java/noobanidus/mods/lootr/common/command/CommandLootr.java#L309)
+
+The standalone [storage probe](QA-AUTOMATION-PROBE.md) lets an operator test
+an **unbacked** one-row menu with one synthetic diamond. It reads no claims,
+has no target identity or position, and cannot give the diamond to anyone.
+Unlike Lootr's claim menu, its click hook resends a fixed snapshot without an
+item transfer. It checks the player's actual operator level independently of
+command execution permission and matches events to the viewer and window.
+[Pinned host menu API](https://gitlab.com/horizon-rust/horizon/-/blob/11cd4438f756aa5ed1fb90802dfde0cf7a9e38be/crates/horizon-mod-vocab/src/host/menus.rs)
+
+1. Install the separate probe and the matching Lootr package in a disposable
+   world. Give player A operator level 2. With game tests disabled,
+   `/lootr-view-only-probe open` must refuse. Prepare the private and ordinary
+   controls as above, with A's emerald spent and B's still in their claim.
+2. Restart with `--game-tests`. The console must be refused even with
+   `execute as <operator> run lootr-view-only-probe open`, and regular player B
+   must not be able to invoke the command. Have B open their normal claim.
+   As A, run `/execute as <B> run lootr-view-only-probe open`. Only A should
+   get the one-diamond fixture menu. B should still see their own emerald.
+3. Try left click, right click and shift-click on the diamond. It must stay
+   in the displayed slot, never in the cursor or player inventory.
+   `/lootr-view-only-probe report` while the menu is open must include
+   `resynced modes=03` once pickup and quick-move have both been processed.
+   B should neither receive that feedback nor have their claim changed.
+4. Deop A while A's view is open. On the next click the probe should close
+   only A's view. Save and restart. Neither player should have gained a
+   diamond, the ordinary control should still have its one diamond, and
+   only B should be able to claim their remaining emerald, exactly once.
+
+This tests the host transport, permission and no-transfer behavior for the
+listed clicks. It is not approval to disclose another player's items. A
+production read-only view would still need to refuse absent, unreadable or
+unrepresentable saved records without generating loot, define what happens
+when a viewed claim changes, and verify all supported click modes and native
+multiplayer before using an actual claim as the source.
+
 ## Bounded area reset
 
 In a new disposable world with the same fixture and two identities, use the

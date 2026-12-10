@@ -9,6 +9,7 @@ mod loot_adapter;
 mod packets;
 mod rollback;
 mod stocked_swap;
+mod view_only;
 use mod_api as api;
 
 const SIDES: [Option<Direction>; 7] = [
@@ -169,7 +170,7 @@ fn probe_exports(
 }
 
 #[derive(Default)]
-struct Fixture(packets::Shared, loot_adapter::Adapter);
+struct Fixture(packets::Shared, loot_adapter::Adapter, view_only::Views);
 
 fn remote_level(host: &dyn ClientHost) -> Option<LevelRef> {
     let session = host.client_session().client_server()?;
@@ -238,7 +239,17 @@ impl Hooks for Fixture {
             Command::op("lootr-storage-rollback <pos:block_pos>", 2),
             Command::op(&format!("{} <pos:block_pos>", stocked_swap::COMMAND), 2),
             Command::op("lootr-packet-pulse <pos:block_pos>", 2),
+            Command::op(&format!("{} open", view_only::COMMAND), 2),
+            Command::op(&format!("{} report", view_only::COMMAND), 2),
         ]);
+    }
+
+    fn menu_clicked(&self, host: &mut dyn ServerHost, event: &mut api::MenuClickedEvent) {
+        self.2.clicked(host, event);
+    }
+
+    fn menu_closed(&self, _: &mut dyn ServerHost, event: &mut api::MenuClosedEvent) {
+        self.2.closed(event.uuid, event.window);
     }
 
     fn register_client_commands(
@@ -302,6 +313,17 @@ impl Hooks for Fixture {
         host: &mut dyn ServerHost,
         event: &mut RunModCommandEvent<'_>,
     ) -> Flow {
+        if event.command.literals == [view_only::COMMAND, "open"]
+            || event.command.literals == [view_only::COMMAND, "report"]
+        {
+            let open = event.command.literals == [view_only::COMMAND, "open"];
+            let report = self
+                .2
+                .run(host, event.source, open)
+                .unwrap_or_else(|reason| format!("FAIL: {reason}"));
+            let _ = host.commands().feedback(Text::literal(report));
+            return Flow::Cancel;
+        }
         if event.command.literals == [loot_adapter::COMMAND] {
             let report = match require_access(event.source.permission().level(), false, || false) {
                 Ok(()) => self.1.report(),

@@ -167,6 +167,8 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
 ];
 
 const ENCHANTED_BOOK: &str = "minecraft:enchanted_book";
+const WRITTEN_BOOK: &str = "minecraft:written_book";
+const WRITTEN_BOOK_CONTENT: &str = "minecraft:written_book_content";
 const POTION: &str = "minecraft:potion";
 const TIPPED_ARROW: &str = "minecraft:tipped_arrow";
 const POTION_CONTENTS: &str = "minecraft:potion_contents";
@@ -617,6 +619,8 @@ pub(super) fn portable_stack(item: &Tag) -> Result<Tag> {
         ENCHANTED_BOOK | POTION | SUSPICIOUS_STEW | SHULKER_BOX | super::map_refs::ITEM
     ) {
         1
+    } else if id == WRITTEN_BOOK {
+        16
     } else if id == TIPPED_ARROW {
         64
     } else {
@@ -637,6 +641,7 @@ pub(super) fn portable_stack(item: &Tag) -> Result<Tag> {
     let name = patch.remove(&CUSTOM_NAME.into());
     let mut converted = match id.as_str() {
         ENCHANTED_BOOK => migrate_book_components(&patch)?,
+        WRITTEN_BOOK => migrate_written_book(patch)?,
         super::map_refs::ITEM => {
             let (item, patch) = super::map_refs::portable_patch(patch)?;
             stack.insert("id".into(), Tag::String(item.into()));
@@ -761,6 +766,88 @@ fn migrate_loot_armor(id: &str, mut patch: Compound) -> Result<Compound> {
         }
     }
     Ok(converted)
+}
+
+fn raw_book_text(value: &Tag) -> Option<(&Tag, bool)> {
+    match value {
+        Tag::String(_) => Some((value, false)),
+        Tag::Compound(fields) if fields.len() == 1 => {
+            let raw = value.get("raw")?;
+            matches!(raw, Tag::String(_)).then_some((raw, true))
+        }
+        _ => None,
+    }
+}
+
+fn migrate_written_book(patch: Compound) -> Result<Compound> {
+    let unsupported = "unsupported Java signed book metadata or page";
+    let Some(book @ Tag::Compound(fields)) = patch.get(&WRITTEN_BOOK_CONTENT.into()) else {
+        return Err(unsupported.into());
+    };
+    let Some(Tag::List(pages)) = book.get("pages") else {
+        return Err(unsupported.into());
+    };
+    let (title, _) = book
+        .get("title")
+        .and_then(raw_book_text)
+        .ok_or(unsupported)?;
+    let Tag::String(title) = title else {
+        unreachable!();
+    };
+    let title = title.to_string().map_err(|_| unsupported)?;
+    let author = string(book, "author")?;
+    if patch.len() != 1
+        || fields.keys().any(|key| {
+            !matches!(
+                key.to_string_lossy().as_str(),
+                "title" | "author" | "generation" | "resolved" | "pages"
+            )
+        })
+        || !(1..=32).contains(&title.encode_utf16().count())
+        || title.chars().any(char::is_control)
+        || !(1..=16).contains(&author.len())
+        || !author
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'_')
+        || !matches!(book.get("generation"), None | Some(Tag::Int(0..=3)))
+        || book.get("resolved") != Some(&Tag::Byte(1))
+        || !(1..=100).contains(&pages.len())
+    {
+        return Err(unsupported.into());
+    }
+
+    let mut converted = fields.clone();
+    let pages = pages
+        .iter()
+        .map(|page| {
+            let (Tag::String(raw), wrapped) = raw_book_text(page).ok_or(unsupported)? else {
+                return Err(unsupported);
+            };
+            // This verified profile is the raw literal string written by a
+            // resolved Java book. Do not flatten styled or filtered text.
+            if raw.0.len() > 6 * 1024 + 2 {
+                return Err(unsupported);
+            }
+            let raw = raw.to_string().map_err(|_| unsupported)?;
+            let plain: String = serde_json::from_str(&raw).map_err(|_| unsupported)?;
+            if plain.encode_utf16().count() > 1024
+                || plain.chars().any(|c| c.is_control() && c != '\n')
+            {
+                return Err(unsupported);
+            }
+            let text = Tag::String(plain.as_str().into());
+            Ok(if wrapped {
+                Tag::compound([("raw", text)])
+            } else {
+                text
+            })
+        })
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    converted.insert("pages".into(), Tag::List(pages));
+    Ok(Compound::from([(
+        WRITTEN_BOOK_CONTENT.into(),
+        Tag::Compound(converted),
+    )]))
 }
 
 fn portable_stack_limit(id: &str) -> Option<i32> {

@@ -36,10 +36,12 @@ import net.minecraft.class_7923;
 import net.minecraft.class_8053;
 import net.minecraft.class_8934;
 import net.minecraft.class_9278;
+import net.minecraft.class_9262;
 import net.minecraft.class_9288;
 import net.minecraft.class_9298;
 import net.minecraft.class_9291;
 import net.minecraft.class_9304;
+import net.minecraft.class_9302;
 import net.minecraft.class_9334;
 import noobanidus.mods.lootr.common.api.LootrAPI;
 import noobanidus.mods.lootr.common.api.data.NewTickingData;
@@ -216,6 +218,20 @@ public final class JavaLootrFixture implements FabricGameTest {
             enchantments.method_57547(bookEnchant, 3);
             class_1890.method_57530(book, enchantments.method_57549().method_58449(false));
             inventory.method_5447(9, book);
+            if (Boolean.getBoolean("lootr.fixture.signed_book")) {
+                var signed = new class_1799(class_7923.field_41178.method_10223(
+                    class_2960.method_60654("minecraft:written_book")), 1);
+                if (signed.method_7914() != 16) {
+                    throw new IllegalStateException("unexpected signed book stack limit");
+                }
+                signed.method_57379(class_9334.field_49606, new class_9302(
+                    class_9262.method_57137("Field Notes Δ"), "LootrFixture",
+                    1, List.of(
+                        class_9262.method_57137(class_2561.method_43470("Route \"A\"\n南 → north")),
+                        class_9262.method_57137(class_2561.method_43470("Counted 16 — finished."))
+                    ), true));
+                inventory.method_5447(24, signed);
+            }
             if (Boolean.getBoolean("lootr.fixture.packed_shulker")) {
                 var packed = new class_1799(class_7923.field_41178.method_10223(
                     class_2960.method_60654("minecraft:shulker_box")), 1);

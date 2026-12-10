@@ -166,11 +166,12 @@ The tool preserves the reference instead of substituting the default
 Ponder. It refuses inline instruments, custom references, component
 removals, and other unsupported components. A crossbow may carry damage
 below 465 and one compatible built-in Bastion loot enchantment. Its level
-and tooltip visibility are preserved. The loaded variant accepts only
-one plain arrow without Multishot. Other projectiles, more than one
-projectile, nested components, multiple or unsupported enchantments,
-and other unverified patches refuse the export. Horns and crossbows must
-have a count of one.
+and tooltip visibility are preserved. The loaded variant accepts one
+plain arrow without Multishot, or the vanilla Survival Multishot volley of
+one plain arrow followed by two copies marked as not recoverable in
+Survival. The exporter refuses a different count or order, missing or
+unrecognized pickup markers, other ammunition, and other nested item
+patches. Horns and crossbows must have a count of one.
 
 Inert staging still refuses filled maps because it does not bind world data.
 The region overlay described below supports one map per stack. A plain
@@ -769,6 +770,18 @@ at a clear backstop. One Survival shot must create exactly one arrow
 entity, raise damage from 173 to 174, and remove the loaded ammunition.
 After saving and restarting, the crossbow must still be discharged and
 neither claim can provide a replacement stack.
+
+#### Check Survival Multishot pickup
+
+Use `--fixture-multishot-crossbow` instead of `--fixture-loaded-crossbow`
+with a new Bastion fixture export. This writes Multishot I with one plain
+arrow and two copies bearing vanilla's intangible marker. Fire from
+Survival after withdrawing and restarting. The server must show exactly
+three arrow entities, only one with pickup enabled for Survival. Attempt
+to collect the two copies first, then collect the paid arrow. Only one
+arrow should enter the player's inventory. Damage should go from 173 to
+176. Restart again and verify the discharged crossbow, the one recovered
+arrow, both exhausted claims, and the ordinary neighboring chest.
 
 ### Generate a Nether or End fixture
 

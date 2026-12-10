@@ -24,6 +24,7 @@ import net.minecraft.class_2595;
 import net.minecraft.class_2741;
 import net.minecraft.class_2960;
 import net.minecraft.class_3218;
+import net.minecraft.class_3902;
 import net.minecraft.class_4516;
 import net.minecraft.class_5321;
 import net.minecraft.class_6302;
@@ -258,16 +259,27 @@ public final class JavaLootrFixture implements FabricGameTest {
                         }
                         sample.method_7974(173);
                         var registry = world.method_30349().method_46762(class_7924.field_41265);
-                        var piercing = registry.method_46747(class_5321.method_29179(
-                            class_7924.field_41265, class_2960.method_60654("minecraft:piercing")));
+                        boolean multishot = Boolean.getBoolean("lootr.fixture.multishot_crossbow");
+                        var enchantment = registry.method_46747(class_5321.method_29179(
+                            class_7924.field_41265, class_2960.method_60654(
+                                multishot ? "minecraft:multishot" : "minecraft:piercing")));
                         var applied = new class_9304.class_9305(class_9304.field_49385);
-                        applied.method_57547(piercing, 4);
+                        applied.method_57547(enchantment, multishot ? 1 : 4);
                         class_1890.method_57530(sample, applied.method_57549().method_58449(false));
-                        if (Boolean.getBoolean("lootr.fixture.loaded_crossbow")) {
+                        if (multishot || Boolean.getBoolean("lootr.fixture.loaded_crossbow")) {
                             var arrow = class_7923.field_41178.method_10223(
                                 class_2960.method_60654("minecraft:arrow"));
-                            sample.method_57379(class_9334.field_49649,
-                                class_9278.method_57439(new class_1799(arrow, 1)));
+                            var paid = new class_1799(arrow, 1);
+                            if (multishot) {
+                                var left = new class_1799(arrow, 1);
+                                var right = new class_1799(arrow, 1);
+                                left.method_57379(class_9334.field_49642, class_3902.field_17274);
+                                right.method_57379(class_9334.field_49642, class_3902.field_17274);
+                                sample.method_57379(class_9334.field_49649,
+                                    class_9278.method_57441(List.of(paid, left, right)));
+                            } else {
+                                sample.method_57379(class_9334.field_49649, class_9278.method_57439(paid));
+                            }
                         }
                     }
                 }

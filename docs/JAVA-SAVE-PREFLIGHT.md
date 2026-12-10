@@ -114,10 +114,10 @@ enchantment IDs and levels against the two vanilla registries, and preserves
 hidden applied enchantments separately from a book's stored enchantments. It refuses fortune with silk touch and additional
 pickaxe components such as repair cost. The trial corridor stone tools keep in-range damage only. Its iron axe can also keep
 one compatible built-in loot enchantment, including whether its enchantment tooltip was hidden.
-The buried treasure potion must contain exactly the verified vanilla
-Water Breathing profile, with a count of one. Potion variants outside
-the verified profiles, colors, custom effects, and unsupported stack
-patches still refuse the entire export.
+The buried treasure fixture carries one vanilla Water Breathing potion.
+Drinkable, splash and lingering bottles and tipped arrows preserve the
+46 explicitly shared vanilla potion IDs. Unknown IDs, custom colors or
+effects and unsupported stack patches still refuse the entire export.
 The Ancient City subset adds plain amethyst shards, candles, Disc Fragment
 5, echo shards, leads, sculk, catalysts, sensors, soul torches, and the
 Silence and Ward templates. It preserves the standard Strong Regeneration
@@ -572,6 +572,22 @@ players. After a full restart, the shared box and both original Lootr
 claims must remain empty, and the neighboring ordinary chest must
 still hold both iron ingots.
 
+#### Check a standard drink and tipped arrows
+
+Use `--fixture-table stronghold_corridor --fixture-container barrel --fixture-drink-and-arrows`.
+Java Lootr writes one extended Water Breathing potion in slot 17 and
+three extended Weakness arrows in slot 18. All four potion item forms use
+the same 46 named vanilla potion IDs. Bottles are limited to one item per
+stack and tipped arrows to 64. Custom effects, colors, potion names and
+duration overrides still refuse export.
+
+Withdraw the stocked claim and restart. In Survival, drinking the potion
+should grant the full extended effect and return one glass bottle. Use an
+ordinary bow to hit the second fixture player with one of the Weakness
+arrows. Verify the shorter arrow effect on the recipient, two arrows
+remaining with the original potion ID, and no refill or other changes to
+either private claim or the neighboring ordinary chest after restart.
+
 #### Check standard throwable potions
 
 Use `--fixture-table stronghold_library --fixture-container barrel --fixture-throwable-potions`.
@@ -580,8 +596,8 @@ Lingering Potion of Slow Falling in slot 18. Both preserve their item form
 and exact named vanilla potion from the 46 shared Java 1.21.1 and pinned
 Horizon 26.3 registrations. Each item must be a single bottle. Custom
 effects, custom potion colors or names, altered duration scales and
-unrecognized IDs refuse export. The existing drink and arrow profiles are
-unchanged.
+unrecognized IDs refuse export. Drinkable potions and tipped arrows use
+the same named-potion profile.
 
 Only the stocked owner should be able to withdraw either potion. Restart
 and throw the splash potion at a clear floor in Survival with the other

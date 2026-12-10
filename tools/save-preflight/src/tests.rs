@@ -3491,7 +3491,7 @@ fn ancient_city_subset_retains_exact_counts_and_the_strong_potion_profile() {
     assert!(
         stage::portable_stack(&standard_potion_stack(
             "minecraft:tipped_arrow",
-            1,
+            65,
             "minecraft:strong_regeneration"
         ))
         .is_err()
@@ -3500,7 +3500,7 @@ fn ancient_city_subset_retains_exact_counts_and_the_strong_potion_profile() {
         stage::portable_stack(&standard_potion_stack(
             "minecraft:potion",
             1,
-            "minecraft:long_regeneration"
+            "fixture:long_regeneration"
         ))
         .is_err()
     );
@@ -3543,10 +3543,10 @@ fn trial_supply_preserves_only_portable_potion_contents_and_stack_limits() {
     }
     for (id, count, potion) in [
         ("minecraft:tipped_arrow", 65, "minecraft:poison"),
-        ("minecraft:tipped_arrow", 1, "minecraft:long_slowness"),
-        ("minecraft:tipped_arrow", 1, "minecraft:strength"),
+        ("minecraft:tipped_arrow", 1, "fixture:long_slowness"),
+        ("minecraft:tipped_arrow", 1, "minecraft:strength_extended"),
         ("minecraft:potion", 2, "minecraft:regeneration"),
-        ("minecraft:potion", 1, "minecraft:poison"),
+        ("minecraft:potion", 1, "fixture:poison"),
     ] {
         assert!(stage::portable_stack(&standard_potion_stack(id, count, potion)).is_err());
     }
@@ -4680,16 +4680,26 @@ const THROWABLE_FIXTURE: &[(&str, &str)] = &[
     ("minecraft:lingering_potion", "minecraft:slow_falling"),
 ];
 
+const BREW_FIXTURE: &[(&str, i32, &str)] = &[
+    ("minecraft:potion", 1, "minecraft:long_water_breathing"),
+    ("minecraft:tipped_arrow", 3, "minecraft:long_weakness"),
+];
+
 #[test]
-fn throwable_potions_keep_named_vanilla_references_with_exact_single_counts() {
-    for (item, _) in THROWABLE_FIXTURE {
-        for name in stage::VANILLA_THROWABLE_POTIONS {
+fn each_potion_form_preserves_named_references_and_its_stack_limit() {
+    for (item, cap) in [
+        ("minecraft:potion", 1),
+        ("minecraft:splash_potion", 1),
+        ("minecraft:lingering_potion", 1),
+        ("minecraft:tipped_arrow", 64),
+    ] {
+        for name in stage::VANILLA_POTIONS {
             let potion = format!("minecraft:{name}");
-            let sample = standard_potion_stack(item, 1, &potion);
+            let sample = standard_potion_stack(item, cap, &potion);
             assert_eq!(stage::portable_stack(&sample), Ok(sample));
         }
         for (count, potion) in [
-            (2, "minecraft:long_weakness"),
+            (cap + 1, "minecraft:long_weakness"),
             (0, "minecraft:long_weakness"),
             (1, "pack:slow_falling"),
             (1, "slow_falling"),
@@ -4727,13 +4737,6 @@ fn throwable_potions_keep_named_vanilla_references_with_exact_single_counts() {
         );
         assert!(stage::portable_stack(&unsafe_stack).is_err());
     }
-    // This change does not broaden the existing drink or ammunition profiles.
-    for item in ["minecraft:potion", "minecraft:tipped_arrow"] {
-        assert!(
-            stage::portable_stack(&standard_potion_stack(item, 1, "minecraft:long_weakness"))
-                .is_err()
-        );
-    }
 }
 
 fn water_breathing_potion(count: i32) -> Tag {
@@ -4761,7 +4764,7 @@ fn buried_treasure_potion_accepts_only_the_verified_vanilla_contents() {
     assert!(stage::portable_stack(&water_breathing_potion(2)).is_err());
     assert!(stage::portable_stack(&plain_stack("minecraft:potion", 1)).is_err());
     for (field, value) in [
-        ("potion", text("minecraft:long_water_breathing")),
+        ("potion", text("minecraft:water_breathing_long")),
         ("potion", text("fixture:water_breathing")),
         ("custom_color", Tag::Int(0x123456)),
         (
@@ -5279,10 +5282,23 @@ fn pinned_offline_datafix_checks_portable_item_shapes() {
     old_treasure.remove(&"Slot".into());
     samples.insert("red_x_buried_treasure".into(), Tag::Compound(old_treasure));
     for (item, _) in THROWABLE_FIXTURE {
-        for name in stage::VANILLA_THROWABLE_POTIONS {
+        for name in stage::VANILLA_POTIONS {
             samples.insert(
                 format!("{item}/{name}").as_str().into(),
                 standard_potion_stack(item, 1, &format!("minecraft:{name}")),
+            );
+        }
+    }
+    for (item, _, _) in BREW_FIXTURE {
+        let cap = if *item == "minecraft:tipped_arrow" {
+            64
+        } else {
+            1
+        };
+        for name in stage::VANILLA_POTIONS {
+            samples.insert(
+                format!("{item}/{name}").as_str().into(),
+                standard_potion_stack(item, cap, &format!("minecraft:{name}")),
             );
         }
     }
@@ -6342,6 +6358,8 @@ fn upstream_java_gametest_then_lootr_overlay() {
         std::env::var("LOOTR_FIXTURE_FIREWORK_ROCKET").as_deref() == Ok("yes");
     let with_patterned_shield =
         std::env::var("LOOTR_FIXTURE_PATTERNED_SHIELD").as_deref() == Ok("yes");
+    let with_drink_and_arrows =
+        std::env::var("LOOTR_FIXTURE_DRINK_AND_ARROWS").as_deref() == Ok("yes");
     assert_eq!(
         items.len(),
         3 + extra_stacks.len()
@@ -6350,6 +6368,7 @@ fn upstream_java_gametest_then_lootr_overlay() {
             + usize::from(with_packed_shulker)
             + usize::from(with_dyed_shulker)
             + 2 * usize::from(with_throwable_potions)
+            + 2 * usize::from(with_drink_and_arrows)
             + usize::from(with_dyed_leather)
             + usize::from(with_signed_book)
             + usize::from(with_patterned_banner)
@@ -6380,6 +6399,14 @@ fn upstream_java_gametest_then_lootr_overlay() {
             items.get(&"24".into()),
             Some(&signed_book_fixture(false, true, 1))
         );
+    }
+    if with_drink_and_arrows {
+        for (slot, (item, count, potion)) in ["17", "18"].into_iter().zip(BREW_FIXTURE) {
+            assert_eq!(
+                items.get(&slot.into()),
+                Some(&standard_potion_stack(item, *count, potion))
+            );
+        }
     }
     if with_throwable_potions {
         for (slot, (item, potion)) in ["17", "18"].into_iter().zip(THROWABLE_FIXTURE) {

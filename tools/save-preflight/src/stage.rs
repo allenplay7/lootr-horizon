@@ -184,6 +184,7 @@ const STONE_PICKAXE: &str = "minecraft:stone_pickaxe";
 const FISHING_ROD: &str = "minecraft:fishing_rod";
 const CROSSBOW: &str = "minecraft:crossbow";
 const CHARGED_PROJECTILES: &str = "minecraft:charged_projectiles";
+const INTANGIBLE_PROJECTILE: &str = "minecraft:intangible_projectile";
 const JAVA_CHAIN: &str = "minecraft:chain";
 const GOAT_HORN: &str = "minecraft:goat_horn";
 const INSTRUMENT: &str = "minecraft:instrument";
@@ -987,30 +988,49 @@ fn migrate_crossbow(mut patch: Compound) -> Result<Compound> {
         return Err("Java crossbow has more than one supported loot enchantment".into());
     }
     if let Some(projectiles) = projectiles {
-        let valid_arrow = match &projectiles {
-            Tag::List(list) => match list.as_slice() {
-                [arrow @ Tag::Compound(fields)] => {
-                    string(arrow, "id").is_ok_and(|id| id == "minecraft:arrow")
-                        && matches!(arrow.get("count"), None | Some(Tag::Int(1)))
-                        && fields
-                            .keys()
-                            .all(|key| matches!(key.to_string_lossy().as_str(), "id" | "count"))
-                }
-                _ => false,
-            },
+        let multishot = converted
+            .get(&APPLIED_ENCHANTMENTS.into())
+            .and_then(|levels| levels.get("minecraft:multishot"))
+            .is_some();
+        let valid = match (&projectiles, multishot) {
+            (Tag::List(list), false) => {
+                matches!(list.as_slice(), [arrow] if plain_charged_arrow(arrow, false))
+            }
+            // Survival Multishot consumes one arrow. The two copies must
+            // retain the exact vanilla unit marker so they cannot be reclaimed.
+            (Tag::List(list), true) => matches!(list.as_slice(), [paid, left, right]
+                if plain_charged_arrow(paid, false)
+                    && plain_charged_arrow(left, true)
+                    && plain_charged_arrow(right, true)),
             _ => false,
         };
-        if !valid_arrow
-            || converted
-                .get(&APPLIED_ENCHANTMENTS.into())
-                .and_then(|levels| levels.get("minecraft:multishot"))
-                .is_some()
-        {
-            return Err("Java crossbow must carry exactly one plain arrow and no Multishot".into());
+        if !valid {
+            return Err("unsupported Java crossbow charge or projectile pickup flags".into());
         }
         converted.insert(CHARGED_PROJECTILES.into(), projectiles);
     }
     Ok(converted)
+}
+
+fn plain_charged_arrow(arrow: &Tag, intangible: bool) -> bool {
+    let Tag::Compound(fields) = arrow else {
+        return false;
+    };
+    string(arrow, "id").is_ok_and(|id| id == "minecraft:arrow")
+        && matches!(arrow.get("count"), None | Some(Tag::Int(1)))
+        && fields.keys().all(|key| {
+            matches!(
+                key.to_string_lossy().as_str(),
+                "id" | "count" | "components"
+            )
+        })
+        && match arrow.get("components") {
+            None => !intangible,
+            Some(Tag::Compound(components)) if intangible && components.len() == 1 => {
+                matches!(components.get(&INTANGIBLE_PROJECTILE.into()), Some(Tag::Compound(flag)) if flag.is_empty())
+            }
+            _ => false,
+        }
 }
 
 fn migrate_enchantments(source: &Tag, component: &str, limits: &[(&str, i32)]) -> Result<Compound> {

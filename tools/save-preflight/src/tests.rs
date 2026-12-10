@@ -2926,6 +2926,101 @@ fn a_loaded_crossbow_keeps_exactly_one_plain_arrow_without_multishot() {
     );
 }
 
+fn multishot_projectiles() -> Tag {
+    let extra = Tag::compound([
+        ("id", text("minecraft:arrow")),
+        ("count", Tag::Int(1)),
+        (
+            "components",
+            Tag::compound([(
+                "minecraft:intangible_projectile",
+                Tag::Compound(Compound::new()),
+            )]),
+        ),
+    ]);
+    Tag::List(vec![
+        plain_stack("minecraft:arrow", 1),
+        extra.clone(),
+        extra,
+    ])
+}
+
+#[test]
+fn survival_multishot_requires_exactly_one_pickup_arrow_and_two_unit_marked_copies() {
+    let (java, horizon) = bastion_crossbow_pair("minecraft:multishot", 1, 173, true);
+    let charge = multishot_projectiles();
+    assert_eq!(
+        stage::portable_stack(&with_projectiles(java.clone(), charge.clone())),
+        Ok(with_projectiles(horizon, charge.clone()))
+    );
+    let Tag::List(arrows) = charge.clone() else {
+        unreachable!()
+    };
+    for (i, arrow) in arrows.iter().enumerate() {
+        let mut absent_count = arrows.clone();
+        let Tag::Compound(mut fields) = arrow.clone() else {
+            unreachable!()
+        };
+        fields.remove(&"count".into());
+        absent_count[i] = Tag::Compound(fields);
+        assert!(
+            stage::portable_stack(&with_projectiles(java.clone(), Tag::List(absent_count))).is_ok()
+        );
+    }
+    for invalid in [
+        vec![arrows[0].clone(); 3],
+        vec![arrows[1].clone(); 3],
+        vec![arrows[1].clone(), arrows[0].clone(), arrows[2].clone()],
+        vec![arrows[0].clone(), arrows[1].clone()],
+        vec![
+            arrows[0].clone(),
+            arrows[1].clone(),
+            arrows[2].clone(),
+            arrows[2].clone(),
+        ],
+    ] {
+        assert!(
+            stage::portable_stack(&with_projectiles(java.clone(), Tag::List(invalid))).is_err()
+        );
+    }
+    for (key, flag) in [
+        ("minecraft:intangible_projectile", Tag::Byte(1)),
+        (
+            "minecraft:intangible_projectile",
+            Tag::compound([("bad", Tag::Int(1))]),
+        ),
+        (
+            "!minecraft:intangible_projectile",
+            Tag::Compound(Compound::new()),
+        ),
+        (
+            "custom:intangible_projectile",
+            Tag::Compound(Compound::new()),
+        ),
+    ] {
+        let mut invalid = arrows.clone();
+        invalid[2] = Tag::compound([
+            ("id", text("minecraft:arrow")),
+            ("components", Tag::compound([(key, flag)])),
+        ]);
+        assert!(
+            stage::portable_stack(&with_projectiles(java.clone(), Tag::List(invalid))).is_err()
+        );
+    }
+    let mut invalid = arrows;
+    let parts = invalid[2].get_mut("components").unwrap();
+    let Tag::Compound(parts) = parts else {
+        unreachable!()
+    };
+    parts.insert(
+        "minecraft:custom_data".into(),
+        Tag::Compound(Compound::new()),
+    );
+    assert!(stage::portable_stack(&with_projectiles(java, Tag::List(invalid))).is_err());
+    let (piercing, _) = bastion_crossbow_pair("minecraft:piercing", 4, 173, true);
+    assert!(stage::portable_stack(&with_projectiles(piercing, charge)).is_err());
+}
+
 const END_CITY_SAMPLE: &[(&str, i32)] = &[
     ("minecraft:diamond_sword", 1),
     ("minecraft:diamond_helmet", 1),
@@ -4384,6 +4479,13 @@ fn pinned_offline_datafix_checks_portable_item_shapes() {
             bastion_crossbow_pair(enchantment, level, damage, hidden).0,
         );
     }
+    samples.insert(
+        "loaded_multishot_volley".into(),
+        with_projectiles(
+            bastion_crossbow_pair("minecraft:multishot", 1, 173, true).0,
+            multishot_projectiles(),
+        ),
+    );
     let loaded = bastion_crossbow_pair("minecraft:piercing", 4, 173, true).0;
     for (label, arrow) in [
         (
@@ -5570,7 +5672,12 @@ fn upstream_java_gametest_then_lootr_overlay() {
             assert_eq!(stack, &expected, "saved trial corridor tool at slot {slot}");
         } else if table == "minecraft:chests/bastion_other" && id == "minecraft:crossbow" {
             let mut expected = bastion_crossbow_pair("minecraft:piercing", 4, 173, true).1;
-            if std::env::var("LOOTR_FIXTURE_LOADED_CROSSBOW").as_deref() == Ok("yes") {
+            if std::env::var("LOOTR_FIXTURE_MULTISHOT_CROSSBOW").as_deref() == Ok("yes") {
+                expected = with_projectiles(
+                    bastion_crossbow_pair("minecraft:multishot", 1, 173, true).1,
+                    multishot_projectiles(),
+                );
+            } else if std::env::var("LOOTR_FIXTURE_LOADED_CROSSBOW").as_deref() == Ok("yes") {
                 expected =
                     with_projectiles(expected, Tag::List(vec![plain_stack("minecraft:arrow", 1)]));
             }

@@ -2,7 +2,8 @@
 
 This standalone test mod investigates [#3](https://github.com/allenplay7/lootr-horizon/issues/3)
 on the revision in [the manifest](../horizon-mod.toml). It does not convert
-blocks, insert items, or change drops. Do not install it in a save you intend
+blocks, insert items, or change drops. The optional brush-tick gate stops a
+fixture brush use before its first stroke. Do not install it in a save you intend
 to keep or include it in the Lootr release.
 
 ```powershell
@@ -41,6 +42,45 @@ A level-zero guest must be refused.
    It reports whether the original block, brush, actor, and exact emerald
    matched. It sees the completed drop list before replacement, not the
    earlier stroke, progress update or table unpack. It never changes drops.
+
+## December generic item-use tick
+
+Use the same sand/gravel sites and one-emerald datapack in a disposable
+Overworld. Place orange wool at `0 100 13` to arm the witness and blue wool at
+`0 100 14` to opt into cancellation. Without orange wool the console report
+refuses. With orange wool but without blue wool the probe only observes.
+The test mod needs game tests enabled on the authority. Do not use these
+markers with the probe installed in a real save.
+
+1. Start with unrolled sand and gravel and distinct signed seeds. Have two
+   Survival players try brushing their respective blocks while the gate is
+   present. Read `lootr-brush-tick-receipts` on the console, not through a
+   player or command block. The witness correlates the first authoritative
+   item-use tick with the same actor's recorded right-click site and hand.
+   `start_site` is the initial click, **not** the target of a later stroke.
+   Check the receipt alongside `/data get block` and the dusted property.
+   Verify neither player gets an emerald and no item entity spawns.
+2. Remove only the blue wool. Brush sand for one stroke and release before
+   completion. Check whether the other player sees the same dusted state
+   and whether the pending table and seed have become exactly one stored
+   shared emerald. Gravel should still be pending. Save and stop the host.
+3. Rejoin after a full restart. The receipt buffer starts empty, and the
+   rolled sand and pending gravel should retain their item or table/seed
+   respectively. Finish sand as the other player and gravel as the first.
+   Each should become the corresponding ordinary block and yield exactly
+   one emerald. Brush an ordinary non-suspicious block and verify no second
+   reward. With a separate Lootr barrel verify that one player's spent
+   claim and the other player's unopened inventory are unchanged.
+
+The witness does not print player identifiers or raw NBT. It caps its
+in-memory report and signals overflow. The native generic tick hook is
+called [before the brush tick](https://github.com/Cha0sCollective/Horizon/blob/11cd4438f756aa5ed1fb90802dfde0cf7a9e38be/crates/horizon-client/src/game/items/using_item.rs#L124-L196).
+It receives the player context and hand but no stroke target, face, or
+private progress. The separate [brush tick](https://github.com/Cha0sCollective/Horizon/blob/11cd4438f756aa5ed1fb90802dfde0cf7a9e38be/crates/horizon-client/src/game/blocks/brush.rs#L41-L86)
+looks up the current hit and can use a guest's forced hit. A cached start
+position is therefore useful for this fixed-aim diagnostic only. It
+cannot select a production cancellation target or implement private
+archaeology.
 
 ## Decorated pots and ordinary automation
 

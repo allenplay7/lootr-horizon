@@ -3,6 +3,8 @@
 use mod_api as api;
 use std::sync::Mutex;
 
+mod brush_tick;
+
 const COMMAND: &str = "lootr-archaeology-probe";
 const REMOVALS: &str = "lootr-pot-removal-receipts";
 const MARKER: [i32; 3] = [0, 100, 12];
@@ -85,6 +87,7 @@ fn removal_level(host: &dyn api::ServerHost) -> Option<api::LevelRef> {
 #[derive(Default)]
 struct ArchaeologyProbe {
     removals: Mutex<Vec<String>>,
+    brushes: Mutex<brush_tick::Probe>,
 }
 
 #[api::horizon_mod]
@@ -99,6 +102,7 @@ impl api::Hooks for ArchaeologyProbe {
             2,
         ));
         event.commands.push(api::Command::op(REMOVALS, 2));
+        event.commands.push(api::Command::op(brush_tick::REPORT, 2));
     }
 
     fn run_mod_command(
@@ -106,6 +110,24 @@ impl api::Hooks for ArchaeologyProbe {
         host: &mut dyn api::ServerHost,
         event: &mut api::RunModCommandEvent<'_>,
     ) -> api::Flow {
+        if event.command.literals == [brush_tick::REPORT] {
+            let send = |host: &mut dyn api::ServerHost, message: String| {
+                let _ = host.commands().feedback(api::Text::literal(message));
+            };
+            if !matches!(event.source, api::CommandSource::Console { .. })
+                || event.source.permission().level() < 2
+                || brush_tick::level(host).is_none()
+            {
+                send(host, "Lootr brush tick fixture is unavailable.".into());
+                return api::Flow::Cancel;
+            }
+            let (header, lines) = self.brushes.lock().unwrap().report();
+            send(host, header);
+            for line in lines {
+                send(host, line);
+            }
+            return api::Flow::Cancel;
+        }
         if event.command.literals == [REMOVALS] {
             if may_probe(event.source.permission().level(), || {
                 host.game_tests_enabled()
@@ -149,6 +171,50 @@ impl api::Hooks for ArchaeologyProbe {
 
     fn server_stopped(&self, _: &mut dyn api::ServerHost, _: &mut api::ServerStoppedEvent) {
         self.removals.lock().unwrap().clear();
+        *self.brushes.lock().unwrap() = brush_tick::Probe::default();
+    }
+
+    fn right_click_block(
+        &self,
+        host: api::HostSide,
+        event: &mut api::RightClickBlockEvent<'_>,
+    ) -> api::Flow {
+        if let api::HostSide::Server(host) = host {
+            self.brushes.lock().unwrap().start(host, event.click);
+        }
+        api::Flow::Continue
+    }
+
+    fn living_entity_use_item_tick(
+        &self,
+        host: api::HostSide,
+        event: &mut api::LivingEntityUseItemTickEvent<'_>,
+    ) -> api::Flow {
+        match host {
+            api::HostSide::Server(host) => self.brushes.lock().unwrap().tick(host, event),
+            api::HostSide::Client(_) => api::Flow::Continue,
+        }
+    }
+
+    fn living_entity_use_item_stop(
+        &self,
+        host: api::HostSide,
+        _: &mut api::LivingEntityUseItemStopEvent<'_>,
+    ) -> api::Flow {
+        if let api::HostSide::Server(host) = host
+            && let Some(player) = host.players().acting_player()
+        {
+            self.brushes.lock().unwrap().forget(player.uuid());
+        }
+        api::Flow::Continue
+    }
+
+    fn player_logged_out(
+        &self,
+        _: &mut dyn api::ServerHost,
+        event: &mut api::PlayerLoggedOutEvent<'_>,
+    ) {
+        self.brushes.lock().unwrap().forget(event.player);
     }
 
     fn player_destroyed_block(
@@ -214,6 +280,12 @@ impl api::Hooks for ArchaeologyProbe {
         eprintln!(
             "Archaeology probe completion {kind} {x} {y} {z}: original={live} brush={brush} actor={actor} one_emerald={exact}"
         );
+        if brush_tick::level(host).is_some() {
+            self.brushes
+                .lock()
+                .unwrap()
+                .completed(pos, &kind, live, brush, actor, exact);
+        }
         // No changes to the drops, brush state, players or block.
     }
 }

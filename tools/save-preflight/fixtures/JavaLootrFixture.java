@@ -223,6 +223,17 @@ public final class JavaLootrFixture implements FabricGameTest {
             enchantments.method_57547(bookEnchant, 3);
             class_1890.method_57530(book, enchantments.method_57549().method_58449(false));
             inventory.method_5447(9, book);
+            if (Boolean.getBoolean("lootr.fixture.patterned_shield")) {
+                var shield = new class_1799(class_7923.field_41178.method_10223(
+                    class_2960.method_60654("minecraft:shield")), 1);
+                if (shield.method_7914() != 1 || shield.method_7936() != 336) {
+                    throw new IllegalStateException("unexpected shield stack or durability limit");
+                }
+                shield.method_7974(37);
+                shield.method_57379(class_9334.field_49620, class_1767.field_7966);
+                shield.method_57379(class_9334.field_49619, patternedLayers(world));
+                inventory.method_5447(21, shield);
+            }
             if (Boolean.getBoolean("lootr.fixture.firework_rocket")) {
                 var rocket = new class_1799(class_7923.field_41178.method_10223(
                     class_2960.method_60654("minecraft:firework_rocket")), 2);
@@ -244,16 +255,7 @@ public final class JavaLootrFixture implements FabricGameTest {
                 if (banner.method_7914() != 16) {
                     throw new IllegalStateException("unexpected banner stack limit");
                 }
-                var patterns = world.method_30349().method_46762(class_7924.field_41252);
-                var stripe = patterns.method_46747(class_5321.method_29179(
-                    class_7924.field_41252, class_2960.method_60654("minecraft:stripe_middle")));
-                var guster = patterns.method_46747(class_5321.method_29179(
-                    class_7924.field_41252, class_2960.method_60654("minecraft:guster")));
-                banner.method_57379(class_9334.field_49619, new class_9307.class_3750()
-                    .method_16376(stripe, class_1767.field_7952)
-                    .method_16376(guster, class_1767.field_7964)
-                    .method_16376(stripe, class_1767.field_7966)
-                    .method_57573());
+                banner.method_57379(class_9334.field_49619, patternedLayers(world));
                 inventory.method_5447(23, banner);
             }
             if (Boolean.getBoolean("lootr.fixture.signed_book")) {
@@ -618,4 +620,17 @@ public final class JavaLootrFixture implements FabricGameTest {
         if (withUnclaimedEntity) test.method_36003(20, complete);
         else complete.run();
     }
+    private static class_9307 patternedLayers(class_3218 world) {
+        var patterns = world.method_30349().method_46762(class_7924.field_41252);
+        var stripe = patterns.method_46747(class_5321.method_29179(
+            class_7924.field_41252, class_2960.method_60654("minecraft:stripe_middle")));
+        var guster = patterns.method_46747(class_5321.method_29179(
+            class_7924.field_41252, class_2960.method_60654("minecraft:guster")));
+        return new class_9307.class_3750()
+            .method_16376(stripe, class_1767.field_7952)
+            .method_16376(guster, class_1767.field_7964)
+            .method_16376(stripe, class_1767.field_7966)
+            .method_57573();
+    }
+
 }

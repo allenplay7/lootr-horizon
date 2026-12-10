@@ -3687,6 +3687,87 @@ fn patterned_banner_layers() -> Vec<Tag> {
     ]
 }
 
+fn patterned_shield(count: i32, damage: i32) -> Tag {
+    Tag::compound([
+        ("id", text("minecraft:shield")),
+        ("count", Tag::Int(count)),
+        (
+            "components",
+            Tag::compound([
+                ("minecraft:damage", Tag::Int(damage)),
+                ("minecraft:base_color", text("blue")),
+                (
+                    "minecraft:banner_patterns",
+                    Tag::List(patterned_banner_layers()),
+                ),
+            ]),
+        ),
+    ])
+}
+
+#[test]
+fn shield_retains_exact_base_layers_and_wear() {
+    for damage in [0, 37, 335] {
+        let shield = patterned_shield(1, damage);
+        assert_eq!(stage::portable_stack(&shield), Ok(shield));
+    }
+    let plain = plain_stack("minecraft:shield", 1);
+    assert_eq!(stage::portable_stack(&plain), Ok(plain));
+    let base_only = Tag::compound([
+        ("id", text("minecraft:shield")),
+        ("count", Tag::Int(1)),
+        (
+            "components",
+            Tag::compound([("minecraft:base_color", text("light_gray"))]),
+        ),
+    ]);
+    assert_eq!(stage::portable_stack(&base_only), Ok(base_only));
+}
+
+#[test]
+fn shield_refuses_missing_or_invalid_decoration_and_unsupported_patches() {
+    for bad in [
+        patterned_shield(2, 37),
+        patterned_shield(1, 336),
+        patterned_shield(1, -1),
+    ] {
+        assert!(stage::portable_stack(&bad).is_err(), "{bad:?}");
+    }
+    for (key, value) in [
+        ("minecraft:base_color", None),
+        ("minecraft:base_color", Some(text("minecraft:blue"))),
+        ("minecraft:base_color", Some(Tag::Byte(11))),
+        ("minecraft:damage", Some(Tag::Short(37))),
+        (
+            "minecraft:banner_patterns",
+            Some(Tag::List(vec![banner_layer("custom:guster", "red")])),
+        ),
+        (
+            "minecraft:banner_patterns",
+            Some(Tag::List(vec![banner_layer("minecraft:guster", "red"); 7])),
+        ),
+        ("minecraft:max_damage", Some(Tag::Int(337))),
+        (
+            "minecraft:custom_data",
+            Some(Tag::compound([("extra", Tag::Int(1))])),
+        ),
+    ] {
+        let mut bad = patterned_shield(1, 37);
+        let Tag::Compound(fields) = &mut bad else {
+            unreachable!()
+        };
+        let Some(Tag::Compound(patch)) = fields.get_mut(&"components".into()) else {
+            unreachable!()
+        };
+        if let Some(value) = value {
+            patch.insert(key.into(), value);
+        } else {
+            patch.remove(&key.into());
+        }
+        assert!(stage::portable_stack(&bad).is_err(), "{bad:?}");
+    }
+}
+
 fn patterned_banner(id: &str, count: i32, layers: Tag) -> Tag {
     Tag::compound([
         ("id", text(id)),
@@ -4942,6 +5023,7 @@ fn pinned_offline_datafix_checks_portable_item_shapes() {
         "firework_rocket".into(),
         rocket_stack(2, Tag::Byte(2), Some(rocket_explosions())),
     );
+    samples.insert("patterned_shield".into(), patterned_shield(1, 37));
     samples.insert(
         "patterned_banner".into(),
         patterned_banner(
@@ -6009,6 +6091,8 @@ fn upstream_java_gametest_then_lootr_overlay() {
         std::env::var("LOOTR_FIXTURE_PATTERNED_BANNER").as_deref() == Ok("yes");
     let with_firework_rocket =
         std::env::var("LOOTR_FIXTURE_FIREWORK_ROCKET").as_deref() == Ok("yes");
+    let with_patterned_shield =
+        std::env::var("LOOTR_FIXTURE_PATTERNED_SHIELD").as_deref() == Ok("yes");
     assert_eq!(
         items.len(),
         3 + extra_stacks.len()
@@ -6018,7 +6102,11 @@ fn upstream_java_gametest_then_lootr_overlay() {
             + usize::from(with_signed_book)
             + usize::from(with_patterned_banner)
             + usize::from(with_firework_rocket)
+            + usize::from(with_patterned_shield)
     );
+    if with_patterned_shield {
+        assert_eq!(items.get(&"21".into()), Some(&patterned_shield(1, 37)));
+    }
     if with_firework_rocket {
         assert_eq!(
             items.get(&"22".into()),

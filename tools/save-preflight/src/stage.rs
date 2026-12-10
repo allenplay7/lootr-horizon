@@ -171,6 +171,8 @@ const WRITTEN_BOOK: &str = "minecraft:written_book";
 const WRITTEN_BOOK_CONTENT: &str = "minecraft:written_book_content";
 const FIREWORK_ROCKET: &str = "minecraft:firework_rocket";
 const FIREWORKS: &str = "minecraft:fireworks";
+const SHIELD: &str = "minecraft:shield";
+const BASE_COLOR: &str = "minecraft:base_color";
 const BANNER_PATTERNS: &str = "minecraft:banner_patterns";
 const DYE_COLORS: &[&str] = &[
     "white",
@@ -684,7 +686,7 @@ pub(super) fn portable_stack(item: &Tag) -> Result<Tag> {
     let count = int(item, "count")?;
     let limit = if matches!(
         id.as_str(),
-        ENCHANTED_BOOK | POTION | SUSPICIOUS_STEW | SHULKER_BOX | super::map_refs::ITEM
+        ENCHANTED_BOOK | POTION | SUSPICIOUS_STEW | SHULKER_BOX | SHIELD | super::map_refs::ITEM
     ) {
         1
     } else if id == WRITTEN_BOOK || is_colored_banner(&id) {
@@ -720,6 +722,7 @@ pub(super) fn portable_stack(item: &Tag) -> Result<Tag> {
         CROSSBOW => migrate_crossbow(patch)?,
         COMPASS => migrate_compass(patch, count)?,
         SHULKER_BOX => migrate_shulker_box(patch)?,
+        SHIELD => migrate_shield(patch)?,
         JAVA_CHAIN if patch.is_empty() => {
             // The pinned DataFixer renames vanilla chain at data version 4541.
             stack.insert("id".into(), Tag::String("minecraft:iron_chain".into()));
@@ -997,13 +1000,56 @@ fn migrate_banner(patch: Compound) -> Result<Compound> {
     if patch.is_empty() {
         return Ok(patch);
     }
+    let layers = patch
+        .get(&BANNER_PATTERNS.into())
+        .ok_or("unsupported Java banner patterns")?;
+    if patch.len() != 1 {
+        return Err("unsupported Java banner patterns".into());
+    }
+    validate_banner_patterns(layers)?;
+    Ok(patch)
+}
+
+fn migrate_shield(patch: Compound) -> Result<Compound> {
+    let unsupported = "unsupported Java shield decoration or damage";
+    let base = patch.get(&BASE_COLOR.into());
+    if !matches!(base, None | Some(Tag::String(_)))
+        || base.is_some_and(|tag| match tag {
+            Tag::String(dye) => !dye
+                .to_string()
+                .is_ok_and(|s| DYE_COLORS.contains(&s.as_str())),
+            _ => true,
+        })
+        || !matches!(
+            patch.get(&"minecraft:damage".into()),
+            None | Some(Tag::Int(0..=335))
+        )
+        || patch.keys().any(|key| {
+            !matches!(
+                key.to_string_lossy().as_str(),
+                BASE_COLOR | BANNER_PATTERNS | "minecraft:damage"
+            )
+        })
+    {
+        return Err(unsupported.into());
+    }
+    if let Some(layers) = patch.get(&BANNER_PATTERNS.into()) {
+        if base.is_none() {
+            return Err(unsupported.into());
+        }
+        validate_banner_patterns(layers)?;
+    }
+    Ok(patch)
+}
+
+fn validate_banner_patterns(layers: &Tag) -> Result<()> {
     let unsupported = "unsupported Java banner patterns";
-    let Some(Tag::List(layers)) = patch.get(&BANNER_PATTERNS.into()) else {
+    let Tag::List(layers) = layers else {
         return Err(unsupported.into());
     };
     // The ordinary loom profile allows at most six layers. In particular
     // this does not accept the special eight-layer ominous banner.
-    if patch.len() != 1 || !(1..=6).contains(&layers.len()) {
+    if !(1..=6).contains(&layers.len()) {
         return Err(unsupported.into());
     }
     for layer in layers {
@@ -1019,8 +1065,8 @@ fn migrate_banner(patch: Compound) -> Result<Compound> {
             return Err(unsupported.into());
         }
     }
-    // Keep the entire ordered patch, including repeated patterns.
-    Ok(patch)
+    // Validate without normalizing the order or removing repeated patterns.
+    Ok(())
 }
 
 fn migrate_shulker_box(patch: Compound) -> Result<Compound> {

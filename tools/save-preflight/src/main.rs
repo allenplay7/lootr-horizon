@@ -206,18 +206,25 @@ fn parse_claim(root: &Tag, relative: &Path) -> Result<Claim> {
     {
         return Err("claim path or saved key does not match its UUID".into());
     }
-    let (kind, legacy_block) = match string(data, "newType")?.as_str() {
+    let holder_type = string(data, "newType")?;
+    // A Java custom container has a reference template rather than a
+    // loot table. Never let a copied or half-written marker fall back to
+    // ordinary table/claim migration or print the template contents.
+    if holder_type == "lootr:inventory"
+        || data.get("reference").is_some()
+        || data.get("referenceSize").is_some()
+    {
+        return Err("Java reference inventory requires separate migration".into());
+    }
+    let (kind, legacy_block) = match holder_type.as_str() {
         "lootr:chest" => ("lootr:lootr_chest", 0),
         "lootr:trapped_chest" => ("lootr:lootr_trapped_chest", 1),
         "lootr:barrel" => ("lootr:lootr_barrel", 2),
         "lootr:shulker" => ("lootr:lootr_shulker", 3),
         _ => return Err("unsupported Java Lootr type".into()),
     };
-    if int(data, "size")? != 27
-        || data.get("reference").is_some()
-        || data.get("referenceSize").is_some()
-    {
-        return Err("unsupported inventory size or reference inventory".into());
+    if int(data, "size")? != 27 {
+        return Err("unsupported Java inventory size".into());
     }
     validate_claim_metadata(data, legacy_block)?;
     let Some(Tag::IntArray(pos)) = data.get("position") else {

@@ -384,6 +384,38 @@ fn unknown_owner_record_never_produces_a_partial_export() {
 }
 
 #[test]
+fn reference_inventory_markers_are_refused_without_exposing_payloads() {
+    let expected = "Java reference inventory requires separate migration";
+    let name = format!("{}.dat", uuid_key(ID));
+    let baseline = claim_file(vec![
+        inventory(11, None),
+        inventory(22, Some(vec![item(7)])),
+    ]);
+    assert!(parse_claim(&baseline, Path::new(&name)).is_ok());
+    for (key, value) in [
+        ("newType", text("lootr:inventory")),
+        ("reference", text("not a public claim")),
+        ("referenceSize", Tag::Int(27)),
+    ] {
+        let mut file = baseline.clone();
+        let Some(Tag::Compound(data)) = file.get_mut("data") else {
+            unreachable!()
+        };
+        data.insert(key.into(), value);
+        assert_eq!(
+            parse_claim(&file, Path::new(&name)).err().as_deref(),
+            Some(expected)
+        );
+    }
+    let mut other = baseline;
+    *other.get_mut("data").unwrap().get_mut("size").unwrap() = Tag::Int(54);
+    assert_eq!(
+        parse_claim(&other, Path::new(&name)).err().as_deref(),
+        Some("unsupported Java inventory size"),
+    );
+}
+
+#[test]
 fn claim_envelope_refuses_unrecognized_or_conflicting_metadata_without_writing() {
     let holder = block("lootr:lootr_chest", ID, SEED);
     for (at_root, field, value, expected) in [
@@ -928,6 +960,50 @@ fn region_overlay_migrates_a_barrel_with_its_facing_and_private_claims() {
         list(block_entity(&upgraded, neighbor).unwrap(), "Items").unwrap(),
         &[item(2)]
     );
+}
+
+#[test]
+fn region_overlay_refuses_absolute_timer_overflow_without_publishing_partial_regions() {
+    for (directory, absolute) in [("refresh", SOURCE_TIME + 1), ("decay", SOURCE_TIME + 1)] {
+        let holder = block("lootr:lootr_chest", ID, SEED);
+        let source = staging_world(
+            vec![inventory(11, None), inventory(22, Some(vec![item(7)]))],
+            holder.clone(),
+        );
+        let dest = upgraded_world(vec![holder], i64::MAX);
+        let timer = source
+            .0
+            .join(format!("data/lootr/ticking/{directory}/f0.dat"));
+        gzip(
+            &timer,
+            timer_file(Some("f0"), vec![timer_row(ID, Tag::Long(absolute))]),
+        );
+        // A legitimate due timer of the other kind must not publish an
+        // incomplete payload while this future deadline is unrepresentable.
+        let due = if directory == "decay" {
+            "refresh"
+        } else {
+            "decay"
+        };
+        gzip(
+            &source.0.join(format!("data/lootr/ticking/{due}/f0.dat")),
+            timer_file(Some("f0"), vec![timer_row(ID, Tag::Long(SOURCE_TIME))]),
+        );
+        copy_java_sidecars(&source.0, &dest.0);
+        let (relative, _) = region::upgraded_address("minecraft:overworld", POS).unwrap();
+        let destination_region = dest.0.join(relative);
+        let before_clock = fs::read(dest.0.join("level.dat")).unwrap();
+        let before_region = fs::read(&destination_region).unwrap();
+        let before_timer = fs::read(&timer).unwrap();
+        let output = Scratch::new();
+        let overlay = output.0.join("overflow");
+        let err = build_region_overlay(&source.0, &dest.0, &overlay, io::sink()).unwrap_err();
+        assert!(err.contains("destination timer would overflow"), "{err}");
+        assert!(!overlay.exists());
+        assert_eq!(fs::read(dest.0.join("level.dat")).unwrap(), before_clock);
+        assert_eq!(fs::read(destination_region).unwrap(), before_region);
+        assert_eq!(fs::read(timer).unwrap(), before_timer);
+    }
 }
 
 #[test]
@@ -2313,6 +2389,16 @@ const BURIED_TREASURE_SAMPLE: &[(&str, i32)] = &[
     ("minecraft:prismarine_crystals", 64),
     ("minecraft:tnt", 64),
 ];
+const SHIPWRECK_MAP_SAMPLE: &[(&str, i32)] = &[
+    ("minecraft:compass", 64),
+    ("minecraft:map", 64),
+    ("minecraft:clock", 64),
+    ("minecraft:paper", 64),
+    ("minecraft:feather", 64),
+    ("minecraft:book", 64),
+    ("minecraft:coast_armor_trim_smithing_template", 64),
+];
+
 const SHIPWRECK_SUPPLY_SAMPLE: &[(&str, i32)] = &[
     ("minecraft:bamboo", 64),
     ("minecraft:carrot", 64),
@@ -2530,6 +2616,625 @@ const TRIAL_CORRIDOR_SAMPLE: &[(&str, i32)] = &[
     ("minecraft:tuff", 64),
 ];
 
+const ANCIENT_CITY_SAMPLE: &[(&str, i32)] = &[
+    ("minecraft:amethyst_shard", 15),
+    ("minecraft:candle", 4),
+    ("minecraft:disc_fragment_5", 3),
+    ("minecraft:echo_shard", 3),
+    ("minecraft:lead", 1),
+    ("minecraft:sculk", 10),
+    ("minecraft:sculk_catalyst", 2),
+    ("minecraft:sculk_sensor", 3),
+    ("minecraft:silence_armor_trim_smithing_template", 1),
+    ("minecraft:soul_torch", 15),
+    ("minecraft:ward_armor_trim_smithing_template", 1),
+    ("minecraft:potion", 1),
+    ("minecraft:diamond_hoe", 1),
+    ("minecraft:diamond_leggings", 1),
+];
+
+const RUINED_PORTAL_SAMPLE: &[(&str, i32)] = &[
+    ("minecraft:golden_sword", 1),
+    ("minecraft:golden_axe", 1),
+    ("minecraft:golden_hoe", 1),
+    ("minecraft:golden_shovel", 1),
+    ("minecraft:golden_pickaxe", 1),
+    ("minecraft:golden_boots", 1),
+    ("minecraft:golden_chestplate", 1),
+    ("minecraft:golden_helmet", 1),
+    ("minecraft:golden_leggings", 1),
+    ("minecraft:bell", 64),
+    ("minecraft:fire_charge", 64),
+    ("minecraft:flint", 64),
+    ("minecraft:glistering_melon_slice", 64),
+    ("minecraft:gold_block", 64),
+    ("minecraft:golden_carrot", 64),
+    ("minecraft:iron_nugget", 64),
+    ("minecraft:light_weighted_pressure_plate", 64),
+];
+
+const RUINED_PORTAL_DURABILITIES: [i32; 9] = [32, 32, 32, 32, 32, 91, 112, 77, 105];
+const RUINED_PORTAL_ENCHANTS: [[(&str, i32); 2]; 9] = [
+    [("minecraft:sharpness", 4), ("minecraft:looting", 3)],
+    [("minecraft:smite", 5), ("minecraft:efficiency", 4)],
+    [("minecraft:efficiency", 5), ("minecraft:fortune", 3)],
+    [("minecraft:efficiency", 5), ("minecraft:silk_touch", 1)],
+    [("minecraft:mending", 1), ("minecraft:unbreaking", 3)],
+    [
+        ("minecraft:feather_falling", 4),
+        ("minecraft:frost_walker", 2),
+    ],
+    [("minecraft:protection", 4), ("minecraft:thorns", 3)],
+    [("minecraft:aqua_affinity", 1), ("minecraft:respiration", 3)],
+    [("minecraft:fire_protection", 3), ("minecraft:mending", 1)],
+];
+
+fn ruined_portal_pair(index: usize) -> (Tag, Tag) {
+    let id = RUINED_PORTAL_SAMPLE[index].0;
+    let [(first, first_level), (second, second_level)] = RUINED_PORTAL_ENCHANTS[index];
+    let hidden = index.is_multiple_of(2);
+    let mut java = java_applied_enchant_stack(id, &RUINED_PORTAL_ENCHANTS[index], hidden);
+    let mut horizon = horizon_single_enchant_stack(id, first, first_level, hidden);
+    let Some(Tag::Compound(levels)) = horizon
+        .get_mut("components")
+        .and_then(|parts| parts.get_mut("minecraft:enchantments"))
+    else {
+        unreachable!();
+    };
+    levels.insert(second.into(), Tag::Int(second_level));
+    for stack in [&mut java, &mut horizon] {
+        let Some(Tag::Compound(parts)) = stack.get_mut("components") else {
+            unreachable!();
+        };
+        parts.insert(
+            "minecraft:damage".into(),
+            Tag::Int(RUINED_PORTAL_DURABILITIES[index] - 3),
+        );
+    }
+    (java, horizon)
+}
+
+#[test]
+fn ruined_portal_stacks_keep_wear_tooltip_levels_and_vanilla_caps() {
+    for (index, &(id, cap)) in RUINED_PORTAL_SAMPLE.iter().enumerate() {
+        if index < RUINED_PORTAL_DURABILITIES.len() {
+            let (java, horizon) = ruined_portal_pair(index);
+            assert_eq!(stage::portable_stack(&java), Ok(horizon), "{id}");
+            let mut broken = java;
+            let Some(Tag::Compound(parts)) = broken.get_mut("components") else {
+                unreachable!();
+            };
+            parts.insert(
+                "minecraft:damage".into(),
+                Tag::Int(RUINED_PORTAL_DURABILITIES[index]),
+            );
+            assert!(stage::portable_stack(&broken).is_err(), "{id}");
+        } else {
+            assert_eq!(
+                stage::portable_stack(&plain_stack(id, cap)),
+                Ok(plain_stack(id, cap))
+            );
+        }
+        assert!(
+            stage::portable_stack(&plain_stack(id, cap + 1)).is_err(),
+            "{id}"
+        );
+    }
+}
+
+#[test]
+fn ruined_portal_gear_refuses_cross_item_enchants_conflicts_and_custom_trims() {
+    for (id, enchantments) in [
+        ("minecraft:golden_axe", &[("minecraft:looting", 1)][..]),
+        (
+            "minecraft:golden_axe",
+            &[("minecraft:smite", 1), ("minecraft:sharpness", 1)],
+        ),
+        (
+            "minecraft:golden_axe",
+            &[("minecraft:fortune", 1), ("minecraft:silk_touch", 1)],
+        ),
+        ("minecraft:golden_shovel", &[("minecraft:efficiency", 6)]),
+        (
+            "minecraft:golden_sword",
+            &[("minecraft:smite", 1), ("minecraft:bane_of_arthropods", 1)],
+        ),
+        (
+            "minecraft:golden_chestplate",
+            &[
+                ("minecraft:blast_protection", 1),
+                ("minecraft:fire_protection", 1),
+            ],
+        ),
+        (
+            "minecraft:golden_boots",
+            &[
+                ("minecraft:depth_strider", 1),
+                ("minecraft:frost_walker", 1),
+            ],
+        ),
+        ("minecraft:golden_leggings", &[("minecraft:respiration", 1)]),
+    ] {
+        assert!(
+            stage::portable_stack(&java_applied_enchant_stack(id, enchantments, false)).is_err(),
+            "{id} {enchantments:?}"
+        );
+    }
+    let mut trimmed = ruined_portal_pair(6).0;
+    let Some(Tag::Compound(parts)) = trimmed.get_mut("components") else {
+        unreachable!();
+    };
+    parts.insert(
+        "minecraft:trim".into(),
+        Tag::compound([
+            ("material", text("custom:gold")),
+            ("pattern", text("minecraft:spire")),
+        ]),
+    );
+    assert!(stage::portable_stack(&trimmed).is_err());
+}
+
+const BASTION_SAMPLE: &[(&str, i32)] = &[
+    ("minecraft:crossbow", 1),
+    ("minecraft:ancient_debris", 64),
+    ("minecraft:netherite_scrap", 64),
+    ("minecraft:spectral_arrow", 64),
+    ("minecraft:piglin_banner_pattern", 1),
+    ("minecraft:music_disc_pigstep", 1),
+    ("minecraft:gilded_blackstone", 64),
+    ("minecraft:crying_obsidian", 64),
+    ("minecraft:magma_cream", 64),
+    ("minecraft:iron_block", 64),
+    ("minecraft:bone_block", 64),
+    ("minecraft:chain", 64),
+    ("minecraft:cooked_porkchop", 64),
+];
+
+fn bastion_crossbow_pair(enchantment: &str, level: i32, damage: i32, hidden: bool) -> (Tag, Tag) {
+    let id = "minecraft:crossbow";
+    let mut source = java_applied_enchant_stack(id, &[(enchantment, level)], hidden);
+    let mut expected = horizon_single_enchant_stack(id, enchantment, level, hidden);
+    for stack in [&mut source, &mut expected] {
+        let Some(Tag::Compound(parts)) = stack.get_mut("components") else {
+            unreachable!();
+        };
+        parts.insert("minecraft:damage".into(), Tag::Int(damage));
+    }
+    (source, expected)
+}
+
+#[test]
+fn bastion_saves_preserve_chain_rename_and_only_uncharged_vanilla_crossbows() {
+    for &(id, count) in BASTION_SAMPLE {
+        let dest = if id == "minecraft:chain" {
+            "minecraft:iron_chain"
+        } else {
+            id
+        };
+        assert_eq!(
+            stage::portable_stack(&plain_stack(id, count)),
+            Ok(plain_stack(dest, count))
+        );
+        assert!(stage::portable_stack(&plain_stack(id, count + 1)).is_err());
+    }
+    // A destination ID must never be accepted as a source alias.
+    assert!(stage::portable_stack(&plain_stack("minecraft:iron_chain", 1)).is_err());
+    for (enchantment, level) in [
+        ("minecraft:piercing", 4),
+        ("minecraft:multishot", 1),
+        ("minecraft:quick_charge", 3),
+        ("minecraft:unbreaking", 3),
+        ("minecraft:mending", 1),
+        ("minecraft:vanishing_curse", 1),
+    ] {
+        for (damage, hidden) in [(0, false), (464, true)] {
+            let (java, expected) = bastion_crossbow_pair(enchantment, level, damage, hidden);
+            assert_eq!(stage::portable_stack(&java), Ok(expected));
+        }
+    }
+    for (enchantment, level, damage) in [
+        ("minecraft:piercing", 5, 173),
+        ("minecraft:quick_charge", 4, 173),
+        ("minecraft:multishot", 2, 173),
+        ("minecraft:infinity", 1, 173),
+        ("other:piercing", 1, 173),
+        ("minecraft:piercing", 4, -1),
+        ("minecraft:piercing", 4, 465),
+    ] {
+        let (java, _) = bastion_crossbow_pair(enchantment, level, damage, true);
+        assert!(stage::portable_stack(&java).is_err());
+    }
+    let multi = java_applied_enchant_stack(
+        "minecraft:crossbow",
+        &[("minecraft:piercing", 1), ("minecraft:quick_charge", 1)],
+        false,
+    );
+    assert!(stage::portable_stack(&multi).is_err());
+    let mut chain = plain_stack("minecraft:chain", 1);
+    let Tag::Compound(fields) = &mut chain else {
+        unreachable!()
+    };
+    fields.insert(
+        "components".into(),
+        Tag::compound([("minecraft:damage", Tag::Int(1))]),
+    );
+    assert!(stage::portable_stack(&chain).is_err());
+}
+
+const END_CITY_SAMPLE: &[(&str, i32)] = &[
+    ("minecraft:diamond_sword", 1),
+    ("minecraft:diamond_helmet", 1),
+    ("minecraft:diamond_chestplate", 1),
+    ("minecraft:diamond_leggings", 1),
+    ("minecraft:diamond_boots", 1),
+    ("minecraft:diamond_shovel", 1),
+    ("minecraft:iron_sword", 1),
+    ("minecraft:iron_helmet", 1),
+    ("minecraft:iron_chestplate", 1),
+    ("minecraft:iron_leggings", 1),
+    ("minecraft:iron_boots", 1),
+    ("minecraft:iron_shovel", 1),
+    ("minecraft:spire_armor_trim_smithing_template", 64),
+    ("minecraft:diamond_horse_armor", 1),
+    ("minecraft:iron_horse_armor", 1),
+    ("minecraft:golden_horse_armor", 1),
+    ("minecraft:beetroot_seeds", 64),
+];
+
+const END_CITY_DURABILITIES: [i32; 12] =
+    [1561, 363, 528, 495, 429, 1561, 250, 165, 240, 225, 195, 250];
+const END_CITY_ENCHANTS: [[(&str, i32); 2]; 6] = [
+    [("minecraft:sharpness", 4), ("minecraft:looting", 3)],
+    [("minecraft:aqua_affinity", 1), ("minecraft:respiration", 3)],
+    [("minecraft:protection", 4), ("minecraft:unbreaking", 3)],
+    [("minecraft:fire_protection", 3), ("minecraft:mending", 1)],
+    [
+        ("minecraft:feather_falling", 4),
+        ("minecraft:depth_strider", 3),
+    ],
+    [("minecraft:efficiency", 5), ("minecraft:silk_touch", 1)],
+];
+
+fn end_city_pair(index: usize) -> (Tag, Tag) {
+    let id = END_CITY_SAMPLE[index].0;
+    let [(first, first_level), (second, second_level)] = END_CITY_ENCHANTS[index % 6];
+    let hidden = index < 6;
+    let mut java = java_applied_enchant_stack(id, &END_CITY_ENCHANTS[index % 6], hidden);
+    let mut horizon = horizon_single_enchant_stack(id, first, first_level, hidden);
+    let parts = horizon.get_mut("components").unwrap();
+    let Some(Tag::Compound(levels)) = parts.get_mut("minecraft:enchantments") else {
+        unreachable!();
+    };
+    levels.insert(second.into(), Tag::Int(second_level));
+    for stack in [&mut java, &mut horizon] {
+        let Some(Tag::Compound(parts)) = stack.get_mut("components") else {
+            unreachable!();
+        };
+        parts.insert(
+            "minecraft:damage".into(),
+            Tag::Int(END_CITY_DURABILITIES[index] - 11),
+        );
+    }
+    (java, horizon)
+}
+
+const END_CITY_TRIMS: &[(usize, &str, &str, bool)] = &[
+    (1, "minecraft:quartz", "minecraft:spire", false),
+    (2, "minecraft:diamond", "minecraft:ward", true),
+    (7, "minecraft:gold", "minecraft:coast", true),
+    (8, "minecraft:emerald", "minecraft:silence", false),
+];
+
+fn end_city_trim_pair(index: usize) -> (Tag, Tag) {
+    let (mut source, mut target) = end_city_pair(index);
+    let Some(&(_, material, pattern, hide_trim)) =
+        END_CITY_TRIMS.iter().find(|&&(slot, ..)| slot == index)
+    else {
+        return (source, target);
+    };
+    let trim = Tag::compound([("material", text(material)), ("pattern", text(pattern))]);
+    let mut java_trim = trim.clone();
+    if hide_trim {
+        let Tag::Compound(fields) = &mut java_trim else {
+            unreachable!();
+        };
+        fields.insert("show_in_tooltip".into(), Tag::Byte(0));
+    }
+    for (item, component) in [(&mut source, java_trim), (&mut target, trim)] {
+        let Some(Tag::Compound(parts)) = item.get_mut("components") else {
+            unreachable!();
+        };
+        parts.insert("minecraft:trim".into(), component);
+    }
+    if hide_trim {
+        let Some(Tag::Compound(parts)) = target.get_mut("components") else {
+            unreachable!();
+        };
+        let hidden = if index < 6 {
+            vec![text("minecraft:enchantments"), text("minecraft:trim")]
+        } else {
+            vec![text("minecraft:trim")]
+        };
+        parts.insert(
+            "minecraft:tooltip_display".into(),
+            Tag::compound([
+                ("hide_tooltip", Tag::Byte(0)),
+                ("hidden_components", Tag::List(hidden)),
+            ]),
+        );
+    }
+    (source, target)
+}
+
+#[test]
+fn armor_trims_keep_exact_references_and_independent_tooltip_flags() {
+    for &(i, ..) in END_CITY_TRIMS {
+        let (source, expected) = end_city_trim_pair(i);
+        assert_eq!(stage::portable_stack(&source), Ok(expected));
+    }
+
+    let trim = |extra| {
+        let mut fields = Compound::from([
+            ("material".into(), text("minecraft:quartz")),
+            ("pattern".into(), text("minecraft:rib")),
+        ]);
+        if let Some((key, value)) = extra {
+            fields.insert(key, value);
+        }
+        Tag::Compound(fields)
+    };
+    let with_trim = |id, count, trim| {
+        Tag::compound([
+            ("id", text(id)),
+            ("count", Tag::Int(count)),
+            ("components", Tag::compound([("minecraft:trim", trim)])),
+        ])
+    };
+    let plain = with_trim("minecraft:golden_chestplate", 1, trim(None));
+    assert_eq!(stage::portable_stack(&plain), Ok(plain.clone()));
+    let explicit = with_trim(
+        "minecraft:golden_chestplate",
+        1,
+        trim(Some(("show_in_tooltip".into(), Tag::Byte(1)))),
+    );
+    assert_eq!(stage::portable_stack(&explicit), Ok(plain));
+
+    for (key, value) in [
+        ("material", text("minecraft:resin")), // Added after Java 1.21.1.
+        ("pattern", text("custom:rib")),
+        ("pattern", text("rib")),
+        ("pattern", Tag::Compound(Compound::new())),
+        ("show_in_tooltip", Tag::Int(0)),
+        ("show_in_tooltip", Tag::Byte(2)),
+        ("extra", Tag::Byte(0)),
+    ] {
+        let source = with_trim(
+            "minecraft:golden_chestplate",
+            1,
+            trim(Some((key.into(), value))),
+        );
+        assert!(stage::portable_stack(&source).is_err(), "{key}: {source:?}");
+    }
+    for (id, count) in [
+        ("minecraft:golden_chestplate", 2),
+        ("minecraft:golden_sword", 1),
+        ("minecraft:golden_horse_armor", 1),
+        ("minecraft:leather_chestplate", 1),
+    ] {
+        assert!(stage::portable_stack(&with_trim(id, count, trim(None))).is_err());
+    }
+    assert!(
+        stage::portable_stack(&with_trim(
+            "minecraft:iron_helmet",
+            1,
+            text("minecraft:rib")
+        ))
+        .is_err()
+    );
+}
+
+#[test]
+fn end_city_equipment_keeps_exact_wear_levels_and_tooltip_and_refuses_invalid_patches() {
+    for (i, durability) in END_CITY_DURABILITIES.into_iter().enumerate() {
+        let (source, expected) = end_city_pair(i);
+        assert_eq!(stage::portable_stack(&source), Ok(expected));
+        assert!(stage::portable_stack(&plain_stack(END_CITY_SAMPLE[i].0, 2)).is_err());
+        let mut broken = source;
+        let Some(Tag::Compound(parts)) = broken.get_mut("components") else {
+            unreachable!();
+        };
+        parts.insert("minecraft:damage".into(), Tag::Int(durability));
+        assert!(stage::portable_stack(&broken).is_err());
+    }
+    for (item, enchantments) in [
+        (
+            "iron_sword",
+            vec![("minecraft:sharpness", 1), ("minecraft:smite", 1)],
+        ),
+        (
+            "diamond_chestplate",
+            vec![
+                ("minecraft:protection", 4),
+                ("minecraft:blast_protection", 1),
+            ],
+        ),
+        (
+            "iron_boots",
+            vec![
+                ("minecraft:depth_strider", 2),
+                ("minecraft:frost_walker", 1),
+            ],
+        ),
+        (
+            "diamond_shovel",
+            vec![("minecraft:fortune", 3), ("minecraft:silk_touch", 1)],
+        ),
+        ("diamond_leggings", vec![("minecraft:feather_falling", 1)]),
+        ("iron_helmet", vec![("minecraft:respiration", 4)]),
+    ] {
+        let item = java_applied_enchant_stack(&format!("minecraft:{item}"), &enchantments, false);
+        assert!(stage::portable_stack(&item).is_err());
+    }
+    let mut trimmed = end_city_pair(2).0;
+    let Some(Tag::Compound(parts)) = trimmed.get_mut("components") else {
+        unreachable!();
+    };
+    parts.insert("minecraft:trim".into(), Tag::Compound(Compound::new()));
+    assert!(stage::portable_stack(&trimmed).is_err());
+    assert_eq!(
+        stage::portable_stack(&plain_stack(
+            "minecraft:spire_armor_trim_smithing_template",
+            64
+        )),
+        Ok(plain_stack(
+            "minecraft:spire_armor_trim_smithing_template",
+            64
+        ))
+    );
+}
+
+fn ancient_equipment_pair(id: &str) -> (Tag, Tag) {
+    let (first, level, second, hidden) = match id {
+        "minecraft:diamond_hoe" => ("minecraft:efficiency", 5, "minecraft:fortune", true),
+        "minecraft:diamond_leggings" => ("minecraft:protection", 4, "minecraft:unbreaking", false),
+        _ => unreachable!(),
+    };
+    let mut input = java_applied_enchant_stack(id, &[(first, level), (second, 3)], hidden);
+    let mut output = horizon_single_enchant_stack(id, first, level, hidden);
+    let Some(Tag::Compound(levels)) = output
+        .get_mut("components")
+        .unwrap()
+        .get_mut("minecraft:enchantments")
+    else {
+        unreachable!()
+    };
+    levels.insert(second.into(), Tag::Int(3));
+    if hidden {
+        for stack in [&mut input, &mut output] {
+            let Some(Tag::Compound(parts)) = stack.get_mut("components") else {
+                unreachable!()
+            };
+            parts.insert("minecraft:damage".into(), Tag::Int(241));
+        }
+    }
+    (input, output)
+}
+
+#[test]
+fn ancient_city_equipment_keeps_wear_and_rejects_incompatible_or_unrepresentable_items() {
+    for (id, durability) in [
+        ("minecraft:diamond_hoe", 1561),
+        ("minecraft:diamond_leggings", 495),
+    ] {
+        let (input, expected) = ancient_equipment_pair(id);
+        assert_eq!(stage::portable_stack(&input), Ok(expected));
+        assert!(stage::portable_stack(&plain_stack(id, 2)).is_err());
+        let mut last_durable = input.clone();
+        let Some(Tag::Compound(parts)) = last_durable.get_mut("components") else {
+            unreachable!()
+        };
+        parts.insert("minecraft:damage".into(), Tag::Int(durability - 1));
+        assert_eq!(
+            int(
+                stage::portable_stack(&last_durable)
+                    .unwrap()
+                    .get("components")
+                    .unwrap(),
+                "minecraft:damage"
+            ),
+            Ok(durability - 1)
+        );
+        for damage in [-1, durability] {
+            let mut item = input.clone();
+            let Some(Tag::Compound(parts)) = item.get_mut("components") else {
+                unreachable!()
+            };
+            parts.insert("minecraft:damage".into(), Tag::Int(damage));
+            assert!(stage::portable_stack(&item).is_err());
+        }
+        let mut custom = input;
+        let Some(Tag::Compound(parts)) = custom.get_mut("components") else {
+            unreachable!()
+        };
+        parts.insert("minecraft:repair_cost".into(), Tag::Int(1));
+        assert!(stage::portable_stack(&custom).is_err());
+    }
+    for (id, bad) in [
+        (
+            "minecraft:diamond_hoe",
+            &[("minecraft:fortune", 2), ("minecraft:silk_touch", 1)][..],
+        ),
+        ("minecraft:diamond_hoe", &[("minecraft:efficiency", 6)][..]),
+        ("minecraft:diamond_hoe", &[("minecraft:protection", 4)][..]),
+        (
+            "minecraft:diamond_leggings",
+            &[
+                ("minecraft:protection", 4),
+                ("minecraft:fire_protection", 1),
+            ][..],
+        ),
+        (
+            "minecraft:diamond_leggings",
+            &[
+                ("minecraft:projectile_protection", 2),
+                ("minecraft:blast_protection", 4),
+            ][..],
+        ),
+        (
+            "minecraft:diamond_leggings",
+            &[("minecraft:efficiency", 1)][..],
+        ),
+        (
+            "minecraft:diamond_leggings",
+            &[("minecraft:swift_sneak", 3)][..],
+        ),
+        (
+            "minecraft:diamond_leggings",
+            &[("fixture:protection", 1)][..],
+        ),
+    ] {
+        assert!(stage::portable_stack(&java_applied_enchant_stack(id, bad, false)).is_err());
+    }
+}
+
+#[test]
+fn ancient_city_subset_retains_exact_counts_and_the_strong_potion_profile() {
+    for &(id, count) in ANCIENT_CITY_SAMPLE {
+        if id == "minecraft:potion" {
+            continue;
+        }
+        let sample = plain_stack(id, count);
+        assert_eq!(stage::portable_stack(&sample), Ok(sample));
+        assert!(stage::portable_stack(&plain_stack(id, 65)).is_err());
+    }
+    let potion = standard_potion_stack("minecraft:potion", 1, "minecraft:strong_regeneration");
+    assert_eq!(stage::portable_stack(&potion), Ok(potion));
+    assert!(
+        stage::portable_stack(&standard_potion_stack(
+            "minecraft:potion",
+            2,
+            "minecraft:strong_regeneration"
+        ))
+        .is_err()
+    );
+    assert!(
+        stage::portable_stack(&standard_potion_stack(
+            "minecraft:tipped_arrow",
+            1,
+            "minecraft:strong_regeneration"
+        ))
+        .is_err()
+    );
+    assert!(
+        stage::portable_stack(&standard_potion_stack(
+            "minecraft:potion",
+            1,
+            "minecraft:long_regeneration"
+        ))
+        .is_err()
+    );
+}
+
 const TRIAL_SUPPLY_SAMPLE: &[(&str, i32)] = &[
     ("minecraft:arrow", 64),
     ("minecraft:tipped_arrow", 8),
@@ -2695,13 +3400,13 @@ fn fortress_loot_keeps_vanilla_counts_and_refuses_unverified_gear_components() {
                 ("components", Tag::compound([(component, value)])),
             ])
         };
-        assert!(stage::portable_stack(&stack("minecraft:damage", Tag::Int(1))).is_err());
+        assert!(stage::portable_stack(&stack("minecraft:damage", Tag::Int(200))).is_err());
         assert!(
             stage::portable_stack(&stack(
                 "minecraft:enchantments",
                 Tag::compound([(
                     "levels",
-                    Tag::compound([("minecraft:mending", Tag::Int(1))])
+                    Tag::compound([("minecraft:riptide", Tag::Int(1))])
                 )]),
             ))
             .is_err()
@@ -2711,7 +3416,7 @@ fn fortress_loot_keeps_vanilla_counts_and_refuses_unverified_gear_components() {
                 "minecraft:trim",
                 Tag::compound([
                     ("material", text("minecraft:quartz")),
-                    ("pattern", text("minecraft:rib"))
+                    ("pattern", text("unknown:rib"))
                 ]),
             ))
             .is_err()
@@ -2730,7 +3435,7 @@ const WEAPONSMITH_SAMPLE: &[(&str, i32)] = &[
 ];
 
 #[test]
-fn weaponsmith_plain_items_round_trip_without_accepting_overflow_or_armor_patches() {
+fn weaponsmith_plain_items_round_trip_without_accepting_overflow_or_unknown_patches() {
     for &(id, limit) in WEAPONSMITH_SAMPLE {
         let plain = plain_stack(id, limit);
         assert_eq!(stage::portable_stack(&plain), Ok(plain), "{id}");
@@ -2745,7 +3450,7 @@ fn weaponsmith_plain_items_round_trip_without_accepting_overflow_or_armor_patche
     };
     item.insert(
         "components".into(),
-        Tag::compound([("minecraft:damage", Tag::Int(1))]),
+        Tag::compound([("minecraft:repair_cost", Tag::Int(1))]),
     );
     assert!(stage::portable_stack(&armor).is_err());
 }
@@ -3093,6 +3798,28 @@ fn stew(count: i32, effects: Vec<Tag>) -> Tag {
 
 fn stew_effect(id: &str, duration: i32) -> Tag {
     Tag::compound([("id", text(id)), ("duration", Tag::Int(duration))])
+}
+
+#[test]
+fn shipwreck_map_items_keep_plain_stacks_without_inventing_world_references() {
+    for &(id, max) in SHIPWRECK_MAP_SAMPLE {
+        let stack = plain_stack(id, max);
+        assert_eq!(stage::portable_stack(&stack), Ok(stack), "{id}");
+        assert!(
+            stage::portable_stack(&plain_stack(id, max + 1)).is_err(),
+            "{id}"
+        );
+
+        let phantom_map = Tag::compound([
+            ("id", text(id)),
+            ("count", Tag::Int(1)),
+            (
+                "components",
+                Tag::compound([("minecraft:map_id", Tag::Int(17))]),
+            ),
+        ]);
+        assert!(stage::portable_stack(&phantom_map).is_err(), "{id}");
+    }
 }
 
 #[test]
@@ -3565,6 +4292,33 @@ fn pinned_offline_datafix_checks_portable_item_shapes() {
             trial_corridor_tool(id, Tag::Int(damage)),
         );
     }
+    for id in ["minecraft:diamond_hoe", "minecraft:diamond_leggings"] {
+        samples.insert(
+            format!("ancient_city_{id}").as_str().into(),
+            ancient_equipment_pair(id).0,
+        );
+    }
+    for &(i, ..) in END_CITY_TRIMS {
+        samples.insert(
+            format!("end_city_trim_{i}").as_str().into(),
+            end_city_trim_pair(i).0,
+        );
+    }
+    for (label, enchantment, level, damage, hidden) in [
+        ("bastion_worn_crossbow", "minecraft:piercing", 4, 173, true),
+        (
+            "bastion_visible_crossbow",
+            "minecraft:multishot",
+            1,
+            464,
+            false,
+        ),
+    ] {
+        samples.insert(
+            label.into(),
+            bastion_crossbow_pair(enchantment, level, damage, hidden).0,
+        );
+    }
     samples.insert(
         "plain_filled_map".into(),
         stage::portable_stack(&plain_map(17)).unwrap(),
@@ -3956,16 +4710,91 @@ fn verify_retained_java_entity_regions(
     );
 }
 
+fn verify_real_java_reference_refusal(
+    source: &Path,
+    upgraded: &Path,
+    dimension: &str,
+    neighbor: [i32; 3],
+    before: &BTreeMap<PathBuf, Vec<u8>>,
+    fixed: &BTreeMap<PathBuf, Vec<u8>>,
+) {
+    let source = source.canonicalize().unwrap();
+    let upgraded = upgraded.canonicalize().unwrap();
+    let (region, slot) = region::address(dimension, neighbor).unwrap();
+    let java_chunk = region::Region::open(&source, &source.join(region))
+        .unwrap()
+        .chunk_version(slot, VERSION)
+        .unwrap();
+    let custom = block_entity(&java_chunk, neighbor).unwrap();
+    let id = uuid(custom.get("LootrId")).unwrap();
+    let path = PathBuf::from(format!("data/lootr/{}.dat", uuid_key(id)));
+    let java_file = saved(&source, &source.join(&path)).unwrap();
+    let data = java_file.get("data").unwrap();
+    // The real custom chest still uses the ordinary chest type ID.
+    // Reference metadata, not this ID alone, distinguishes its save.
+    assert_eq!(string(data, "newType").as_deref(), Ok("lootr:chest"));
+    assert_eq!(int(data, "referenceSize"), Ok(27));
+    assert!(data.get("table").is_none());
+    let stack = &list(data.get("reference").unwrap(), "Items").unwrap()[0];
+    assert_eq!(string(stack, "id").as_deref(), Ok("minecraft:iron_ingot"));
+    assert_eq!(int(stack, "count"), Ok(2));
+    assert_eq!(inspect_inventories(data), Ok([1, 1, 0]));
+
+    let (region, slot) = region::upgraded_address(dimension, neighbor).unwrap();
+    let target = region::Region::open(&upgraded, &upgraded.join(region))
+        .unwrap()
+        .chunk_version(slot, horizon_core::version::DATA_VERSION)
+        .unwrap();
+    assert_eq!(
+        uuid(block_entity(&target, neighbor).unwrap().get("LootrId")),
+        Ok(id)
+    );
+    assert_eq!(before[&path], fixed[&path]);
+
+    let output = Scratch::new();
+    let stage = output.0.join("claims.lootr-stage");
+    let overlay = output.0.join("overlay");
+    assert_eq!(audit(&source, io::sink()), Ok(false));
+    let mut report = Vec::new();
+    assert_eq!(stage_claims(&source, &stage, &mut report), Ok(false));
+    let summary = String::from_utf8(report).unwrap();
+    assert!(
+        summary.contains("Java reference inventory requires separate migration"),
+        "{summary}"
+    );
+    assert!(summary.contains("matched=1 blocked="), "{summary}");
+    assert!(!summary.contains("minecraft:iron_ingot"), "{summary}");
+    assert_eq!(
+        build_region_overlay(&source, &upgraded, &overlay, io::sink()),
+        Ok(false)
+    );
+    assert!(!stage.exists() && !overlay.exists());
+    let mut source_after = BTreeMap::new();
+    fixture_files(&source, &source, &mut source_after);
+    assert_eq!(&source_after, before);
+    let mut upgraded_after = BTreeMap::new();
+    fixture_files(&upgraded, &upgraded, &mut upgraded_after);
+    assert_eq!(&upgraded_after, fixed);
+    println!(
+        "Real custom-chest reference and a spent owner survived the offline upgrade; both exporters refused the mixed save and left both inputs byte-identical."
+    );
+}
+
 #[test]
 #[ignore = "requires the opt-in upstream Java GameTest harness and pinned DataFixer"]
 fn upstream_java_gametest_then_lootr_overlay() {
     let source = PathBuf::from(std::env::var_os("LOOTR_JAVA_FIXTURE").unwrap());
     let (table, extra_stacks) = match std::env::var("LOOTR_FIXTURE_TABLE").as_deref() {
         Ok("simple_dungeon") => (TABLE, &[][..]),
+        Ok("ancient_city") => ("minecraft:chests/ancient_city", ANCIENT_CITY_SAMPLE),
+        Ok("end_city_treasure") => ("minecraft:chests/end_city_treasure", END_CITY_SAMPLE),
+        Ok("ruined_portal") => ("minecraft:chests/ruined_portal", RUINED_PORTAL_SAMPLE),
+        Ok("bastion_other") => ("minecraft:chests/bastion_other", BASTION_SAMPLE),
         Ok("abandoned_mineshaft") => ("minecraft:chests/abandoned_mineshaft", MINESHAFT_SAMPLE),
         Ok("desert_pyramid") => ("minecraft:chests/desert_pyramid", DESERT_PYRAMID_SAMPLE),
         Ok("buried_treasure") => ("minecraft:chests/buried_treasure", BURIED_TREASURE_SAMPLE),
         Ok("shipwreck_supply") => ("minecraft:chests/shipwreck_supply", SHIPWRECK_SUPPLY_SAMPLE),
+        Ok("shipwreck_map") => ("minecraft:chests/shipwreck_map", SHIPWRECK_MAP_SAMPLE),
         Ok("pillager_outpost") => ("minecraft:chests/pillager_outpost", OUTPOST_SAMPLE),
         Ok("nether_bridge") => ("minecraft:chests/nether_bridge", FORTRESS_SAMPLE),
         Ok("stronghold_library") => (
@@ -4126,6 +4955,17 @@ fn upstream_java_gametest_then_lootr_overlay() {
 
     let mut fixed = BTreeMap::new();
     fixture_files(&upgraded.0, &upgraded.0, &mut fixed);
+    if std::env::var("LOOTR_FIXTURE_REFERENCE_REFUSAL").as_deref() == Ok("yes") {
+        verify_real_java_reference_refusal(
+            &source,
+            &upgraded.0,
+            dimension,
+            neighbor,
+            &before,
+            &fixed,
+        );
+        return;
+    }
     let scratch = Scratch::new();
     let output = scratch.0.join("overlay");
     let mut report = Vec::new();
@@ -4647,6 +5487,44 @@ fn upstream_java_gametest_then_lootr_overlay() {
             };
             patch.insert("minecraft:damage".into(), Tag::Int(damage));
             assert_eq!(stack, &expected, "saved trial corridor tool at slot {slot}");
+        } else if table == "minecraft:chests/bastion_other" && id == "minecraft:crossbow" {
+            assert_eq!(
+                stack,
+                &bastion_crossbow_pair("minecraft:piercing", 4, 173, true).1
+            );
+        } else if table == "minecraft:chests/bastion_other" && id == "minecraft:chain" {
+            assert_eq!(stack, &plain_stack("minecraft:iron_chain", count));
+        } else if table == "minecraft:chests/ruined_portal"
+            && offset < RUINED_PORTAL_DURABILITIES.len()
+        {
+            assert_eq!(
+                stack,
+                &ruined_portal_pair(offset).1,
+                "saved ruined portal gear slot {slot}"
+            );
+        } else if table == "minecraft:chests/end_city_treasure" && offset < 12 {
+            assert_eq!(
+                stack,
+                &if std::env::var("LOOTR_FIXTURE_ARMOR_TRIMS").as_deref() == Ok("yes") {
+                    end_city_trim_pair(offset).1
+                } else {
+                    end_city_pair(offset).1
+                },
+                "saved End City equipment slot {slot}"
+            );
+        } else if table == "minecraft:chests/ancient_city"
+            && matches!(id, "minecraft:diamond_hoe" | "minecraft:diamond_leggings")
+        {
+            assert_eq!(
+                stack,
+                &ancient_equipment_pair(id).1,
+                "saved equipment slot {slot}"
+            );
+        } else if table == "minecraft:chests/ancient_city" && id == "minecraft:potion" {
+            assert_eq!(
+                stack,
+                &standard_potion_stack(id, 1, "minecraft:strong_regeneration")
+            );
         } else if id == "minecraft:potion" {
             assert_eq!(
                 stack,
@@ -4720,7 +5598,11 @@ fn upstream_java_gametest_then_lootr_overlay() {
     let components = book.get("components").unwrap();
     assert_eq!(
         components.get("minecraft:stored_enchantments"),
-        Some(&Tag::compound([("minecraft:efficiency", Tag::Int(3)),]))
+        Some(&if table == "minecraft:chests/ancient_city" {
+            Tag::compound([("minecraft:swift_sneak", Tag::Int(3))])
+        } else {
+            Tag::compound([("minecraft:efficiency", Tag::Int(3))])
+        })
     );
     assert_eq!(
         components.get("minecraft:tooltip_display"),

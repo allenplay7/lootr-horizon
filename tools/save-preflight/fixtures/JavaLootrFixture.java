@@ -151,6 +151,14 @@ public final class JavaLootrFixture implements FabricGameTest {
                 "crying_obsidian", "magma_cream", "iron_block", "bone_block", "chain", "cooked_porkchop"};
             case "stronghold_library" -> new String[]{"book", "paper", "map", "compass",
                 "eye_armor_trim_smithing_template"};
+            case "bastion_treasure" -> new String[]{"netherite_upgrade_smithing_template",
+                "snout_armor_trim_smithing_template", "netherite_ingot", "quartz", "diamond",
+                "ancient_debris", "netherite_scrap", "diamond_sword", "spectral_arrow",
+                "gilded_blackstone", "magma_cream"};
+            case "bastion_hoglin_stable" -> new String[]{"glowstone", "soul_sand", "crimson_nylium",
+                "crimson_fungus", "crimson_roots", "leather", "snout_armor_trim_smithing_template",
+                "netherite_upgrade_smithing_template", "golden_axe", "saddle", "golden_carrot",
+                "cooked_porkchop", "gold_nugget"};
             case "stronghold_corridor" -> new String[]{"ender_pearl", "eye_armor_trim_smithing_template"};
             case "trial_chambers/entrance" -> new String[]{"trial_key", "stick", "wooden_axe",
                 "honeycomb", "arrow"};
@@ -431,6 +439,28 @@ public final class JavaLootrFixture implements FabricGameTest {
                 if (table.equals("village/village_butcher")) {
                     count = extras[i].equals("emerald") ? 1 : 3;
                 }
+                if (table.equals("bastion_treasure")) {
+                    count = switch (extras[i]) {
+                        case "quartz" -> 23;
+                        case "diamond" -> 6;
+                        case "ancient_debris" -> 2;
+                        case "spectral_arrow" -> 25;
+                        case "gilded_blackstone" -> 15;
+                        case "magma_cream" -> 8;
+                        default -> 1;
+                    };
+                }
+                if (table.equals("bastion_hoglin_stable")) {
+                    count = switch (extras[i]) {
+                        case "glowstone" -> 6;
+                        case "soul_sand", "crimson_nylium", "crimson_fungus", "crimson_roots" -> 7;
+                        case "leather" -> 3;
+                        case "golden_carrot" -> 17;
+                        case "cooked_porkchop" -> 5;
+                        case "gold_nugget" -> 8;
+                        default -> 1;
+                    };
+                }
                 if (table.equals("trial_chambers/intersection")) {
                     count = switch (extras[i]) {
                         case "emerald_block" -> 3;
@@ -631,6 +661,23 @@ public final class JavaLootrFixture implements FabricGameTest {
                 }
                 if (table.equals("village/village_mason") || table.equals("village/village_butcher")) {
                     stackCap = 64;
+                }
+                if (table.equals("bastion_treasure") || table.equals("bastion_hoglin_stable")) {
+                    var sword = extras[i].equals("diamond_sword");
+                    var axe = extras[i].equals("golden_axe");
+                    stackCap = sword || axe || extras[i].equals("saddle") ? 1 : 64;
+                    if (sword || axe) {
+                        if (sample.method_7936() != (sword ? 1561 : 32)) {
+                            throw new IllegalStateException("unexpected Bastion weapon durability: " + id);
+                        }
+                        if (sword) sample.method_7974(125);
+                        var enchantment = world.method_30349().method_46762(class_7924.field_41265)
+                            .method_46747(class_5321.method_29179(class_7924.field_41265,
+                                class_2960.method_60654(sword ? "minecraft:sharpness" : "minecraft:efficiency")));
+                        var gearEnchantments = new class_9304.class_9305(class_9304.field_49385);
+                        gearEnchantments.method_57547(enchantment, 4);
+                        class_1890.method_57530(sample, gearEnchantments.method_57549());
+                    }
                 }
                 if (table.equals("trial_chambers/intersection")) {
                     stackCap = switch (extras[i]) {

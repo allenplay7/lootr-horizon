@@ -3080,6 +3080,73 @@ fn ruined_portal_gear_refuses_cross_item_enchants_conflicts_and_custom_trims() {
     assert!(stage::portable_stack(&trimmed).is_err());
 }
 
+const BASTION_TREASURE_SAMPLE: &[(&str, i32)] = &[
+    ("minecraft:netherite_upgrade_smithing_template", 1),
+    ("minecraft:snout_armor_trim_smithing_template", 1),
+    ("minecraft:netherite_ingot", 1),
+    ("minecraft:quartz", 23),
+    ("minecraft:diamond", 6),
+    ("minecraft:ancient_debris", 2),
+    ("minecraft:netherite_scrap", 1),
+    ("minecraft:diamond_sword", 1),
+    ("minecraft:spectral_arrow", 25),
+    ("minecraft:gilded_blackstone", 15),
+    ("minecraft:magma_cream", 8),
+];
+
+const BASTION_STABLE_SAMPLE: &[(&str, i32)] = &[
+    ("minecraft:glowstone", 6),
+    ("minecraft:soul_sand", 7),
+    ("minecraft:crimson_nylium", 7),
+    ("minecraft:crimson_fungus", 7),
+    ("minecraft:crimson_roots", 7),
+    ("minecraft:leather", 3),
+    ("minecraft:snout_armor_trim_smithing_template", 1),
+    ("minecraft:netherite_upgrade_smithing_template", 1),
+    ("minecraft:golden_axe", 1),
+    ("minecraft:saddle", 1),
+    ("minecraft:golden_carrot", 17),
+    ("minecraft:cooked_porkchop", 5),
+    ("minecraft:gold_nugget", 8),
+];
+
+#[test]
+fn bastion_treasure_and_stable_keep_plain_templates_and_materials_without_patches() {
+    for &(id, count) in BASTION_TREASURE_SAMPLE.iter().chain(BASTION_STABLE_SAMPLE) {
+        let plain = plain_stack(id, count);
+        assert_eq!(stage::portable_stack(&plain), Ok(plain));
+        assert!(stage::portable_stack(&plain_stack(id, 65)).is_err());
+    }
+    let source = worn_tool(
+        java_applied_enchant_stack(
+            "minecraft:diamond_sword",
+            &[("minecraft:sharpness", 4)],
+            false,
+        ),
+        125,
+    );
+    let expected = worn_tool(
+        horizon_single_enchant_stack("minecraft:diamond_sword", "minecraft:sharpness", 4, false),
+        125,
+    );
+    assert_eq!(stage::portable_stack(&source), Ok(expected));
+    for id in [
+        "minecraft:netherite_upgrade_smithing_template",
+        "minecraft:snout_armor_trim_smithing_template",
+        "minecraft:crimson_fungus",
+    ] {
+        let edited = Tag::compound([
+            ("id", text(id)),
+            ("count", Tag::Int(1)),
+            (
+                "components",
+                Tag::compound([("minecraft:custom_data", Tag::Compound(Compound::new()))]),
+            ),
+        ]);
+        assert!(stage::portable_stack(&edited).is_err());
+    }
+}
+
 const BASTION_SAMPLE: &[(&str, i32)] = &[
     ("minecraft:crossbow", 1),
     ("minecraft:ancient_debris", 64),
@@ -6271,6 +6338,11 @@ fn upstream_java_gametest_then_lootr_overlay() {
         Ok("end_city_treasure") => ("minecraft:chests/end_city_treasure", END_CITY_SAMPLE),
         Ok("ruined_portal") => ("minecraft:chests/ruined_portal", RUINED_PORTAL_SAMPLE),
         Ok("bastion_other") => ("minecraft:chests/bastion_other", BASTION_SAMPLE),
+        Ok("bastion_treasure") => ("minecraft:chests/bastion_treasure", BASTION_TREASURE_SAMPLE),
+        Ok("bastion_hoglin_stable") => (
+            "minecraft:chests/bastion_hoglin_stable",
+            BASTION_STABLE_SAMPLE,
+        ),
         Ok("abandoned_mineshaft") => ("minecraft:chests/abandoned_mineshaft", MINESHAFT_SAMPLE),
         Ok("desert_pyramid") => ("minecraft:chests/desert_pyramid", DESERT_PYRAMID_SAMPLE),
         Ok("buried_treasure") => ("minecraft:chests/buried_treasure", BURIED_TREASURE_SAMPLE),
@@ -7127,6 +7199,20 @@ fn upstream_java_gametest_then_lootr_overlay() {
             };
             patch.insert("minecraft:damage".into(), Tag::Int(damage));
             assert_eq!(stack, &expected, "saved trial corridor tool at slot {slot}");
+        } else if table == "minecraft:chests/bastion_treasure" && id == "minecraft:diamond_sword" {
+            assert_eq!(
+                stack,
+                &worn_tool(
+                    horizon_single_enchant_stack(id, "minecraft:sharpness", 4, false),
+                    125
+                )
+            );
+        } else if table == "minecraft:chests/bastion_hoglin_stable" && id == "minecraft:golden_axe"
+        {
+            assert_eq!(
+                stack,
+                &horizon_single_enchant_stack(id, "minecraft:efficiency", 4, false)
+            );
         } else if table == "minecraft:chests/bastion_other" && id == "minecraft:crossbow" {
             let mut expected = bastion_crossbow_pair("minecraft:piercing", 4, 173, true).1;
             if std::env::var("LOOTR_FIXTURE_MULTISHOT_CROSSBOW").as_deref() == Ok("yes") {

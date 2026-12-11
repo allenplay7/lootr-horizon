@@ -101,7 +101,8 @@ Staging accepts supported plain items from the 1.21.1 `simple_dungeon`,
 `stronghold_library`, `stronghold_corridor`, `trial_chambers/entrance`,
 `trial_chambers/corridor`, `trial_chambers/intersection`,
 `trial_chambers/intersection_barrel`, and the checked
-`woodland_mansion`, `ancient_city`, `end_city_treasure`, `ruined_portal`, and `bastion_other`
+`woodland_mansion`, `ancient_city`, `end_city_treasure`, `ruined_portal`,
+`bastion_other`, `bastion_treasure`, and `bastion_hoglin_stable`
 subsets, the standard Water Breathing potion from
 buried treasure, single-effect shipwreck stew, standard enchanted books, plain emeralds
 and diamonds, and iron and diamond pickaxes with optional damage and vanilla
@@ -817,6 +818,23 @@ items, that neither claim refills after restart, and that the ordinary
 neighboring chest is unchanged. They verify saved item stacks, not flower
 pot placement or cooking. Unknown food, block-state and block-entity
 patches are refused rather than discarded.
+
+#### Check Bastion treasure and hoglin-stable supplies in the Nether
+
+Use the same export and replay commands with `--fixture-table bastion_treasure`
+or `--fixture-table bastion_hoglin_stable`, plus
+`--fixture-container barrel --fixture-dimension nether`. Use distinct output
+directories. These controlled saves carry bounded samples of each vanilla
+table. The treasure sample includes a netherite ingot, Snout and Netherite
+Upgrade smithing templates, quartz and a Sharpness IV diamond sword with
+125 damage. The stable sample includes crimson plants, glowstone, soul sand,
+leather, both templates and an Efficiency IV golden axe.
+
+The replay requires a Nether export for these profiles and checks both
+clients actually reach the saved dimension. Only the stocked owner may
+withdraw the exact items. The signed seed and nearby ordinary chest are
+checked in the Nether, and neither claim pays out after restart. This does
+not test natural Bastion generation, crafting or smithing.
 
 #### Check a vanilla ominous bottle
 

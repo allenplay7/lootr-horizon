@@ -87,6 +87,13 @@ class JavaMigrationFixtureTests(unittest.TestCase):
                 else:
                     with self.assertRaisesRegex(RuntimeError, "unedited disposable"):
                         migration.read_fixture(root)
+            for table in (migration.BASTION_TREASURE, migration.BASTION_STABLE):
+                nether = {**manifest, "loot_table": table, "dimension": migration.NETHER}
+                path.write_text(json.dumps(nether))
+                self.assertEqual(migration.read_fixture(root), nether)
+                path.write_text(json.dumps({**nether, "dimension": migration.OVERWORLD}))
+                with self.assertRaisesRegex(RuntimeError, "unedited disposable"):
+                    migration.read_fixture(root)
             for field, bad in (("disposable_fixture", False), ("loot_table", "minecraft:empty"),
                                ("owners", {}), ("lootr_container", [False, 0, 0])):
                 path.write_text(json.dumps({**manifest, field: bad}))

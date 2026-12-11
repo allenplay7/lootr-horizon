@@ -1,6 +1,7 @@
 """Verify a checked upstream-Java save export on pinned Linux Horizon."""
 import argparse
 from collections import Counter
+from functools import partial
 from itertools import permutations
 import json
 from pathlib import Path
@@ -22,6 +23,9 @@ VILLAGE_SHEPHERD = "minecraft:chests/village/village_shepherd"
 VILLAGE_MASON = "minecraft:chests/village/village_mason"
 VILLAGE_BUTCHER = "minecraft:chests/village/village_butcher"
 WOODLAND_MANSION = "minecraft:chests/woodland_mansion"
+BASTION_TREASURE = "minecraft:chests/bastion_treasure"
+BASTION_STABLE = "minecraft:chests/bastion_hoglin_stable"
+OVERWORLD, NETHER = "minecraft:overworld", "minecraft:the_nether"
 WATER_BUCKET = "minecraft:water_bucket"
 CAKE = "minecraft:cake"
 SOUP, BOWL = "minecraft:beetroot_soup", "minecraft:bowl"
@@ -76,6 +80,19 @@ EXPECTED = {
         "minecraft:beetroot_seeds": 4, "minecraft:gunpowder": 8, "minecraft:rotten_flesh": 8,
         "minecraft:string": 8, "minecraft:coal": 4,
     }),
+    BASTION_TREASURE: COMMON_CLAIM + Counter({
+        "minecraft:netherite_upgrade_smithing_template": 1, "minecraft:snout_armor_trim_smithing_template": 1,
+        "minecraft:netherite_ingot": 1, "minecraft:quartz": 23, "minecraft:diamond": 6,
+        "minecraft:ancient_debris": 2, "minecraft:netherite_scrap": 1, "minecraft:diamond_sword": 1,
+        "minecraft:spectral_arrow": 25, "minecraft:gilded_blackstone": 15, "minecraft:magma_cream": 8,
+    }),
+    BASTION_STABLE: COMMON_CLAIM + Counter({
+        "minecraft:glowstone": 6, "minecraft:soul_sand": 7, "minecraft:crimson_nylium": 7,
+        "minecraft:crimson_fungus": 7, "minecraft:crimson_roots": 7, "minecraft:leather": 3,
+        "minecraft:snout_armor_trim_smithing_template": 1, "minecraft:netherite_upgrade_smithing_template": 1,
+        "minecraft:golden_axe": 1, "minecraft:saddle": 1, "minecraft:golden_carrot": 17,
+        "minecraft:cooked_porkchop": 5, "minecraft:gold_nugget": 8,
+    }),
 }
 
 
@@ -117,11 +134,12 @@ def read_fixture(folder):
     manifest = json.loads((folder / "fixture.json").read_text())
     table = manifest.get("loot_table")
     expected_kind = "chest" if table == TRIAL_INTERSECTION_CHEST else "barrel"
+    expected_dimension = NETHER if table in (BASTION_TREASURE, BASTION_STABLE) else OVERWORLD
     game.require(manifest.get("disposable_fixture") is True
                  and manifest.get("horizon_revision") == game.REV
                  and manifest.get("source") == "Minecraft Java 1.21.1 with Lootr Fabric 1.11.38.127"
                  and manifest.get("lootr_kind") == expected_kind
-                 and manifest.get("dimension") == "minecraft:overworld"
+                 and manifest.get("dimension") == expected_dimension
                  and isinstance(manifest.get("loot_table"), str)
                  and manifest["loot_table"] in EXPECTED
                  and manifest.get("offline_names") == list(OFFLINE_NAMES)
@@ -145,25 +163,33 @@ def coords(pos):
     return " ".join(map(str, pos))
 
 
+def fixture_console(server, dimension, command):
+    if dimension != OVERWORLD:
+        command = f"execute in {dimension} run {command}"
+    return game.console(server, command)
+
+
 def load_holders(server, manifest):
+    console = partial(fixture_console, server, manifest["dimension"])
     for key in ("lootr_container", "vanilla_chest"):
         x, _, z = pos = manifest[key]
-        game.console(server, f"forceload add {x} {z}")
-        game.wait(lambda: "Test passed" in game.console(server, f"execute if loaded {coords(pos)}"),
+        console(f"forceload add {x} {z}")
+        game.wait(lambda: "Test passed" in console(f"execute if loaded {coords(pos)}"),
                   f"upgraded {key} chunk loads", 45)
 
 
 def check_state(server, manifest, *, unopened, used=False):
+    console = partial(fixture_console, server, manifest["dimension"])
     site, vanilla = (coords(manifest[k]) for k in ("lootr_container", "vanilla_chest"))
     table = manifest["loot_table"]
     stocked = EXPECTED[table]
     if table == TRIAL_INTERSECTION_CHEST:
         for pos, block in ((site, "lootr:lootr_chest"), (vanilla, "minecraft:chest")):
-            game.require("Test passed" in game.console(server, f"execute if block {pos} {block}[type=single]"),
+            game.require("Test passed" in console(f"execute if block {pos} {block}[type=single]"),
                          "The migrated and ordinary chests must stay separate and single")
     for name in OFFLINE_NAMES:
         key = f"lootr_player_{offline_uuid(name).hex}"
-        claim = game.console(server, f"data get block {site} {key}")
+        claim = console(f"data get block {site} {key}")
         inventory = game.console(server, f"data get entity {name} Inventory")
         game.require("entity data: [" in inventory, f"Cannot read inventory for {name}: {inventory}")
         if name == STOCKED and unopened:
@@ -185,35 +211,44 @@ def check_state(server, manifest, *, unopened, used=False):
             check_exact_components(stacks, "minecraft:diamond_pickaxe", [('"minecraft:damage": 900',)])
         if name == STOCKED and table == WOODLAND_MANSION:
             check_mansion_mail(claim if unopened else inventory)
+        if name == STOCKED and table == BASTION_TREASURE:
+            check_exact_components(claim if unopened else inventory, "minecraft:diamond_sword",
+                                   [('"minecraft:damage": 125',
+                                     '"minecraft:enchantments": {"minecraft:sharpness": 4}')])
+        if name == STOCKED and table == BASTION_STABLE:
+            check_exact_components(claim if unopened else inventory, "minecraft:golden_axe",
+                                   [('"minecraft:enchantments": {"minecraft:efficiency": 4}',)])
         if name == STOCKED and table == VILLAGE_SHEPHERD:
             check_exact_components(claim if unopened else inventory, SHEARS,
                                    [(f'"minecraft:damage": {98 if used else 97}',)])
-    game.require(game.console(server, f"data get block {site} lootr_table_seed").endswith("-4000000000L"),
+    game.require(console(f"data get block {site} lootr_table_seed").endswith("-4000000000L"),
                  "Migrated signed seed changed")
-    vanilla_items = game.console(server, f"data get block {vanilla} Items")
+    vanilla_items = console(f"data get block {vanilla} Items")
     game.require(all_stacks(vanilla_items) == {"minecraft:iron_ingot": 2}
-                 and "Test passed" in game.console(server, f"execute if block {vanilla} minecraft:chest"),
+                 and "Test passed" in console(f"execute if block {vanilla} minecraft:chest"),
                  "The adjacent vanilla chest changed")
-    game.require("Test failed" in game.console(
-        server, f"execute positioned {site} if entity @e[type=minecraft:item,distance=..10]"),
+    game.require("Test failed" in console(
+        f"execute positioned {site} if entity @e[type=minecraft:item,distance=..10]"),
         "Unexpected loose items at the migrated holder")
 
 
 def withdraw_both(server, players, manifest):
+    dimension = manifest["dimension"]
+    console = partial(fixture_console, server, dimension)
     x, y, z = pos = manifest["lootr_container"]
     site = coords(pos)
     kind = manifest["lootr_kind"]
-    game.console(server, f"fill {x-2} {y-1} {z-2} {x+2} {y-1} {z+3} minecraft:stone")
-    game.console(server, f"fill {x-2} {y} {z+1} {x+2} {y+2} {z+3} minecraft:air")
+    console(f"fill {x-2} {y-1} {z-2} {x+2} {y-1} {z+3} minecraft:stone")
+    console(f"fill {x-2} {y} {z+1} {x+2} {y+2} {z+3} minecraft:air")
     for name in OFFLINE_NAMES:
         client, _ = players[name]
         game.console(server, f"gamemode creative {name}")
-        game.console(server, f"tp {name} {x+0.5} {y} {z+1.6} 180 40")
+        console(f"tp {name} {x+0.5} {y} {z+1.6} 180 40")
 
         def arrives():
             value = client.ask("state")
             at = (value.get("player") or {}).get("position") or (0, 0, 0)
-            return value.get("screen") == "playing" and all(
+            return value.get("screen") == "playing" and value.get("dimension") == dimension and all(
                 abs(actual - expected) < .5 for actual, expected in zip(at, (x+.5, y, z+1.6)))
 
         game.wait(arrives, f"{name} reaches the migrated fixture")
@@ -236,7 +271,7 @@ def withdraw_both(server, players, manifest):
         game.withdraw(players[name])
         client.ask("close")
         # Move out of the ray used by the other player.
-        game.console(server, f"tp {name} {x-1.5} {y} {z+2.5}")
+        console(f"tp {name} {x-1.5} {y} {z+2.5}")
 
 
 def consume_snowy_house_soup(server, pair):
@@ -343,7 +378,8 @@ def main():
         check_state(server, manifest, unopened=False, used=consume or carve)
     game.require(fingerprint(original) == before, "The retained fixture input changed")
     report = {"host": game.REV, "packages": packages, "players": 2, "fixture_source": manifest["source"],
-              "loot_table": table, "stocked_owner_inventory": dict(EXPECTED[table]), "restart": True,
+              "loot_table": table, "dimension": manifest["dimension"],
+              "stocked_owner_inventory": dict(EXPECTED[table]), "restart": True,
               "package_type": "native" if args.native_sdk_dir else "wasm"}
     if consume:
         report["beetroot_soup_consumed"] = True

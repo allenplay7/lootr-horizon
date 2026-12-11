@@ -266,6 +266,7 @@ if __name__ == "__main__":
     parser.add_argument("--fixture-table",
                         choices=("simple_dungeon", "abandoned_mineshaft", "desert_pyramid", "ancient_city",
                                  "end_city_treasure", "ruined_portal", "bastion_other",
+                                 "bastion_treasure", "bastion_hoglin_stable",
                                  "buried_treasure", "shipwreck_supply", "shipwreck_map", "pillager_outpost",
                                  "underwater_ruin_big", "underwater_ruin_small",
                                  "village/village_weaponsmith", "village/village_fisher", "village/village_snowy_house",

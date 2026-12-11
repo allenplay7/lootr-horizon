@@ -98,14 +98,21 @@ players claim the trapped chest. A takes their emerald, B leaves theirs.
 ### Run the snapshot checks with Linux headless clients
 
 Use the [Linux runner setup](QA-LINUX.md) and add `--claim-view` with a
-candidate containing this command. The runner checks default opt-out in
-the fresh case, then tests console and non-operator refusal, the in-game
-operator's reach limit, left/right/shift-click, permission revocation,
-and invalidation when the owner takes the saved stack. It uses the normal
-private barrel for this replay and checks independent menus, exact claims
-and inventories, the signed seed, and ordinary storage across restart.
-It does not generate native GUI drag/swap/throw/clone/pickup-all inputs,
-or substitute for the trapped-chest redstone fixture above.
+candidate containing this command. For a native release archive, select
+`--native-sdk-dir` and pass both the candidate and the downloaded, verified
+v0.4.4 native archive. For Wasm, use the runtime mode with Wasm archives.
+
+The runner checks default opt-out in the fresh case, then tests console and
+non-operator refusal, the in-game operator's reach limit, left/right/shift-click,
+permission revocation, and invalidation when the inspector leaves reach or
+the owner takes the saved stack. The owner's distinct menu stays open during
+those invalidations. It uses the normal private barrel for this replay and
+checks exact claims, inventories, the signed seed and ordinary storage
+across restart. The result records the package type and input checksums.
+
+The headless driver does not generate GUI drag/swap/throw/clone/pickup-all
+inputs, run the Windows Launcher or replace the trapped-chest redstone
+fixture above.
 
 ## Bounded area reset
 

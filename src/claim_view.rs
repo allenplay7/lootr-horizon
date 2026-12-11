@@ -223,6 +223,32 @@ mod tests {
         assert!(!record_matches(&data, 0xab, 0, &empty));
     }
     #[test]
+    fn same_slot_shape_does_not_hide_a_changed_item_or_count() {
+        let owner = 0xab;
+        let mut saved = Compound::new();
+        let mut stack = Compound::new();
+        stack.insert("id".into(), Tag::String("minecraft:emerald".into()));
+        stack.insert("count".into(), Tag::Int(1));
+        saved.insert("0".into(), Tag::Compound(stack.clone()));
+        let key = "lootr_player_000000000000000000000000000000ab";
+        let mut data = Compound::new();
+        data.insert(key.into(), Tag::Compound(saved.clone()));
+        assert!(record_matches(&data, owner, 0, &saved));
+
+        for (field, replacement) in [
+            ("id", Tag::String("minecraft:diamond".into())),
+            ("count", Tag::Int(2)),
+        ] {
+            let mut changed_stack = stack.clone();
+            changed_stack.insert(field.into(), replacement);
+            let mut changed_record = saved.clone();
+            changed_record.insert("0".into(), Tag::Compound(changed_stack));
+            data.insert(key.into(), Tag::Compound(changed_record));
+            assert!(!record_matches(&data, owner, 0, &saved));
+        }
+    }
+
+    #[test]
     fn another_owners_change_does_not_invalidate_this_view() {
         let mut data = Compound::new();
         let owner = "lootr_player_000000000000000000000000000000ab";

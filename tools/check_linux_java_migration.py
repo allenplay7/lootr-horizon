@@ -14,6 +14,7 @@ from java_save_fixture import OFFLINE_NAMES, offline_uuid
 
 DEPLETED, STOCKED = OFFLINE_NAMES
 TRIAL_ENTRANCE = "minecraft:chests/trial_chambers/entrance"
+TRIAL_INTERSECTION_CHEST = "minecraft:chests/trial_chambers/intersection"
 TRIAL_INTERSECTION_BARREL = "minecraft:chests/trial_chambers/intersection_barrel"
 VILLAGE_FISHER = "minecraft:chests/village/village_fisher"
 VILLAGE_SNOWY_HOUSE = "minecraft:chests/village/village_snowy_house"
@@ -22,6 +23,7 @@ VILLAGE_MASON = "minecraft:chests/village/village_mason"
 VILLAGE_BUTCHER = "minecraft:chests/village/village_butcher"
 WOODLAND_MANSION = "minecraft:chests/woodland_mansion"
 WATER_BUCKET = "minecraft:water_bucket"
+CAKE = "minecraft:cake"
 SOUP, BOWL = "minecraft:beetroot_soup", "minecraft:bowl"
 SHEARS, SEEDS = "minecraft:shears", "minecraft:pumpkin_seeds"
 FLOWER_POT = "minecraft:flower_pot"
@@ -32,6 +34,11 @@ EXPECTED = {
     TRIAL_ENTRANCE: COMMON_CLAIM + Counter({
         "minecraft:trial_key": 1, "minecraft:stick": 5, "minecraft:wooden_axe": 1,
         "minecraft:honeycomb": 8, "minecraft:arrow": 10,
+    }),
+    TRIAL_INTERSECTION_CHEST: COMMON_CLAIM + Counter({
+        "minecraft:diamond_block": 1, "minecraft:emerald_block": 3, "minecraft:diamond_axe": 1,
+        "minecraft:diamond_pickaxe": 1, "minecraft:diamond": 2, CAKE: 4,
+        "minecraft:amethyst_shard": 20, "minecraft:iron_block": 2,
     }),
     TRIAL_INTERSECTION_BARREL: COMMON_CLAIM + Counter({
         "minecraft:diamond_axe": 1, "minecraft:diamond_pickaxe": 1, "minecraft:diamond": 3,
@@ -79,8 +86,8 @@ def all_stacks(snbt):
     counts = Counter()
     for amount, item in stacks:
         game.require(int(amount) > 0, f"Invalid stack in: {snbt}")
-        if item == WATER_BUCKET:
-            game.require(int(amount) == 1, f"Stacked water bucket in: {snbt}")
+        if item in (WATER_BUCKET, CAKE):
+            game.require(int(amount) == 1, f"Stacked {item} in: {snbt}")
         counts[item] += int(amount)
     return counts
 
@@ -108,10 +115,12 @@ def check_mansion_mail(snbt):
 
 def read_fixture(folder):
     manifest = json.loads((folder / "fixture.json").read_text())
+    table = manifest.get("loot_table")
+    expected_kind = "chest" if table == TRIAL_INTERSECTION_CHEST else "barrel"
     game.require(manifest.get("disposable_fixture") is True
                  and manifest.get("horizon_revision") == game.REV
                  and manifest.get("source") == "Minecraft Java 1.21.1 with Lootr Fabric 1.11.38.127"
-                 and manifest.get("lootr_kind") == "barrel"
+                 and manifest.get("lootr_kind") == expected_kind
                  and manifest.get("dimension") == "minecraft:overworld"
                  and isinstance(manifest.get("loot_table"), str)
                  and manifest["loot_table"] in EXPECTED
@@ -148,6 +157,10 @@ def check_state(server, manifest, *, unopened, used=False):
     site, vanilla = (coords(manifest[k]) for k in ("lootr_container", "vanilla_chest"))
     table = manifest["loot_table"]
     stocked = EXPECTED[table]
+    if table == TRIAL_INTERSECTION_CHEST:
+        for pos, block in ((site, "lootr:lootr_chest"), (vanilla, "minecraft:chest")):
+            game.require("Test passed" in game.console(server, f"execute if block {pos} {block}[type=single]"),
+                         "The migrated and ordinary chests must stay separate and single")
     for name in OFFLINE_NAMES:
         key = f"lootr_player_{offline_uuid(name).hex}"
         claim = game.console(server, f"data get block {site} {key}")
@@ -166,6 +179,10 @@ def check_state(server, manifest, *, unopened, used=False):
         game.require(all_stacks(inventory) == expected, f"Wrong inventory for {name}: {inventory}")
         if name == STOCKED and table == TRIAL_INTERSECTION_BARREL:
             check_intersection_axe(claim if unopened else inventory)
+        if name == STOCKED and table == TRIAL_INTERSECTION_CHEST:
+            stacks = claim if unopened else inventory
+            check_exact_components(stacks, "minecraft:diamond_axe", [('"minecraft:damage": 1000',)])
+            check_exact_components(stacks, "minecraft:diamond_pickaxe", [('"minecraft:damage": 900',)])
         if name == STOCKED and table == WOODLAND_MANSION:
             check_mansion_mail(claim if unopened else inventory)
         if name == STOCKED and table == VILLAGE_SHEPHERD:
@@ -182,9 +199,10 @@ def check_state(server, manifest, *, unopened, used=False):
         "Unexpected loose items at the migrated holder")
 
 
-def withdraw_both(server, players, pos):
-    x, y, z = pos
+def withdraw_both(server, players, manifest):
+    x, y, z = pos = manifest["lootr_container"]
     site = coords(pos)
+    kind = manifest["lootr_kind"]
     game.console(server, f"fill {x-2} {y-1} {z-2} {x+2} {y-1} {z+3} minecraft:stone")
     game.console(server, f"fill {x-2} {y} {z+1} {x+2} {y+2} {z+3} minecraft:air")
     for name in OFFLINE_NAMES:
@@ -201,8 +219,8 @@ def withdraw_both(server, players, pos):
         game.wait(arrives, f"{name} reaches the migrated fixture")
         game.console(server, f"gamemode survival {name}")
         game.wait(lambda: client.ask("state").get("gamemode") == "survival", f"{name} enters Survival")
-        game.wait(lambda: client.request(f"block {site}").get("block") == "lootr:lootr_barrel",
-                  f"{name} receives the migrated barrel")
+        game.wait(lambda: client.request(f"block {site}").get("block") == f"lootr:lootr_{kind}",
+                  f"{name} receives the migrated {kind}")
 
         def open_menu():
             if client.ask("state").get("screen") == "container":
@@ -308,7 +326,7 @@ def main():
     with game.phase(args, world, port, "withdraw", args.candidate) as (server, players):
         load_holders(server, manifest)
         check_state(server, manifest, unopened=True)
-        withdraw_both(server, players, manifest["lootr_container"])
+        withdraw_both(server, players, manifest)
         check_state(server, manifest, unopened=False)
         if consume:
             consume_snowy_house_soup(server, players[STOCKED])
@@ -319,7 +337,7 @@ def main():
     with game.phase(args, world, port, "restart", args.candidate) as (server, players):
         load_holders(server, manifest)
         check_state(server, manifest, unopened=False, used=consume or carve)
-        withdraw_both(server, players, manifest["lootr_container"])
+        withdraw_both(server, players, manifest)
         if carve:
             try_shepherd_pumpkin(server, manifest, players, first=False)
         check_state(server, manifest, unopened=False, used=consume or carve)

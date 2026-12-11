@@ -105,11 +105,16 @@ def main():
         state(server, count, amplifier, stocked=False)
         game.script_step(players[b], {1: ["look 0 -80"], 3: ["mouse right down"],
                                      37: ["mouse right up"]}, 42)
+        # Stop holding any consumable before an interaction can fall
+        # through to item use. The player will reopen the barrel empty-handed.
+        players[b][0].ask("select 2")
         game.wait(lambda: check_effect(server, b, amplifier), "only stocked owner receives Bad Omen IV")
         game.require(EFFECT not in effects(server, a), "The other player gained the owner's effect")
         state(server, count, amplifier, stocked=False, consumed=True)
 
     with game.phase(args, world, port, "reopen-after-restart", args.candidate) as (server, players):
+        state(server, count, amplifier, stocked=False, consumed=True)
+        players[b][0].ask("select 2")
         for name in game.PLAYERS:
             game.open_claim(server, players, name)
             game.withdraw(players[name])

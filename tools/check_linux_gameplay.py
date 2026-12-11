@@ -263,7 +263,11 @@ def phase(args, root, port, label, archive):
         server = stack.enter_context(launch(args, root / "server", label, archive))
         native_builds = getattr(args, "native_builds", {})
         installed = native_builds[archive]["server"][2] if native_builds else version(archive)
-        require({"id": "lootr", "version": installed} in server.ask("server-mods")["mods"],
+        # The control socket can briefly still be routed to the client
+        # startup dispatcher after the dedicated server logs "Done".
+        inventory = wait(lambda: (reply if "mods" in (reply := server.request("server-mods")) else None),
+                         f"{label} dedicated server mod inventory")
+        require({"id": "lootr", "version": installed} in inventory["mods"],
                 f"{archive.name} failed to load")
         players = {}
         for name in PLAYERS:

@@ -177,6 +177,8 @@ public final class JavaLootrFixture implements FabricGameTest {
                 "water_bucket", "water_bucket", "barrel", "wheat_seeds", "coal"};
             case "village/village_snowy_house" -> new String[]{"beetroot_soup", "blue_ice", "snow_block",
                 "furnace", "snowball", "potato", "bread", "beetroot_seeds", "emerald", "coal"};
+            case "village/village_shepherd" -> new String[]{"shears", "white_wool", "black_wool",
+                "gray_wool", "brown_wool", "light_gray_wool", "emerald", "wheat"};
             case "woodland_mansion" -> new String[]{"chainmail_chestplate",
                 "vex_armor_trim_smithing_template", "lead", "enchanted_golden_apple",
                 "music_disc_13", "music_disc_cat", "name_tag", "diamond_hoe", "diamond_chestplate",
@@ -404,6 +406,14 @@ public final class JavaLootrFixture implements FabricGameTest {
                         default -> 1;
                     };
                 }
+                if (table.equals("village/village_shepherd")) {
+                    count = switch (extras[i]) {
+                        case "white_wool" -> 8;
+                        case "black_wool", "gray_wool", "brown_wool", "light_gray_wool" -> 3;
+                        case "wheat" -> 6;
+                        default -> 1;
+                    };
+                }
                 if (table.equals("trial_chambers/intersection_barrel")) {
                     count = switch (extras[i]) {
                         case "diamond" -> 3;
@@ -584,6 +594,15 @@ public final class JavaLootrFixture implements FabricGameTest {
                         case "snowball" -> 16;
                         default -> 64;
                     };
+                }
+                if (table.equals("village/village_shepherd")) {
+                    stackCap = extras[i].equals("shears") ? 1 : 64;
+                    if (extras[i].equals("shears")) {
+                        if (sample.method_7936() != 238) {
+                            throw new IllegalStateException("unexpected source shears durability");
+                        }
+                        sample.method_7974(97);
+                    }
                 }
                 if (table.equals("trial_chambers/intersection_barrel")) {
                     stackCap = switch (extras[i]) {

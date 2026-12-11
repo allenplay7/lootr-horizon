@@ -4525,6 +4525,43 @@ fn mansion_chainmail_preserves_wear_protection_and_vex_without_custom_patches() 
     assert!(stage::portable_stack(&plain_stack(MANSION_SAMPLE[1].0, 65)).is_err());
 }
 
+const SHEPHERD_SAMPLE: &[(&str, i32)] = &[
+    ("minecraft:shears", 1),
+    ("minecraft:white_wool", 8),
+    ("minecraft:black_wool", 3),
+    ("minecraft:gray_wool", 3),
+    ("minecraft:brown_wool", 3),
+    ("minecraft:light_gray_wool", 3),
+    ("minecraft:emerald", 1),
+    ("minecraft:wheat", 6),
+];
+
+#[test]
+fn shepherd_items_preserve_plain_wool_and_only_in_range_shears_wear() {
+    for &(id, count) in SHEPHERD_SAMPLE {
+        let item = plain_stack(id, count);
+        assert_eq!(stage::portable_stack(&item), Ok(item));
+    }
+    let id = SHEPHERD_SAMPLE[0].0;
+    for damage in [97, 237] {
+        let shears = worn_tool(plain_stack(id, 1), damage);
+        assert_eq!(stage::portable_stack(&shears), Ok(shears));
+    }
+    for damage in [-1, 238] {
+        assert!(stage::portable_stack(&worn_tool(plain_stack(id, 1), damage)).is_err());
+    }
+    assert!(stage::portable_stack(&plain_stack(id, 2)).is_err());
+    assert!(
+        stage::portable_stack(&java_applied_enchant_stack(
+            id,
+            &[("minecraft:unbreaking", 1)],
+            false
+        ))
+        .is_err()
+    );
+    assert!(stage::portable_stack(&plain_stack("minecraft:white_wool", 65)).is_err());
+}
+
 const SNOWY_HOUSE_SAMPLE: &[(&str, i32)] = &[
     ("minecraft:beetroot_soup", 1),
     ("minecraft:blue_ice", 1),
@@ -5549,6 +5586,10 @@ fn pinned_offline_datafix_checks_portable_item_shapes() {
         "mansion_copper_vex_chainmail".into(),
         mansion_mail_pair(97, "minecraft:vex").0,
     );
+    samples.insert(
+        "village_worn_shears".into(),
+        worn_tool(plain_stack("minecraft:shears", 1), 97),
+    );
     for id in ["minecraft:diamond_hoe", "minecraft:diamond_leggings"] {
         samples.insert(
             format!("ancient_city_{id}").as_str().into(),
@@ -6184,6 +6225,9 @@ fn upstream_java_gametest_then_lootr_overlay() {
             WEAPONSMITH_SAMPLE,
         ),
         Ok("village/village_fisher") => ("minecraft:chests/village/village_fisher", FISHER_SAMPLE),
+        Ok("village/village_shepherd") => {
+            ("minecraft:chests/village/village_shepherd", SHEPHERD_SAMPLE)
+        }
         Ok("village/village_snowy_house") => (
             "minecraft:chests/village/village_snowy_house",
             SNOWY_HOUSE_SAMPLE,
@@ -6891,7 +6935,9 @@ fn upstream_java_gametest_then_lootr_overlay() {
     for (offset, &(id, count)) in extra_stacks.iter().enumerate() {
         let slot = (10 + offset).to_string();
         let stack = items.get(&slot.as_str().into()).unwrap();
-        if table == "minecraft:chests/woodland_mansion" && id == MANSION_SAMPLE[0].0 {
+        if table == "minecraft:chests/village/village_shepherd" && id == SHEPHERD_SAMPLE[0].0 {
+            assert_eq!(stack, &worn_tool(plain_stack(id, count), 97));
+        } else if table == "minecraft:chests/woodland_mansion" && id == MANSION_SAMPLE[0].0 {
             assert_eq!(stack, &mansion_mail_pair(97, "minecraft:vex").1);
         } else if table == "minecraft:chests/trial_chambers/intersection_barrel" {
             let expected = match id {

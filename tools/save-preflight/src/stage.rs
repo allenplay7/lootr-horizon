@@ -56,11 +56,13 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:bell", 64),
     ("minecraft:beetroot_seeds", 64),
     ("minecraft:beetroot_soup", 1),
+    ("minecraft:black_wool", 64),
     ("minecraft:blue_ice", 64),
     ("minecraft:bone", 64),
     ("minecraft:bone_meal", 64),
     ("minecraft:book", 64),
     ("minecraft:bread", 64),
+    ("minecraft:brown_wool", 64),
     ("minecraft:bucket", 16),
     ("minecraft:carrot", 64),
     ("minecraft:chainmail_chestplate", 1),
@@ -115,6 +117,7 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:golden_pickaxe", 1),
     ("minecraft:golden_shovel", 1),
     ("minecraft:golden_sword", 1),
+    ("minecraft:gray_wool", 64),
     ("minecraft:gunpowder", 64),
     ("minecraft:heart_of_the_sea", 64),
     ("minecraft:honeycomb", 64),
@@ -131,6 +134,7 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:iron_shovel", 1),
     ("minecraft:lapis_lazuli", 64),
     ("minecraft:light_weighted_pressure_plate", 64),
+    ("minecraft:light_gray_wool", 64),
     ("minecraft:leather_boots", 1),
     ("minecraft:leather_chestplate", 1),
     ("minecraft:leather_helmet", 1),
@@ -163,6 +167,7 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:sand", 64),
     ("minecraft:scaffolding", 64),
     ("minecraft:sentry_armor_trim_smithing_template", 64),
+    ("minecraft:shears", 1),
     ("minecraft:snow_block", 64),
     ("minecraft:snowball", 16),
     ("minecraft:spider_eye", 64),
@@ -180,6 +185,7 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:water_bucket", 1),
     ("minecraft:wheat", 64),
     ("minecraft:wheat_seeds", 64),
+    ("minecraft:white_wool", 64),
     ("minecraft:wooden_axe", 1),
 ];
 
@@ -855,6 +861,13 @@ pub(super) fn portable_stack(item: &Tag) -> Result<Tag> {
             converted
         }
         IRON_AXE | STONE_AXE | STONE_PICKAXE => migrate_trial_tool(&id, patch)?,
+        "minecraft:shears"
+            if patch
+                .keys()
+                .all(|key| key.to_string_lossy() == "minecraft:damage") =>
+        {
+            migrate_equipment_components(&patch, 238, &[])?
+        }
         FISHING_ROD => migrate_single_loot_enchantment(&id, &patch)?,
         _ if leather_durability(&id).is_some() => migrate_leather_armor(&id, patch)?,
         _ if armor_profile(&id).is_some() => migrate_loot_armor(&id, patch)?,

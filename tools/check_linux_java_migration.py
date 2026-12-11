@@ -17,9 +17,11 @@ TRIAL_ENTRANCE = "minecraft:chests/trial_chambers/entrance"
 TRIAL_INTERSECTION_BARREL = "minecraft:chests/trial_chambers/intersection_barrel"
 VILLAGE_FISHER = "minecraft:chests/village/village_fisher"
 VILLAGE_SNOWY_HOUSE = "minecraft:chests/village/village_snowy_house"
+VILLAGE_SHEPHERD = "minecraft:chests/village/village_shepherd"
 WOODLAND_MANSION = "minecraft:chests/woodland_mansion"
 WATER_BUCKET = "minecraft:water_bucket"
 SOUP, BOWL = "minecraft:beetroot_soup", "minecraft:bowl"
+SHEARS, SEEDS = "minecraft:shears", "minecraft:pumpkin_seeds"
 COMMON_CLAIM = Counter({
     "minecraft:diamond_pickaxe": 1, "minecraft:bucket": 16, "minecraft:enchanted_book": 1,
 })
@@ -41,6 +43,11 @@ EXPECTED = {
         SOUP: 1, "minecraft:blue_ice": 1, "minecraft:snow_block": 1, "minecraft:furnace": 1,
         "minecraft:snowball": 7, "minecraft:potato": 7, "minecraft:bread": 4,
         "minecraft:beetroot_seeds": 5, "minecraft:emerald": 4, "minecraft:coal": 4,
+    }),
+    VILLAGE_SHEPHERD: COMMON_CLAIM + Counter({
+        SHEARS: 1, "minecraft:white_wool": 8, "minecraft:black_wool": 3, "minecraft:gray_wool": 3,
+        "minecraft:brown_wool": 3, "minecraft:light_gray_wool": 3, "minecraft:emerald": 1,
+        "minecraft:wheat": 6,
     }),
     WOODLAND_MANSION: COMMON_CLAIM + Counter({
         "minecraft:chainmail_chestplate": 1, "minecraft:vex_armor_trim_smithing_template": 1,
@@ -125,7 +132,7 @@ def load_holders(server, manifest):
                   f"upgraded {key} chunk loads", 45)
 
 
-def check_state(server, manifest, *, unopened, consumed=False):
+def check_state(server, manifest, *, unopened, used=False):
     site, vanilla = (coords(manifest[k]) for k in ("lootr_container", "vanilla_chest"))
     table = manifest["loot_table"]
     stocked = EXPECTED[table]
@@ -139,13 +146,19 @@ def check_state(server, manifest, *, unopened, consumed=False):
         else:
             game.require(claim.endswith("block data: {}"), f"Claim is not exactly empty: {claim}")
         expected = stocked if name == STOCKED and not unopened else Counter()
-        if expected and consumed:
-            expected = expected - Counter({SOUP: 1}) + Counter({BOWL: 1})
+        if expected and used:
+            if table == VILLAGE_SNOWY_HOUSE:
+                expected = expected - Counter({SOUP: 1}) + Counter({BOWL: 1})
+            elif table == VILLAGE_SHEPHERD:
+                expected = expected + Counter({SEEDS: 4})
         game.require(all_stacks(inventory) == expected, f"Wrong inventory for {name}: {inventory}")
         if name == STOCKED and table == TRIAL_INTERSECTION_BARREL:
             check_intersection_axe(claim if unopened else inventory)
         if name == STOCKED and table == WOODLAND_MANSION:
             check_mansion_mail(claim if unopened else inventory)
+        if name == STOCKED and table == VILLAGE_SHEPHERD:
+            check_exact_components(claim if unopened else inventory, SHEARS,
+                                   [(f'"minecraft:damage": {98 if used else 97}',)])
     game.require(game.console(server, f"data get block {site} lootr_table_seed").endswith("-4000000000L"),
                  "Migrated signed seed changed")
     vanilla_items = game.console(server, f"data get block {vanilla} Items")
@@ -212,6 +225,43 @@ def consume_snowy_house_soup(server, pair):
     game.wait(lambda: food() == before + 6, "vanilla beetroot soup restores exactly six food points")
 
 
+def try_shepherd_pumpkin(server, manifest, players, *, first):
+    x, y, z = manifest["lootr_container"]
+    px, pz = x - 3, z + 2
+    pumpkin = coords([px, y, pz])
+    client, _ = players[STOCKED]
+
+    def has_block(block):
+        return "Test passed" in game.console(server, f"execute if block {pumpkin} minecraft:{block}")
+
+    if first:
+        game.console(server, f"setblock {px} {y-1} {pz} minecraft:stone")
+        game.console(server, f"fill {px} {y+1} {pz} {px} {y+2} {pz} minecraft:air")
+        game.console(server, f"setblock {pumpkin} minecraft:pumpkin")
+        game.require(has_block("pumpkin"), "The ordinary pumpkin was not placed")
+    else:
+        game.require(has_block("carved_pumpkin"), "The carved vanilla pumpkin did not persist")
+    game.console(server, f"tp {DEPLETED} {x+1.5} {y} {z+2.5}")
+    game.wait(lambda: client.request(f"block {pumpkin}").get("block") ==
+              ("minecraft:pumpkin" if first else "minecraft:carved_pumpkin"),
+              "stocked client receives the vanilla pumpkin")
+    client.ask(f"select {SHEARS}")
+    client.request(f"interact {pumpkin}")
+    if first:
+        game.wait(lambda: has_block("carved_pumpkin"), "the migrated shears carve the ordinary pumpkin")
+    else:
+        game.script_step(players[STOCKED], {}, 15)
+    selector = "@e[type=minecraft:item,distance=..4]"
+
+    def collect_seeds():
+        # Move the host-spawned items within pickup range. Do not create or clear any drops.
+        game.console(server, f"execute positioned {pumpkin} run tp {selector} {STOCKED}")
+        inventory = game.console(server, f"data get entity {STOCKED} Inventory")
+        return all_stacks(inventory).get(SEEDS) == 4
+
+    game.wait(collect_seeds, "only four ordinary pumpkin seeds are picked up")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("candidate", "fixture", "resources", "rust-lib"):
@@ -242,6 +292,7 @@ def main():
     (world / "server/config/lootr-server.conf").write_text("convert_on_chunk_load=false\n")
     table = manifest["loot_table"]
     consume = table == VILLAGE_SNOWY_HOUSE
+    carve = table == VILLAGE_SHEPHERD
     with game.phase(args, world, port, "withdraw", args.candidate) as (server, players):
         load_holders(server, manifest)
         check_state(server, manifest, unopened=True)
@@ -249,12 +300,17 @@ def main():
         check_state(server, manifest, unopened=False)
         if consume:
             consume_snowy_house_soup(server, players[STOCKED])
-            check_state(server, manifest, unopened=False, consumed=True)
+        if carve:
+            try_shepherd_pumpkin(server, manifest, players, first=True)
+        if consume or carve:
+            check_state(server, manifest, unopened=False, used=True)
     with game.phase(args, world, port, "restart", args.candidate) as (server, players):
         load_holders(server, manifest)
-        check_state(server, manifest, unopened=False, consumed=consume)
+        check_state(server, manifest, unopened=False, used=consume or carve)
         withdraw_both(server, players, manifest["lootr_container"])
-        check_state(server, manifest, unopened=False, consumed=consume)
+        if carve:
+            try_shepherd_pumpkin(server, manifest, players, first=False)
+        check_state(server, manifest, unopened=False, used=consume or carve)
     game.require(fingerprint(original) == before, "The retained fixture input changed")
     report = {"host": game.REV, "packages": packages, "players": 2, "fixture_source": manifest["source"],
               "loot_table": table, "stocked_owner_inventory": dict(EXPECTED[table]), "restart": True,
@@ -264,6 +320,9 @@ def main():
         report["vanilla_bowl_retained_after_restart"] = True
         report["stocked_owner_inventory_after_restart"] = dict(
             EXPECTED[table] - Counter({SOUP: 1}) + Counter({BOWL: 1}))
+    if carve:
+        report["shears_damage_after_restart"] = 98
+        report["pumpkin_seeds_after_restart"] = 4
     (root / "result.json").write_text(json.dumps(report, indent=2) + "\n")
     for profile in ("server", *OFFLINE_NAMES):
         cache = world / profile / ".horizon-cache"

@@ -88,6 +88,43 @@ fn item(slot: i8) -> Tag {
     ])
 }
 
+const BOTTLE: &str = "minecraft:ominous_bottle";
+const AMPLIFIER: &str = "minecraft:ominous_bottle_amplifier";
+
+fn ominous_bottle(amplifier: Tag, count: i32) -> Tag {
+    Tag::compound([
+        ("id", text(BOTTLE)),
+        ("count", Tag::Int(count)),
+        ("components", Tag::compound([(AMPLIFIER, amplifier)])),
+    ])
+}
+
+#[test]
+fn ominous_bottles_preserve_all_vanilla_levels_and_refuse_lossy_patches() {
+    for amplifier in 0..=4 {
+        for count in [1, 3, 64] {
+            let bottle = ominous_bottle(Tag::Int(amplifier), count);
+            assert_eq!(stage::portable_stack(&bottle), Ok(bottle));
+        }
+    }
+    for invalid in [Tag::Int(-1), Tag::Int(5), Tag::Byte(3), text("3")] {
+        assert!(stage::portable_stack(&ominous_bottle(invalid, 1)).is_err());
+    }
+    assert!(stage::portable_stack(&ominous_bottle(Tag::Int(3), 65)).is_err());
+    let unknown = Tag::compound([
+        ("id", text(BOTTLE)),
+        ("count", Tag::Int(1)),
+        (
+            "components",
+            Tag::compound([
+                (AMPLIFIER, Tag::Int(3)),
+                ("minecraft:custom_data", Tag::Int(0)),
+            ]),
+        ),
+    ]);
+    assert!(stage::portable_stack(&unknown).is_err());
+}
+
 fn claim_file(inventories: Vec<Tag>) -> Tag {
     Tag::compound([
         ("DataVersion", Tag::Int(VERSION)),
@@ -2229,10 +2266,22 @@ fn pinned_offline_datafix_then_lootr_overlay() {
     let executable =
         std::env::var_os("LOOTR_FIXTURE_DATAFIXER").expect("set LOOTR_FIXTURE_DATAFIXER");
     let holder = block("lootr:lootr_chest", ID, SEED);
+    let expected_bottles = ominous_bottle(Tag::Int(3), 3);
+    let Tag::Compound(mut java_bottles) = expected_bottles.clone() else {
+        unreachable!()
+    };
+    java_bottles.insert("Slot".into(), Tag::Byte(13));
     let source = staging_world(
         vec![
             inventory(11, None),
-            inventory(22, Some(vec![item(7), treasure_map(17, 192.0, -64.0)])),
+            inventory(
+                22,
+                Some(vec![
+                    item(7),
+                    treasure_map(17, 192.0, -64.0),
+                    Tag::Compound(java_bottles),
+                ]),
+            ),
         ],
         holder.clone(),
     );
@@ -2331,6 +2380,14 @@ fn pinned_offline_datafix_then_lootr_overlay() {
     assert_eq!(
         saved_map(&upgraded.0, Path::new("data/minecraft/maps/17.dat")),
         map_data(VERSION, 31).get("data").unwrap().clone()
+    );
+    assert_eq!(two.get("13"), Some(&expected_bottles));
+    let migrated_bottles = two.get("13").unwrap();
+    println!(
+        "LOOTR_FIXTURE_OMINOUS={},{},{}",
+        string(migrated_bottles, "id").unwrap(),
+        int(migrated_bottles, "count").unwrap(),
+        int(migrated_bottles.get("components").unwrap(), AMPLIFIER).unwrap()
     );
     let stack = two.get("7").unwrap();
     assert_eq!(string(stack, "id").unwrap(), "minecraft:diamond_pickaxe");
@@ -5208,6 +5265,12 @@ fn pinned_offline_datafix_checks_portable_item_shapes() {
         .iter()
         .map(|&(id, cap)| (id.into(), stack(id, cap)))
         .collect();
+    for amplifier in 0..=4 {
+        samples.insert(
+            format!("ominous_bottle_{amplifier}").as_str().into(),
+            ominous_bottle(Tag::Int(amplifier), 3),
+        );
+    }
     for &instrument in stage::VANILLA_HORN_INSTRUMENTS {
         samples.insert(instrument.into(), goat_horn(text(instrument), 1));
     }

@@ -4525,6 +4525,43 @@ fn mansion_chainmail_preserves_wear_protection_and_vex_without_custom_patches() 
     assert!(stage::portable_stack(&plain_stack(MANSION_SAMPLE[1].0, 65)).is_err());
 }
 
+const SNOWY_HOUSE_SAMPLE: &[(&str, i32)] = &[
+    ("minecraft:beetroot_soup", 1),
+    ("minecraft:blue_ice", 1),
+    ("minecraft:snow_block", 1),
+    ("minecraft:furnace", 1),
+    ("minecraft:snowball", 7),
+    ("minecraft:potato", 7),
+    ("minecraft:bread", 4),
+    ("minecraft:beetroot_seeds", 5),
+    ("minecraft:emerald", 4),
+    ("minecraft:coal", 4),
+];
+
+#[test]
+fn snowy_house_preserves_plain_stacks_without_accepting_custom_food_or_storage() {
+    for &(id, count) in SNOWY_HOUSE_SAMPLE {
+        let item = plain_stack(id, count);
+        assert_eq!(stage::portable_stack(&item), Ok(item));
+    }
+    assert!(stage::portable_stack(&plain_stack("minecraft:beetroot_soup", 2)).is_err());
+    assert!(stage::portable_stack(&plain_stack("minecraft:snowball", 17)).is_err());
+    for (id, component) in [
+        ("minecraft:beetroot_soup", "minecraft:food"),
+        ("minecraft:furnace", "minecraft:block_entity_data"),
+    ] {
+        let item = Tag::compound([
+            ("id", text(id)),
+            ("count", Tag::Int(1)),
+            (
+                "components",
+                Tag::compound([(component, Tag::Compound(Compound::new()))]),
+            ),
+        ]);
+        assert!(stage::portable_stack(&item).is_err());
+    }
+}
+
 const FISHER_SAMPLE: &[(&str, i32)] = &[
     ("minecraft:emerald", 1),
     ("minecraft:cod", 3),
@@ -6147,6 +6184,10 @@ fn upstream_java_gametest_then_lootr_overlay() {
             WEAPONSMITH_SAMPLE,
         ),
         Ok("village/village_fisher") => ("minecraft:chests/village/village_fisher", FISHER_SAMPLE),
+        Ok("village/village_snowy_house") => (
+            "minecraft:chests/village/village_snowy_house",
+            SNOWY_HOUSE_SAMPLE,
+        ),
         Ok("woodland_mansion") => ("minecraft:chests/woodland_mansion", MANSION_SAMPLE),
         _ => panic!("fixture generator must set a supported loot table"),
     };

@@ -95,6 +95,18 @@ players claim the trapped chest. A takes their emerald, B leaves theirs.
    separate stopped-save upgrade from v0.4.4, repeat the same checks. The
    feature adds no save fields and never upgrades data on view.
 
+### Run the snapshot checks with Linux headless clients
+
+Use the [Linux runner setup](QA-LINUX.md) and add `--claim-view` with a
+candidate containing this command. The runner checks default opt-out in
+the fresh case, then tests console and non-operator refusal, the in-game
+operator's reach limit, left/right/shift-click, permission revocation,
+and invalidation when the owner takes the saved stack. It uses the normal
+private barrel for this replay and checks independent menus, exact claims
+and inventories, the signed seed, and ordinary storage across restart.
+It does not generate native GUI drag/swap/throw/clone/pickup-all inputs,
+or substitute for the trapped-chest redstone fixture above.
+
 ## Bounded area reset
 
 In a new disposable world with the same fixture and two identities, use the

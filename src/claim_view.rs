@@ -222,4 +222,19 @@ mod tests {
         data.insert("lootr_generation".into(), Tag::Int(0));
         assert!(!record_matches(&data, 0xab, 0, &empty));
     }
+    #[test]
+    fn another_owners_change_does_not_invalidate_this_view() {
+        let mut data = Compound::new();
+        let owner = "lootr_player_000000000000000000000000000000ab";
+        let other = "lootr_player_000000000000000000000000000000ac";
+        let saved = Compound::new();
+        data.insert(owner.into(), Tag::Compound(saved.clone()));
+        let mut different = Compound::new();
+        different.insert("1".into(), Tag::Compound(Compound::new()));
+        data.insert(other.into(), Tag::Compound(different));
+        assert!(record_matches(&data, 0xab, 0, &saved));
+        assert!(!record_matches(&data, 0xac, 0, &saved));
+        data.remove(&other.into());
+        assert!(record_matches(&data, 0xab, 0, &saved));
+    }
 }

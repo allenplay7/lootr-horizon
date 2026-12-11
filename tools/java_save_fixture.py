@@ -73,7 +73,11 @@ def fixture_receipt(output, expected_dimension):
 
 def generate(inputs, root, owners, with_timers=False, container="chest", table="simple_dungeon",
              *, dimension="overworld", with_unclaimed_entity=False, with_filled_map=False,
-             with_treasure_map=False, with_reference_inventory=False):
+             with_treasure_map=False, with_reference_inventory=False, with_armor_trims=False,
+             with_loaded_crossbow=False, with_multishot_crossbow=False, with_lodestone_compass=False,
+             with_packed_shulker=False, with_signed_book=False,
+             with_patterned_banner=False, with_firework_rocket=False, with_firework_star=False,
+             with_patterned_shield=False, with_dyed_shulker=False, with_dyed_leather=False, with_throwable_potions=False, with_drink_and_arrows=False):
     historic, visual = opener_controls(owners).values()
     provision(inputs, root)
     fixtures = ROOT / "tools/save-preflight/fixtures"
@@ -108,6 +112,20 @@ def generate(inputs, root, owners, with_timers=False, container="chest", table="
          f"-Dlootr.fixture.treasure_map={str(with_treasure_map).lower()}",
          f"-Dlootr.fixture.unclaimed_entity={str(with_unclaimed_entity).lower()}",
          f"-Dlootr.fixture.reference_inventory={str(with_reference_inventory).lower()}",
+         f"-Dlootr.fixture.armor_trims={str(with_armor_trims).lower()}",
+         f"-Dlootr.fixture.loaded_crossbow={str(with_loaded_crossbow).lower()}",
+         f"-Dlootr.fixture.multishot_crossbow={str(with_multishot_crossbow).lower()}",
+         f"-Dlootr.fixture.lodestone_compass={str(with_lodestone_compass).lower()}",
+         f"-Dlootr.fixture.packed_shulker={str(with_packed_shulker).lower()}",
+         f"-Dlootr.fixture.dyed_shulker={str(with_dyed_shulker).lower()}",
+         f"-Dlootr.fixture.dyed_leather={str(with_dyed_leather).lower()}",
+         f"-Dlootr.fixture.throwable_potions={str(with_throwable_potions).lower()}",
+         f"-Dlootr.fixture.drink_and_arrows={str(with_drink_and_arrows).lower()}",
+         f"-Dlootr.fixture.signed_book={str(with_signed_book).lower()}",
+         f"-Dlootr.fixture.patterned_banner={str(with_patterned_banner).lower()}",
+         f"-Dlootr.fixture.firework_star={str(with_firework_star).lower()}",
+         f"-Dlootr.fixture.firework_rocket={str(with_firework_rocket).lower()}",
+         f"-Dlootr.fixture.patterned_shield={str(with_patterned_shield).lower()}",
          "-jar", LAUNCHER, "--world", world.name, "nogui"],
         cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
         encoding="utf-8", errors="replace", timeout=180,

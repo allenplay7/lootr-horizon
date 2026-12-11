@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 
 import check_linux_java_migration as migration
 
@@ -32,6 +33,7 @@ class JavaMigrationFixtureTests(unittest.TestCase):
         self.assertEqual(migration.all_stacks(f'[{", ".join([one] * 4)}]'), {migration.CAKE: 4})
         with self.assertRaisesRegex(RuntimeError, "Stacked minecraft:cake"):
             migration.all_stacks('[{count: 4, id: "minecraft:cake"}]')
+
     def test_intersection_axe_keeps_exact_visible_components(self):
         snbt = ('{components: {"minecraft:enchantments": {"minecraft:sharpness": 5}, '
                 '"minecraft:damage": 1000}, count: 1, id: "minecraft:diamond_axe"}')
@@ -52,6 +54,44 @@ class JavaMigrationFixtureTests(unittest.TestCase):
                               ("protection", "fire_protection"), ("chainmail", "iron")):
             with self.subTest(after=after), self.assertRaisesRegex(RuntimeError, "chainmail_chestplate changed"):
                 migration.check_mansion_mail(snbt.replace(before, after))
+
+    def test_end_city_gear_requires_exact_visibility_enchantments_and_trim(self):
+        # Isolate the most complex profile to make failures in the SNBT assertions terse.
+        with mock.patch.object(migration, "END_CITY_GEAR", (
+            ("chestplate", 517, 229, ("protection", 4), ("unbreaking", 3)),
+        )):
+            diamond = ('{components: {"minecraft:trim": {pattern: "minecraft:ward", material: "minecraft:diamond"}, '
+                       '"minecraft:tooltip_display": {hidden_components: ["minecraft:trim", "minecraft:enchantments"]}, '
+                       '"minecraft:damage": 517, "minecraft:enchantments": {"minecraft:unbreaking": 3, '
+                       '"minecraft:protection": 4}}, count: 1, Slot: 9b, id: "minecraft:diamond_chestplate"}')
+            iron = ('{components: {"minecraft:damage": 229, '
+                    '"minecraft:enchantments": {"minecraft:protection": 4, "minecraft:unbreaking": 3}, '
+                    '"minecraft:trim": {material: "minecraft:emerald", pattern: "minecraft:silence"}}, '
+                    'count: 1, id: "minecraft:iron_chestplate"}')
+            migration.check_end_city_gear(f"[{diamond}, {iron}]", trimmed=True)
+            migration.check_end_city_gear(
+                f'[{diamond.replace("hidden_components:", "hide_tooltip: 0b, hidden_components:")}, {iron}]',
+                trimmed=True)
+            for before, after in (("517", "516"), ("ward", "spire"),
+                                  ('"minecraft:unbreaking": 3', '"minecraft:unbreaking": 2'),
+                                  ('"minecraft:trim", ', ""), ("hidden_components:", "hide_tooltip: 1b, hidden_components:")):
+                with self.subTest(after=after), self.assertRaisesRegex(RuntimeError, "diamond_chestplate changed"):
+                    migration.check_end_city_gear(f"[{diamond.replace(before, after)}, {iron}]", trimmed=True)
+            with self.assertRaisesRegex(RuntimeError, "diamond_chestplate changed"):
+                migration.check_end_city_gear(f"[{diamond}, {iron}]", trimmed=False)
+
+    def test_end_city_private_menu_ignores_player_slots_but_requires_every_holder_slot(self):
+        slots = [{"slot": i, "item": None} for i in range(300, 327)]
+        outside = {"slot": 8, "item": "minecraft:diamond", "count": 5}
+        screen = {"screen": "container", "slots": [outside, *slots]}
+        self.assertTrue(migration.end_city_menu_matches(screen, Counter()))
+        slots[0].update(item="minecraft:iron_sword", count=1)
+        self.assertFalse(migration.end_city_menu_matches(screen, Counter()))
+        stocked = Counter({"minecraft:iron_sword": 1})
+        self.assertTrue(migration.end_city_menu_matches(screen, stocked))
+        self.assertFalse(migration.end_city_menu_matches(
+            {**screen, "slots": [*screen["slots"][:-1], slots[-2]]}, stocked))
+        self.assertFalse(migration.end_city_menu_matches({**screen, "screen": "playing"}, stocked))
 
     def test_refuses_wrong_export_tag_table_or_offline_identity(self):
         manifest = {
@@ -93,6 +133,15 @@ class JavaMigrationFixtureTests(unittest.TestCase):
                 self.assertEqual(migration.read_fixture(root), nether)
                 path.write_text(json.dumps({**nether, "dimension": migration.OVERWORLD}))
                 with self.assertRaisesRegex(RuntimeError, "unedited disposable"):
+                    migration.read_fixture(root)
+            end_city = {**manifest, "loot_table": migration.END_CITY, "dimension": migration.END,
+                        "armor_trims": True}
+            path.write_text(json.dumps(end_city))
+            self.assertEqual(migration.read_fixture(root), end_city)
+            for wrong in ({"dimension": migration.OVERWORLD}, {"dimension": migration.NETHER},
+                          {"lootr_kind": "chest"}, {"armor_trims": 1}, {"armor_trims": None}):
+                path.write_text(json.dumps({**end_city, **wrong}))
+                with self.subTest(wrong=wrong), self.assertRaisesRegex(RuntimeError, "unedited disposable"):
                     migration.read_fixture(root)
             for field, bad in (("disposable_fixture", False), ("loot_table", "minecraft:empty"),
                                ("owners", {}), ("lootr_container", [False, 0, 0])):

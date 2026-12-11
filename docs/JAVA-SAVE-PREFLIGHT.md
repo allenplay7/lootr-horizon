@@ -1085,6 +1085,33 @@ stocked player's saved inventory must retain those components and occur
 exactly once. Both barrel claims must remain empty after the withdrawal.
 This checks saved components, not client render parity or smithing.
 
+#### Replay the End City fixture with two Linux clients
+
+Generate the End-dimension barrel export above, with or without
+`--fixture-armor-trims`. The headless check accepts only the generated
+offline identities and verifies the actual dimension on both Survival
+clients. For a pinned Wasm package, run:
+
+```sh
+python3 tools/check_linux_java_migration.py \
+  --fixture /path/to/end-city-export --candidate /path/to/lootr-wasm.hmod \
+  --runtime-dir /path/to/pinned-runtime --resources /path/to/prepared-resources \
+  --rust-lib "$(rustc +1.99.1 --print target-libdir)"
+```
+
+For a native-source package, pass its archive to `--candidate` and use
+`--native-sdk-dir /path/to/pinned-sdk` in place of `--runtime-dir`.
+The driver copies the export into a disposable world. Both owners first
+open without taking anything. After a full stop and restart only the
+stocked owner can take the 20 stacks, and after another restart neither
+owner can take any more. Each client must see exactly its own stacks in
+the container menu before withdrawal. The check compares all twelve exact gear patches,
+including the four trims and their independent tooltip flags when selected.
+It also checks the signed seed, exact table ID, neighboring ordinary chest,
+absence of loose items, and the stopped export's file hashes. The receipt
+identifies the local archive and loading mode. This is not a Windows or
+authenticated multiplayer result.
+
 ### Generate a ruined portal claim fixture
 
 Pass `--fixture-table ruined_portal --fixture-container barrel

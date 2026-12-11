@@ -38,6 +38,7 @@ These commands require operator level 2. The position is in the command's execut
 /lootr preview-reset-area <from> <to> <player-uuid>
 /lootr reset-area-uuid <from> <to> <player-uuid>
 /lootr prepare <pos>
+/lootr force-chunk <pos>
 /lootr inspect-area <from> <to>
 /lootr prepare-area <from> <to>
 /lootr schedule-refresh <pos>
@@ -52,6 +53,8 @@ These commands require operator level 2. The position is in the command's execut
 Use `preview-reset-area` from operator chat or the server console to count one player's resettable claims in the current dimension. The two corners are inclusive and may be given in either order. `reset-area-uuid` removes those claims together. Both commands refuse areas larger than 4,096 positions or containing more than 32 matching claims, an unloaded position, or an unreadable or ambiguous claim for that UUID. The preview changes nothing. The reset leaves ordinary containers, other players’ claims, stored loot tables and deadlines alone. It does not drop or grant items. Only the selected player's affected menu closes, and new loot rolls on their next open. See the [disposable area reset check](docs/QA-CLAIM-INSPECTION.md#bounded-area-reset).
 
 Use `prepare` to convert a supported loaded vanilla container that still has its pending loot table. It preserves the signed seed, facing, supported state and any literal custom title without rolling loot or creating a claim. Stocked, locked, paired, styled-name and otherwise unsupported containers stay vanilla. `inspect-area` lists up to eight candidates without changing anything. `prepare-area` rechecks and converts up to 32 eligible blocks across at most 4,096 loaded positions. An unexpected write failure stops the batch and reports any earlier conversions. The host does not roll back earlier block swaps. [Disposable preparation fixture](docs/QA-CLAIM-INSPECTION.md#prepare-pending-vanilla-storage).
+
+Use `force-chunk` to queue one already-loaded chunk for a conservative recheck on the next level tick. This is an explicit operator action and works with automatic conversion on chunk load off. It still honors the global conversion switch and dimension, table and namespace filters. It never loads or generates chunks, rolls loot, resets claims or converts stocked storage. [Disposable queue fixture](docs/QA-FORCE-CHUNK.md).
 
 `schedule-refresh` and `schedule-decay` save or replace just the selected deadline using the current `refresh_ticks` or `decay_ticks` duration. The command is refused when that duration is zero. Scheduling does not change any loot or close any menus before the deadline. The existing `decay` command remains immediate.
 
@@ -107,6 +110,12 @@ python tools/package.py
 ```
 
 The package command writes `dist/lootr-0.4.5.hmod` and its SHA-256. Pass `--cli PATH` to use an existing build of the pinned CLI. The script validates the actual archive and checks the extracted source for native and WebAssembly builds.
+
+### Run gameplay checks without Windows
+
+The [Linux headless fixture](docs/QA-LINUX.md) installs Lootr on a real
+Horizon dedicated server and drives two local clients. It checks a fresh world,
+private claims across restart, and a save upgrade when given an older package.
 
 ### Verify assets after publication
 

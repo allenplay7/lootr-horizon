@@ -513,6 +513,7 @@ impl Hooks for Lootr {
                 2,
             ),
             api::Command::op("lootr prepare <pos:block_pos>", 2),
+            api::Command::op("lootr force-chunk <pos:block_pos>", 2),
             api::Command::op("lootr inspect-area <from:block_pos> <to:block_pos>", 2),
             api::Command::op("lootr prepare-area <from:block_pos> <to:block_pos>", 2),
             api::Command::op("lootr schedule-refresh <pos:block_pos>", 2),
@@ -557,6 +558,18 @@ impl Hooks for Lootr {
                     "Lootr inspection requires player chat or the server console."
                 }
                 .into(),
+            );
+            return Flow::Cancel;
+        }
+        if action == "force-chunk"
+            && !matches!(
+                event.source,
+                api::CommandSource::Player { .. } | api::CommandSource::Console { .. }
+            )
+        {
+            respond(
+                host,
+                "Lootr force-chunk requires player chat or the server console.".into(),
             );
             return Flow::Cancel;
         }
@@ -641,6 +654,33 @@ impl Hooks for Lootr {
             respond(host, "A block position is required.".into());
             return Flow::Cancel;
         };
+        if action == "force-chunk" {
+            let [x, z] = chunk_conversion::chunk_at(*pos);
+            let message = if !self.settings.lock().unwrap().conversion_enabled() {
+                "Lootr conversion is disabled. Nothing was queued.".into()
+            } else if !level
+                .chunk_ref(host, [x, z])
+                .is_some_and(|chunk| chunk.loaded(host))
+            {
+                "The target chunk is not loaded. Nothing was queued.".into()
+            } else {
+                match self.chunk_recheck.queue_operator(&dimension, [x, z]) {
+                    chunk_conversion::QueueResult::Added => {
+                        format!(
+                            "Queued Lootr recheck in {dimension} at chunk {x}, {z}. No claims were changed."
+                        )
+                    }
+                    chunk_conversion::QueueResult::AlreadyQueued => {
+                        format!("Lootr recheck already queued in {dimension} at chunk {x}, {z}.")
+                    }
+                    chunk_conversion::QueueResult::Full => {
+                        "Lootr recheck queue is full. Try again after the next tick.".into()
+                    }
+                }
+            };
+            respond(host, message);
+            return Flow::Cancel;
+        }
         if action == "prepare" {
             let settings = self.settings.lock().unwrap().clone();
             let [x, y, z] = *pos;
@@ -1306,7 +1346,7 @@ mod command_tests {
                 commands: &mut commands,
             },
         );
-        assert_eq!(commands.len(), 15);
+        assert_eq!(commands.len(), 16);
         assert!(commands.iter().all(|command| command.level == 2));
         assert!(
             commands.iter().any(
@@ -1332,6 +1372,7 @@ mod command_tests {
             "lootr preview-reset-area <from:block_pos> <to:block_pos> <uuid:word>",
             "lootr reset-area-uuid <from:block_pos> <to:block_pos> <uuid:word>",
             "lootr prepare <pos:block_pos>",
+            "lootr force-chunk <pos:block_pos>",
             "lootr inspect-area <from:block_pos> <to:block_pos>",
             "lootr prepare-area <from:block_pos> <to:block_pos>",
         ] {
@@ -1375,6 +1416,7 @@ mod command_tests {
                 "openers",
                 "preview-reset-area",
                 "reset-area-uuid",
+                "force-chunk",
             ] {
                 let command = api::CommandInvocation::new(
                     vec!["lootr".into(), action.into()],
@@ -1393,10 +1435,16 @@ mod command_tests {
                     ),
                     Flow::Cancel
                 ));
-                let denial = if matches!(source, api::CommandSource::CommandBlock { .. })
-                    && matches!(action, "preview-reset-area" | "reset-area-uuid")
-                {
-                    "Lootr area reset requires player chat or the server console."
+                let denial = if matches!(source, api::CommandSource::CommandBlock { .. }) {
+                    match action {
+                        "preview-reset-area" | "reset-area-uuid" => {
+                            "Lootr area reset requires player chat or the server console."
+                        }
+                        "force-chunk" => {
+                            "Lootr force-chunk requires player chat or the server console."
+                        }
+                        _ => denial,
+                    }
                 } else {
                     denial
                 };

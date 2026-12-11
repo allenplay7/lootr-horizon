@@ -3,7 +3,7 @@
 //! pre-tick, as the pinned host's chunk-load contract requires.
 use crate::api::{Compound, LevelRef, ServerHost};
 use crate::{Settings, storage};
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::sync::Mutex;
 
 fn eligible(
@@ -119,10 +119,30 @@ fn convert_chunk(
     converted
 }
 
-/// Only chunk identities cross the load hook. No block entities or world writes are retained.
+/// Cap the outstanding operator requests, independently of normal streaming.
+const MAX_OPERATOR_CHUNKS: usize = 16;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Request {
+    Load,
+    Operator,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum QueueResult {
+    Added,
+    AlreadyQueued,
+    Full,
+}
+
+/// Only chunk identities cross the hook. No block entities or world writes are retained.
 #[derive(Default)]
 pub struct Recheck {
-    chunks: Mutex<HashSet<(String, [i32; 2])>>,
+    chunks: Mutex<HashMap<(String, [i32; 2]), Request>>,
+}
+
+pub fn chunk_at(pos: [i32; 3]) -> [i32; 2] {
+    [pos[0].div_euclid(16), pos[2].div_euclid(16)]
 }
 
 impl Recheck {
@@ -130,7 +150,27 @@ impl Recheck {
         self.chunks
             .lock()
             .unwrap()
-            .insert((dimension.to_owned(), chunk));
+            .entry((dimension.to_owned(), chunk))
+            .or_insert(Request::Load);
+    }
+
+    pub fn queue_operator(&self, dimension: &str, chunk: [i32; 2]) -> QueueResult {
+        let mut queued = self.chunks.lock().unwrap();
+        let key = (dimension.to_owned(), chunk);
+        if queued.get(&key) == Some(&Request::Operator) {
+            return QueueResult::AlreadyQueued;
+        }
+        if queued
+            .values()
+            .filter(|request| **request == Request::Operator)
+            .count()
+            >= MAX_OPERATOR_CHUNKS
+        {
+            return QueueResult::Full;
+        }
+        // Upgrade a pending automatic request without adding a second scan.
+        queued.insert(key, Request::Operator);
+        QueueResult::Added
     }
 
     pub fn forget(&self, dimension: &str, chunk: [i32; 2]) {
@@ -144,17 +184,17 @@ impl Recheck {
         self.chunks
             .lock()
             .unwrap()
-            .retain(|(id, _)| id != dimension);
+            .retain(|(id, _), _| id != dimension);
     }
 
-    fn take(&self, dimension: &str) -> Vec<[i32; 2]> {
+    fn take(&self, dimension: &str, automatic: bool) -> Vec<[i32; 2]> {
         let mut queue = self.chunks.lock().unwrap();
         let mut chunks: Vec<_> = queue
-            .iter()
-            .filter(|(id, _)| id == dimension)
-            .map(|(_, pos)| *pos)
+            .extract_if(|(id, _), _| id == dimension)
+            .filter_map(|((_, pos), request)| {
+                (automatic || request == Request::Operator).then_some(pos)
+            })
             .collect();
-        queue.retain(|(id, _)| id != dimension);
         chunks.sort_unstable();
         chunks
     }
@@ -167,8 +207,8 @@ impl Recheck {
         level: LevelRef,
         settings: &Settings,
     ) -> usize {
-        let chunks = self.take(level.dimension_id());
-        if !settings.convert_on_chunk_load() {
+        let chunks = self.take(level.dimension_id(), settings.convert_on_chunk_load());
+        if !settings.conversion_enabled() {
             return 0;
         }
         chunks
@@ -328,12 +368,48 @@ mod tests {
         queue.add("minecraft:the_nether", [0, 0]);
         queue.add("minecraft:overworld", [1, 0]);
         queue.forget("minecraft:overworld", [1, 0]);
-        assert_eq!(queue.take("minecraft:overworld"), vec![[0, 0]]);
-        assert!(queue.take("minecraft:overworld").is_empty());
+        assert_eq!(queue.take("minecraft:overworld", true), vec![[0, 0]]);
+        assert!(queue.take("minecraft:overworld", true).is_empty());
         queue.clear_dimension("minecraft:overworld");
-        assert_eq!(queue.take("minecraft:the_nether"), vec![[0, 0]]);
+        assert_eq!(queue.take("minecraft:the_nether", true), vec![[0, 0]]);
         queue.add("minecraft:overworld", [2, -1]);
         queue.clear_dimension("minecraft:overworld");
-        assert!(queue.take("minecraft:overworld").is_empty());
+        assert!(queue.take("minecraft:overworld", true).is_empty());
+    }
+    #[test]
+    fn forced_chunks_coalesce_with_loads_without_reenabling_other_automatic_work() {
+        let q = Recheck::default();
+        q.add("overworld", [-1, -2]);
+        q.add("overworld", [1, 0]);
+        assert_eq!(q.queue_operator("overworld", [-1, -2]), QueueResult::Added);
+        q.add("overworld", [-1, -2]);
+        assert_eq!(
+            q.queue_operator("overworld", [-1, -2]),
+            QueueResult::AlreadyQueued
+        );
+        assert_eq!(q.queue_operator("nether", [-1, -2]), QueueResult::Added);
+        assert_eq!(chunk_at([-1, 64, -17]), [-1, -2]);
+        assert_eq!(q.take("overworld", false), vec![[-1, -2]]);
+        assert!(q.take("overworld", true).is_empty());
+        q.forget("nether", [-1, -2]);
+        assert!(q.take("nether", false).is_empty());
+    }
+
+    #[test]
+    fn operator_backlog_is_bounded_and_unloads_release_slots() {
+        let q = Recheck::default();
+        for i in 0..MAX_OPERATOR_CHUNKS as i32 {
+            assert_eq!(q.queue_operator("overworld", [i, 0]), QueueResult::Added);
+        }
+        assert_eq!(
+            q.queue_operator("overworld", [0, 0]),
+            QueueResult::AlreadyQueued
+        );
+        assert_eq!(q.queue_operator("nether", [0, 0]), QueueResult::Full);
+        q.forget("overworld", [0, 0]);
+        assert_eq!(q.queue_operator("nether", [0, 0]), QueueResult::Added);
+        q.clear_dimension("nether");
+        assert!(q.take("nether", false).is_empty());
+        assert_eq!(q.take("overworld", false).len(), MAX_OPERATOR_CHUNKS - 1);
     }
 }

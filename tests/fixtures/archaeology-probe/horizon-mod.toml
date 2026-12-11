@@ -1,7 +1,7 @@
 id = "lootr_archaeology_probe"
 name = "Lootr archaeology probe"
 version = "0.1.0"
-description = "Read-only disposable fixture for brush and decorated-pot hooks."
+description = "Opt-in disposable fixture for brush and decorated-pot hooks."
 authors = ["allenplay7"]
 api = "0.2"
 side = "server"

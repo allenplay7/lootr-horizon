@@ -29,13 +29,20 @@ const OPEN_BARREL_MODELS: [&str; 2] = [
     "lootr:block/lootr_barrel_claimed_open",
 ];
 
-fn draw_models(kind: usize, claimed: bool, state: &str) -> [&'static str; 2] {
-    let styles = if KINDS[kind] == BARREL && property(state, "open") == Some("true") {
-        &OPEN_BARREL_MODELS[..]
-    } else {
-        &MODELS[kind * 2..kind * 2 + 2]
-    };
-    [styles[usize::from(claimed)], styles[0]]
+fn draw_models(kind: usize, claimed: bool, state: &str) -> impl Iterator<Item = &'static str> {
+    let index = kind * 2;
+    let open = KINDS[kind] == BARREL && property(state, "open") == Some("true");
+    // An incomplete resource pack can drop an open model. Prefer the
+    // viewer's closed style to silently replacing their sides with another
+    // style just to preserve the common open front.
+    [
+        open.then_some(OPEN_BARREL_MODELS[usize::from(claimed)]),
+        Some(MODELS[index + usize::from(claimed)]),
+        (open && claimed).then_some(OPEN_BARREL_MODELS[0]),
+        claimed.then_some(MODELS[index]),
+    ]
+    .into_iter()
+    .flatten()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -570,14 +577,11 @@ impl Appearance {
         // RenderAssets is a published lookup, not a bake. Resolve against this
         // seat's current store rather than share opaque generations across Games.
         let state = host.block_state_string(event.state).unwrap_or_default();
-        let Some(model) = draw_models(kind, claimed, &state)
-            .into_iter()
-            .find_map(|id| {
-                api::Identifier::parse(id)
-                    .ok()
-                    .and_then(|name| host.render_assets().model(&name).ok())
-            })
-        else {
+        let Some(model) = draw_models(kind, claimed, &state).find_map(|id| {
+            api::Identifier::parse(id)
+                .ok()
+                .and_then(|name| host.render_assets().model(&name).ok())
+        }) else {
             return;
         };
         let (x, y) = turns(property(&state, "facing").unwrap_or("north"));
@@ -1018,15 +1022,22 @@ mod tests {
                 "minecraft:block/barrel_top_open"
             );
             assert_eq!(asset["textures"].as_object().unwrap().len(), 1);
-            let open = draw_models(kind, claimed, "lootr:lootr_barrel[facing=east,open=true]");
-            assert_eq!(open[0], format!("lootr:block/lootr_barrel_{style}_open"));
-            assert_eq!(open[1], OPEN_BARREL_MODELS[0]);
-            let legacy = draw_models(kind, claimed, "lootr:lootr_barrel[facing=east]");
-            assert_eq!(legacy[0], format!("lootr:block/lootr_barrel_{style}"));
+            let mut open = draw_models(kind, claimed, "lootr:lootr_barrel[facing=east,open=true]");
+            let own_open = format!("lootr:block/lootr_barrel_{style}_open");
+            let own_closed = format!("lootr:block/lootr_barrel_{style}");
+            assert_eq!(open.next(), Some(own_open.as_str()));
+            assert_eq!(open.next(), Some(own_closed.as_str()));
+            if claimed {
+                assert_eq!(open.next(), Some(OPEN_BARREL_MODELS[0]));
+                assert_eq!(open.next(), Some(MODELS[kind * 2]));
+            }
+            assert_eq!(open.next(), None);
+            let mut legacy = draw_models(kind, claimed, "lootr:lootr_barrel[facing=east]");
+            assert_eq!(legacy.next(), Some(own_closed.as_str()));
         }
         assert_eq!(
-            draw_models(0, true, "lootr:lootr_chest[open=true]")[0],
-            MODELS[1]
+            draw_models(0, true, "lootr:lootr_chest[open=true]").next(),
+            Some(MODELS[1])
         );
     }
 

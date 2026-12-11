@@ -34,8 +34,10 @@ def run(cli, wasm=False):
             archive = stage / "target/horizon-mod/lootr_structure_policy_probe.hmod"
             subprocess.run([cli, "check", str(archive), "--json"], cwd=stage, check=True)
             with zipfile.ZipFile(archive) as package:
-                if package.read("src/lib.rs") != (stage / "src/lib.rs").read_bytes():
-                    raise SystemExit("Packaged probe source does not match checked source")
+                for source in sorted((stage / "src").rglob("*.rs")):
+                    name = source.relative_to(stage).as_posix()
+                    if package.read(name) != source.read_bytes():
+                        raise SystemExit(f"Packaged probe source does not match checked source: {name}")
                 if wasm:
                     with package.open("mod.wasm") as module:
                         if module.read(4) != b"\0asm":

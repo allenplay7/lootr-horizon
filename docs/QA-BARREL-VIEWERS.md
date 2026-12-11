@@ -17,3 +17,14 @@ Place an east-facing vanilla barrel with `LootTable:"lootr_qa:chests/sample"` an
 Read `block X Y Z` using each client's control endpoint and cross-check it from the server with `execute if block`. Check the exact seed and both UUID-keyed claims with `data get block` and both player inventories with `data get entity`. The ordinary barrel must remain vanilla and shared, with exactly one diamond, and no loose loot should be present. Run again starting from a separate stopped disposable v0.4.4 save which already contains the two claims. The old barrel palette has a facing but no `open` property.
 
 The state check does not prove rendered pixels. In a graphical client, aim both views at the front and side of the barrel. Before the second player opens it, both should see the open front but the side should still follow that viewer's own claim status. After the second player opens it, that player's side may switch to claimed. Confirm the chest and shulker models are unchanged. A headless result should record this graphical check as pending.
+
+### Linux dedicated server and two headless clients
+
+Follow the [prepared runtime and package instructions](QA-LINUX.md) and add
+`--barrel-viewers`. Run with both the candidate and v0.4.4 Wasm baseline
+to check an old facing-only saved barrel as well as a fresh one. The fixture
+asserts replicated occupancy on both clients, keeps the barrel open when
+the first viewer closes, verifies closure on the last viewer's disconnect
+and after a full restart, and checks the opaque holder token did not change.
+It also checks the original seed, each owner's inventory, and the unchanged
+ordinary barrel. This inspects replicated block state, not rendered pixels.

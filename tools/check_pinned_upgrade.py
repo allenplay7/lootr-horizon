@@ -81,7 +81,7 @@ def check(horizon, java_inputs, fixture_export=None, fixture_owners=None, fixtur
           *, horizon_revision=REV, fixture_reference_refusal=False, fixture_armor_trims=False,
           fixture_loaded_crossbow=False, fixture_multishot_crossbow=False, fixture_lodestone_compass=False,
           fixture_packed_shulker=False, fixture_signed_book=False,
-          fixture_patterned_banner=False, fixture_firework_rocket=False,
+          fixture_patterned_banner=False, fixture_firework_rocket=False, fixture_firework_star=False,
           fixture_patterned_shield=False, fixture_dyed_shulker=False, fixture_dyed_leather=False, fixture_throwable_potions=False,
           fixture_drink_and_arrows=False):
     verify_horizon_source(horizon, horizon_revision)
@@ -149,6 +149,7 @@ def check(horizon, java_inputs, fixture_export=None, fixture_owners=None, fixtur
                                   with_packed_shulker=fixture_packed_shulker,
                                   with_signed_book=fixture_signed_book,
                                   with_patterned_banner=fixture_patterned_banner,
+                                  with_firework_star=fixture_firework_star,
                                   with_firework_rocket=fixture_firework_rocket,
                                   with_patterned_shield=fixture_patterned_shield,
                                   with_dyed_shulker=fixture_dyed_shulker,
@@ -176,6 +177,7 @@ def check(horizon, java_inputs, fixture_export=None, fixture_owners=None, fixtur
                        LOOTR_FIXTURE_DRINK_AND_ARROWS="yes" if fixture_drink_and_arrows else "no",
                        LOOTR_FIXTURE_SIGNED_BOOK="yes" if fixture_signed_book else "no",
                        LOOTR_FIXTURE_PATTERNED_BANNER="yes" if fixture_patterned_banner else "no",
+                       LOOTR_FIXTURE_FIREWORK_STAR="yes" if fixture_firework_star else "no",
                        LOOTR_FIXTURE_FIREWORK_ROCKET="yes" if fixture_firework_rocket else "no",
                        LOOTR_FIXTURE_PATTERNED_SHIELD="yes" if fixture_patterned_shield else "no",
                        LOOTR_FIXTURE_CONTAINER=fixture_container,
@@ -221,6 +223,7 @@ def check(horizon, java_inputs, fixture_export=None, fixture_owners=None, fixtur
                     "drink_and_arrows": fixture_drink_and_arrows,
                     "signed_book": fixture_signed_book,
                     "patterned_banner": fixture_patterned_banner,
+                    "firework_star": fixture_firework_star,
                     "firework_rocket": fixture_firework_rocket,
                     "patterned_shield": fixture_patterned_shield,
                 }
@@ -289,6 +292,8 @@ if __name__ == "__main__":
                         help="add a shulker box with three ordinary stacks to the stronghold library fixture")
     parser.add_argument("--fixture-patterned-shield", action="store_true",
                         help="save one worn shield with a blue base and three vanilla layers")
+    parser.add_argument("--fixture-firework-star", action="store_true",
+                        help="save two matching firework stars through Java Lootr")
     parser.add_argument("--fixture-firework-rocket", action="store_true",
                         help="save two identical crafted-style firework rockets through Java Lootr")
     parser.add_argument("--fixture-patterned-banner", action="store_true",
@@ -300,7 +305,7 @@ if __name__ == "__main__":
         or args.fixture_reference_refusal or args.fixture_armor_trims or args.fixture_loaded_crossbow
         or args.fixture_multishot_crossbow or args.fixture_lodestone_compass or args.fixture_packed_shulker
         or args.fixture_signed_book
-        or args.fixture_patterned_banner or args.fixture_firework_rocket or args.fixture_patterned_shield
+        or args.fixture_patterned_banner or args.fixture_firework_star or args.fixture_firework_rocket or args.fixture_patterned_shield
         or args.fixture_dyed_shulker or args.fixture_dyed_leather or args.fixture_throwable_potions
         or args.fixture_drink_and_arrows
         or args.fixture_filled_map or args.fixture_treasure_map or args.fixture_container != "chest"
@@ -327,6 +332,8 @@ if __name__ == "__main__":
         parser.error("--fixture-packed-shulker requires --fixture-table stronghold_library")
     if args.fixture_patterned_shield and args.fixture_table != "stronghold_library":
         parser.error("--fixture-patterned-shield requires --fixture-table stronghold_library")
+    if args.fixture_firework_star and args.fixture_table != "stronghold_library":
+        parser.error("--fixture-firework-star requires --fixture-table stronghold_library")
     if args.fixture_firework_rocket and args.fixture_table != "stronghold_library":
         parser.error("--fixture-firework-rocket requires --fixture-table stronghold_library")
     if args.fixture_patterned_banner and args.fixture_table != "stronghold_library":
@@ -365,6 +372,7 @@ if __name__ == "__main__":
           fixture_signed_book=args.fixture_signed_book,
           fixture_patterned_banner=args.fixture_patterned_banner,
           fixture_firework_rocket=args.fixture_firework_rocket,
+          fixture_firework_star=args.fixture_firework_star,
           fixture_patterned_shield=args.fixture_patterned_shield,
           fixture_dyed_shulker=args.fixture_dyed_shulker,
           fixture_dyed_leather=args.fixture_dyed_leather,

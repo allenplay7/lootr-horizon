@@ -274,6 +274,17 @@ public final class JavaLootrFixture implements FabricGameTest {
                 shield.method_57379(class_9334.field_49619, patternedLayers(world));
                 inventory.method_5447(21, shield);
             }
+            if (Boolean.getBoolean("lootr.fixture.firework_star")) {
+                var star = new class_1799(class_7923.field_41178.method_10223(
+                    class_2960.method_60654("minecraft:firework_star")), 2);
+                if (star.method_7914() != 64) {
+                    throw new IllegalStateException("unexpected firework star stack limit");
+                }
+                star.method_57379(class_9334.field_49615,
+                    new class_9283(class_9283.class_1782.field_7973,
+                        IntList.of(11743532, 2437522), IntList.of(15790320), true, true));
+                inventory.method_5447(5, star);
+            }
             if (Boolean.getBoolean("lootr.fixture.firework_rocket")) {
                 var rocket = new class_1799(class_7923.field_41178.method_10223(
                     class_2960.method_60654("minecraft:firework_rocket")), 2);

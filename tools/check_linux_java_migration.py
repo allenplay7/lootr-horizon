@@ -1,4 +1,4 @@
-"""Load an exported upstream-Java Trial Chambers entrance fixture on Linux."""
+"""Verify a checked upstream-Java save export on pinned Linux Horizon."""
 import argparse
 from collections import Counter
 import json
@@ -11,13 +11,23 @@ import time
 import check_linux_gameplay as game
 from java_save_fixture import OFFLINE_NAMES, offline_uuid
 
-TABLE = "minecraft:chests/trial_chambers/entrance"
 DEPLETED, STOCKED = OFFLINE_NAMES
-EXPECTED = Counter({
+TRIAL_ENTRANCE = "minecraft:chests/trial_chambers/entrance"
+VILLAGE_FISHER = "minecraft:chests/village/village_fisher"
+WATER_BUCKET = "minecraft:water_bucket"
+COMMON_CLAIM = Counter({
     "minecraft:diamond_pickaxe": 1, "minecraft:bucket": 16, "minecraft:enchanted_book": 1,
-    "minecraft:trial_key": 1, "minecraft:stick": 5, "minecraft:wooden_axe": 1,
-    "minecraft:honeycomb": 8, "minecraft:arrow": 10,
 })
+EXPECTED = {
+    TRIAL_ENTRANCE: COMMON_CLAIM + Counter({
+        "minecraft:trial_key": 1, "minecraft:stick": 5, "minecraft:wooden_axe": 1,
+        "minecraft:honeycomb": 8, "minecraft:arrow": 10,
+    }),
+    VILLAGE_FISHER: COMMON_CLAIM + Counter({
+        "minecraft:emerald": 1, "minecraft:cod": 3, "minecraft:salmon": 3,
+        WATER_BUCKET: 3, "minecraft:barrel": 3, "minecraft:wheat_seeds": 3, "minecraft:coal": 3,
+    }),
+}
 
 
 def all_stacks(snbt):
@@ -27,6 +37,8 @@ def all_stacks(snbt):
     counts = Counter()
     for amount, item in stacks:
         game.require(int(amount) > 0, f"Invalid stack in: {snbt}")
+        if item == WATER_BUCKET:
+            game.require(int(amount) == 1, f"Stacked water bucket in: {snbt}")
         counts[item] += int(amount)
     return counts
 
@@ -38,11 +50,12 @@ def read_fixture(folder):
                  and manifest.get("source") == "Minecraft Java 1.21.1 with Lootr Fabric 1.11.38.127"
                  and manifest.get("lootr_kind") == "barrel"
                  and manifest.get("dimension") == "minecraft:overworld"
-                 and manifest.get("loot_table") == TABLE
+                 and isinstance(manifest.get("loot_table"), str)
+                 and manifest["loot_table"] in EXPECTED
                  and manifest.get("offline_names") == list(OFFLINE_NAMES)
                  and manifest.get("owners") == {"depleted": str(offline_uuid(DEPLETED)),
                                                 "pickaxe": str(offline_uuid(STOCKED))},
-                 "Pass the unedited disposable Trial Chambers entrance fixture export")
+                 "Pass an unedited disposable Java migration fixture export for a supported table")
     for key in ("lootr_container", "vanilla_chest"):
         pos = manifest.get(key)
         game.require(isinstance(pos, list) and len(pos) == 3 and all(type(x) is int for x in pos),
@@ -70,16 +83,17 @@ def load_holders(server, manifest):
 
 def check_state(server, manifest, *, unopened):
     site, vanilla = (coords(manifest[k]) for k in ("lootr_container", "vanilla_chest"))
+    stocked = EXPECTED[manifest["loot_table"]]
     for name in OFFLINE_NAMES:
         key = f"lootr_player_{offline_uuid(name).hex}"
         claim = game.console(server, f"data get block {site} {key}")
         inventory = game.console(server, f"data get entity {name} Inventory")
         game.require("entity data: [" in inventory, f"Cannot read inventory for {name}: {inventory}")
         if name == STOCKED and unopened:
-            game.require(all_stacks(claim) == EXPECTED, f"Wrong migrated claim: {claim}")
+            game.require(all_stacks(claim) == stocked, f"Wrong migrated claim: {claim}")
         else:
             game.require(claim.endswith("block data: {}"), f"Claim is not exactly empty: {claim}")
-        expected = EXPECTED if name == STOCKED and not unopened else Counter()
+        expected = stocked if name == STOCKED and not unopened else Counter()
         game.require(all_stacks(inventory) == expected, f"Wrong inventory for {name}: {inventory}")
     game.require(game.console(server, f"data get block {site} lootr_table_seed").endswith("-4000000000L"),
                  "Migrated signed seed changed")
@@ -147,7 +161,7 @@ def main():
     original = args.fixture / "test-world"
     before = fingerprint(original)
     game.require("level.dat" in before, "The generated export has no level.dat")
-    root = Path(tempfile.mkdtemp(prefix="lootr-trial-entrance-", dir=args.output_dir))
+    root = Path(tempfile.mkdtemp(prefix="lootr-java-migration-", dir=args.output_dir))
     print(f"Disposable output: {root}", flush=True)
     args.baseline = None
     packages = game.prepare_package_inputs(args, root)
@@ -170,8 +184,9 @@ def main():
         withdraw_both(server, players, manifest["lootr_container"])
         check_state(server, manifest, unopened=False)
     game.require(fingerprint(original) == before, "The retained fixture input changed")
+    table = manifest["loot_table"]
     report = {"host": game.REV, "packages": packages, "players": 2, "fixture_source": manifest["source"],
-              "loot_table": TABLE, "stocked_owner_inventory": dict(EXPECTED), "restart": True,
+              "loot_table": table, "stocked_owner_inventory": dict(EXPECTED[table]), "restart": True,
               "package_type": "native" if args.native_sdk_dir else "wasm"}
     (root / "result.json").write_text(json.dumps(report, indent=2) + "\n")
     for profile in ("server", *OFFLINE_NAMES):

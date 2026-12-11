@@ -16,7 +16,7 @@ const MAX_STACKS: usize = 16384;
 const MAX_OPEN_HISTORY: usize = 4096;
 
 // Plain simple_dungeon, abandoned_mineshaft, desert_pyramid,
-// buried_treasure, shipwreck supply and map, ocean ruin, village weaponsmith,
+// buried_treasure, shipwreck supply and map, ocean ruin, village weaponsmith and fisher,
 // pillager outpost, Nether fortress, stronghold, trial entrance and corridor, and the verified
 // Ancient City, End City, ruined portal and bastion subsets plus fixture items.
 // The pinned DataFixer fixture checks their destination IDs and unchanged counts.
@@ -52,6 +52,7 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:bamboo", 64),
     ("minecraft:bamboo_hanging_sign", 16),
     ("minecraft:bamboo_planks", 64),
+    ("minecraft:barrel", 64),
     ("minecraft:bell", 64),
     ("minecraft:beetroot_seeds", 64),
     ("minecraft:bone", 64),
@@ -62,6 +63,7 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:carrot", 64),
     ("minecraft:clock", 64),
     ("minecraft:coal", 64),
+    ("minecraft:cod", 64),
     ("minecraft:coast_armor_trim_smithing_template", 64),
     ("minecraft:compass", 64),
     ("minecraft:cooked_cod", 64),
@@ -152,6 +154,7 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:rib_armor_trim_smithing_template", 64),
     ("minecraft:rotten_flesh", 64),
     ("minecraft:saddle", 1),
+    ("minecraft:salmon", 64),
     ("minecraft:sand", 64),
     ("minecraft:scaffolding", 64),
     ("minecraft:sentry_armor_trim_smithing_template", 64),
@@ -166,7 +169,9 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:trial_key", 64),
     ("minecraft:tripwire_hook", 64),
     ("minecraft:tuff", 64),
+    ("minecraft:water_bucket", 1),
     ("minecraft:wheat", 64),
+    ("minecraft:wheat_seeds", 64),
     ("minecraft:wooden_axe", 1),
 ];
 

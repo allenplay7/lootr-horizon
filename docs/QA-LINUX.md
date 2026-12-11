@@ -24,6 +24,14 @@ integrated-LAN test still has to be reported separately.
   Wasm package of the previous version. A native-source `.hmod` is not a Wasm
   package. Both versions must run on the same pinned host.
 
+When starting from raw pinned SDK archives on Linux, put each runtime's
+shared libraries from `deps/` and the pinned Rust `libstd-*.so` next to
+that runtime's own executable. Keep the Wasm standard library there too.
+The host's compiler child clears its environment, so setting
+`LD_LIBRARY_PATH` for the parent is insufficient. An
+`env -i /absolute/path/to/bin/horizon-client --launch-api` preflight
+should succeed for both runtime roles before running the fixture.
+
 From the Lootr repository root:
 
 ```sh

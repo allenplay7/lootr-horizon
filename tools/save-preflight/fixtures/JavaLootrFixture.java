@@ -152,6 +152,8 @@ public final class JavaLootrFixture implements FabricGameTest {
             case "stronghold_library" -> new String[]{"book", "paper", "map", "compass",
                 "eye_armor_trim_smithing_template"};
             case "stronghold_corridor" -> new String[]{"ender_pearl", "eye_armor_trim_smithing_template"};
+            case "trial_chambers/entrance" -> new String[]{"trial_key", "stick", "wooden_axe",
+                "honeycomb", "arrow"};
             case "trial_chambers/corridor" -> new String[]{"iron_axe", "honeycomb", "stone_axe",
                 "stone_pickaxe", "ender_pearl", "bamboo_hanging_sign", "bamboo_planks",
                 "scaffolding", "torch", "tuff"};
@@ -368,6 +370,14 @@ public final class JavaLootrFixture implements FabricGameTest {
                     case "compass" -> boundCompass ? 1 : 64;
                     default -> 64;
                 };
+                if (table.equals("trial_chambers/entrance")) {
+                    count = switch (extras[i]) {
+                        case "stick" -> 5;
+                        case "honeycomb" -> 8;
+                        case "arrow" -> 10;
+                        default -> 1;
+                    };
+                }
                 var sample = extras[i].equals("potion")
                     ? class_1844.method_57400(item, class_1847.field_8994)
                     : new class_1799(item, count);
@@ -522,6 +532,7 @@ public final class JavaLootrFixture implements FabricGameTest {
                     class_1890.method_57530(sample, applied.method_57549().method_58449(i % 2 != 0));
                 }
                 var stackCap = (table.equals("ancient_city") && !extras[i].equals("potion") && !ancientEquipment)
+                    || (table.equals("trial_chambers/entrance") && !extras[i].equals("wooden_axe"))
                     || extras[i].equals("tipped_arrow")
                     || (boundCompass && extras[i].equals("compass")) ? 64 : count;
                 if (sample.method_7960() || sample.method_7914() != stackCap

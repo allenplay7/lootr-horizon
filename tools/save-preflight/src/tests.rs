@@ -2771,6 +2771,35 @@ const STRONGHOLD_CORRIDOR_SAMPLE: &[(&str, i32)] = &[
     ("minecraft:ender_pearl", 16),
     ("minecraft:eye_armor_trim_smithing_template", 64),
 ];
+const TRIAL_ENTRANCE_SAMPLE: &[(&str, i32)] = &[
+    ("minecraft:trial_key", 1),
+    ("minecraft:stick", 5),
+    ("minecraft:wooden_axe", 1),
+    ("minecraft:honeycomb", 8),
+    ("minecraft:arrow", 10),
+];
+
+#[test]
+fn trial_entrance_accepts_plain_loot_and_refuses_unverified_components() {
+    for &(id, count) in TRIAL_ENTRANCE_SAMPLE {
+        let plain = plain_stack(id, count);
+        assert_eq!(stage::portable_stack(&plain), Ok(plain));
+    }
+    assert!(stage::portable_stack(&plain_stack("minecraft:wooden_axe", 2)).is_err());
+    assert!(stage::portable_stack(&plain_stack("minecraft:trial_key", 65)).is_err());
+    for id in ["minecraft:wooden_axe", "minecraft:trial_key"] {
+        let item = Tag::compound([
+            ("id", text(id)),
+            ("count", Tag::Int(1)),
+            (
+                "components",
+                Tag::compound([("minecraft:damage", Tag::Int(8))]),
+            ),
+        ]);
+        assert!(stage::portable_stack(&item).is_err());
+    }
+}
+
 const TRIAL_CORRIDOR_SAMPLE: &[(&str, i32)] = &[
     ("minecraft:iron_axe", 1),
     ("minecraft:honeycomb", 64),
@@ -5908,6 +5937,10 @@ fn upstream_java_gametest_then_lootr_overlay() {
         Ok("stronghold_corridor") => (
             "minecraft:chests/stronghold_corridor",
             STRONGHOLD_CORRIDOR_SAMPLE,
+        ),
+        Ok("trial_chambers/entrance") => (
+            "minecraft:chests/trial_chambers/entrance",
+            TRIAL_ENTRANCE_SAMPLE,
         ),
         Ok("trial_chambers/corridor") => (
             "minecraft:chests/trial_chambers/corridor",

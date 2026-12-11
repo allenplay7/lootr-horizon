@@ -17,7 +17,7 @@ const MAX_OPEN_HISTORY: usize = 4096;
 
 // Plain simple_dungeon, abandoned_mineshaft, desert_pyramid,
 // buried_treasure, shipwreck supply and map, ocean ruin, village weaponsmith,
-// pillager outpost, Nether fortress, stronghold, trial corridor and the verified
+// pillager outpost, Nether fortress, stronghold, trial entrance and corridor, and the verified
 // Ancient City, End City, ruined portal and bastion subsets plus fixture items.
 // The pinned DataFixer fixture checks their destination IDs and unchanged counts.
 pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
@@ -157,14 +157,17 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:sentry_armor_trim_smithing_template", 64),
     ("minecraft:spider_eye", 64),
     ("minecraft:spire_armor_trim_smithing_template", 64),
+    ("minecraft:stick", 64),
     (STONE_AXE, 1),
     (STONE_PICKAXE, 1),
     ("minecraft:string", 64),
     ("minecraft:tnt", 64),
     ("minecraft:torch", 64),
+    ("minecraft:trial_key", 64),
     ("minecraft:tripwire_hook", 64),
     ("minecraft:tuff", 64),
     ("minecraft:wheat", 64),
+    ("minecraft:wooden_axe", 1),
 ];
 
 const ENCHANTED_BOOK: &str = "minecraft:enchanted_book";

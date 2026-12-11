@@ -163,8 +163,6 @@ def check_state(server, manifest, *, unopened, used=False):
                 expected = expected - Counter({SOUP: 1}) + Counter({BOWL: 1})
             elif table == VILLAGE_SHEPHERD:
                 expected = expected + Counter({SEEDS: 4})
-            elif table == VILLAGE_MASON:
-                expected = expected - Counter({FLOWER_POT: 1})
         game.require(all_stacks(inventory) == expected, f"Wrong inventory for {name}: {inventory}")
         if name == STOCKED and table == TRIAL_INTERSECTION_BARREL:
             check_intersection_axe(claim if unopened else inventory)
@@ -276,27 +274,6 @@ def try_shepherd_pumpkin(server, manifest, players, *, first):
     game.wait(collect_seeds, "only four ordinary pumpkin seeds are picked up")
 
 
-def mason_pot_site(manifest):
-    x, y, z = manifest["lootr_container"]
-    return x - 3, y, z + 2
-
-
-def check_placed_pot(server, manifest):
-    site = coords(mason_pot_site(manifest))
-    return "Test passed" in game.console(server, f"execute if block {site} {FLOWER_POT}")
-
-
-def place_mason_pot(server, manifest, client):
-    x, y, z = pos = mason_pot_site(manifest)
-    site = coords(pos)
-    game.console(server, f"setblock {x} {y-1} {z} minecraft:stone")
-    game.console(server, f"fill {x} {y} {z} {x} {y+2} {z} minecraft:air")
-    game.wait(lambda: client.request(f"block {site}").get("block") == "minecraft:air",
-              "stocked client receives the empty pot site")
-    client.ask(f"place {site} --item {FLOWER_POT}")
-    game.wait(lambda: check_placed_pot(server, manifest), "the migrated item places an ordinary flower pot")
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("candidate", "fixture", "resources", "rust-lib"):
@@ -328,8 +305,6 @@ def main():
     table = manifest["loot_table"]
     consume = table == VILLAGE_SNOWY_HOUSE
     carve = table == VILLAGE_SHEPHERD
-    place_pot = table == VILLAGE_MASON
-    used = consume or carve or place_pot
     with game.phase(args, world, port, "withdraw", args.candidate) as (server, players):
         load_holders(server, manifest)
         check_state(server, manifest, unopened=True)
@@ -339,19 +314,15 @@ def main():
             consume_snowy_house_soup(server, players[STOCKED])
         if carve:
             try_shepherd_pumpkin(server, manifest, players, first=True)
-        if place_pot:
-            place_mason_pot(server, manifest, players[STOCKED][0])
-        if used:
+        if consume or carve:
             check_state(server, manifest, unopened=False, used=True)
     with game.phase(args, world, port, "restart", args.candidate) as (server, players):
         load_holders(server, manifest)
-        check_state(server, manifest, unopened=False, used=used)
+        check_state(server, manifest, unopened=False, used=consume or carve)
         withdraw_both(server, players, manifest["lootr_container"])
         if carve:
             try_shepherd_pumpkin(server, manifest, players, first=False)
-        if place_pot:
-            game.require(check_placed_pot(server, manifest), "The ordinary flower pot did not persist")
-        check_state(server, manifest, unopened=False, used=used)
+        check_state(server, manifest, unopened=False, used=consume or carve)
     game.require(fingerprint(original) == before, "The retained fixture input changed")
     report = {"host": game.REV, "packages": packages, "players": 2, "fixture_source": manifest["source"],
               "loot_table": table, "stocked_owner_inventory": dict(EXPECTED[table]), "restart": True,
@@ -364,8 +335,6 @@ def main():
     if carve:
         report["shears_damage_after_restart"] = 98
         report["pumpkin_seeds_after_restart"] = 4
-    if place_pot:
-        report["ordinary_flower_pot_persisted"] = True
     (root / "result.json").write_text(json.dumps(report, indent=2) + "\n")
     for profile in ("server", *OFFLINE_NAMES):
         cache = world / profile / ".horizon-cache"

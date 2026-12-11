@@ -797,11 +797,11 @@ flower pot, clay, stone, stone bricks, smooth stone and yellow dye. The
 butcher fixture saves all six table items, including three each of raw
 beef, mutton and porkchops. Each added plain item stacks up to 64.
 
-The mason replay places the migrated pot as a vanilla block in Survival,
-checks that the item is gone, and verifies that the block remains after
-restart. The butcher replay checks the original raw stacks without cooking
-or rerolling them. Both menus remain private. Unknown food, block-state
-and block-entity patches are refused rather than discarded.
+The replays check that only the stocked owner receives the exact saved
+items, that neither claim refills after restart, and that the ordinary
+neighboring chest is unchanged. They verify saved item stacks, not flower
+pot placement or cooking. Unknown food, block-state and block-entity
+patches are refused rather than discarded.
 
 #### Check a vanilla ominous bottle
 

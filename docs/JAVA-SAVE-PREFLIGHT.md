@@ -96,8 +96,8 @@ Staging accepts supported plain items from the 1.21.1 `simple_dungeon`,
 `shipwreck_supply`, `shipwreck_map`, `underwater_ruin_big`, `underwater_ruin_small`,
 `village/village_weaponsmith`, `village/village_fisher`, `pillager_outpost`, `nether_bridge`,
 `stronghold_library`, `stronghold_corridor`, `trial_chambers/entrance`,
-`trial_chambers/corridor`, `trial_chambers/intersection_barrel`, and the
-checked `ancient_city`, `end_city_treasure`, `ruined_portal`, and `bastion_other`
+`trial_chambers/corridor`, `trial_chambers/intersection_barrel`, and the checked
+`woodland_mansion`, `ancient_city`, `end_city_treasure`, `ruined_portal`, and `bastion_other`
 subsets, the standard Water Breathing potion from
 buried treasure, single-effect shipwreck stew, standard enchanted books, plain emeralds
 and diamonds, and iron and diamond pickaxes with optional damage and vanilla
@@ -141,7 +141,7 @@ compatible item groups are shared by both vanilla registries. Mutually
 exclusive damage, protection, mining, and boot movement enchantments
 are refused rather than silently changed. Plain Spire smithing templates
 and horse armor keep their original IDs and counts. An existing trim on
-iron, diamond, or golden armor preserves its material and pattern when
+the supported iron, diamond, golden, or chainmail armor preserves its material and pattern when
 both are named vanilla IDs shared by Java 1.21.1 and the pinned Horizon
 26.3 host. Trim and enchantment tooltip visibility are preserved separately.
 Custom or inline trim definitions, later materials such as Resin, trims on
@@ -725,6 +725,21 @@ The Linux runner checks that the migrated axe has the exact saved damage
 and enchantment before withdrawal, after withdrawal, and after reopening
 both spent claims following a full restart. The second player, neighboring
 ordinary chest and retained input are independent controls.
+
+#### Check Woodland Mansion chainmail and the Vex template
+
+Use the same export and replay commands with `--fixture-table woodland_mansion`.
+The fixture saves one chainmail chestplate at 97 damage with Protection IV and
+a named copper Vex trim, alongside a separate Vex smithing template and other
+ordinary table items. The fixture applies the trim deliberately to check saved
+gear. It does not imply that the mansion table generates pretrimmed armor.
+
+Chainmail chestplates are unstackable. The migrator checks damage against the
+vanilla durability of 240 and accepts only compatible vanilla chestplate
+enchantments and known trim references. Overstacked items, invalid damage and
+unknown or incompatible components still refuse the export. The Linux replay
+checks the armor's exact properties, separate template, single private payout
+and unchanged ordinary chest across restart.
 
 #### Check ordinary village fisher loot
 

@@ -61,6 +61,7 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:bread", 64),
     ("minecraft:bucket", 16),
     ("minecraft:carrot", 64),
+    ("minecraft:chainmail_chestplate", 1),
     ("minecraft:clock", 64),
     ("minecraft:coal", 64),
     ("minecraft:cod", 64),
@@ -170,6 +171,7 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:trial_key", 64),
     ("minecraft:tripwire_hook", 64),
     ("minecraft:tuff", 64),
+    ("minecraft:vex_armor_trim_smithing_template", 64),
     ("minecraft:water_bucket", 1),
     ("minecraft:wheat", 64),
     ("minecraft:wheat_seeds", 64),
@@ -873,7 +875,8 @@ pub(super) fn portable_stack(item: &Tag) -> Result<Tag> {
 }
 
 // Exact 1.21.1/26.3 durability and built-in loot compatibility for the iron
-// and diamond End City armor and golden ruined portal armor. No generic gear patches.
+// and diamond End City armor, golden ruined portal armor, and the mansion
+// chainmail chestplate. No generic gear patches.
 fn armor_profile(id: &str) -> Option<(i32, &'static [(&'static str, i32)])> {
     Some(match id {
         "minecraft:golden_helmet" => (77, HELMET_LOOT_EXTRAS),
@@ -883,6 +886,7 @@ fn armor_profile(id: &str) -> Option<(i32, &'static [(&'static str, i32)])> {
         "minecraft:iron_helmet" => (165, HELMET_LOOT_EXTRAS),
         "minecraft:diamond_helmet" => (363, HELMET_LOOT_EXTRAS),
         "minecraft:iron_chestplate" => (240, &[]),
+        "minecraft:chainmail_chestplate" => (240, &[]),
         "minecraft:diamond_chestplate" => (528, &[]),
         "minecraft:iron_leggings" => (225, &[]),
         DIAMOND_LEGGINGS => (495, &[]),

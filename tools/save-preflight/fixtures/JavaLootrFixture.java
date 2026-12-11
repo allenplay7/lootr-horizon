@@ -175,6 +175,11 @@ public final class JavaLootrFixture implements FabricGameTest {
                 "iron_helmet", "iron_leggings", "oak_sapling", "obsidian"};
             case "village/village_fisher" -> new String[]{"emerald", "cod", "salmon", "water_bucket",
                 "water_bucket", "water_bucket", "barrel", "wheat_seeds", "coal"};
+            case "woodland_mansion" -> new String[]{"chainmail_chestplate",
+                "vex_armor_trim_smithing_template", "lead", "enchanted_golden_apple",
+                "music_disc_13", "music_disc_cat", "name_tag", "diamond_hoe", "diamond_chestplate",
+                "melon_seeds", "pumpkin_seeds", "beetroot_seeds", "gunpowder", "rotten_flesh",
+                "string", "coal"};
             default -> throw new IllegalArgumentException("unknown fixture loot table");
         };
         ((class_8934)blockEntity).method_54867(class_5321.method_29179(class_7924.field_50079,
@@ -398,6 +403,13 @@ public final class JavaLootrFixture implements FabricGameTest {
                         default -> 1;
                     };
                 }
+                if (table.equals("woodland_mansion")) {
+                    count = switch (extras[i]) {
+                        case "melon_seeds", "pumpkin_seeds", "beetroot_seeds", "coal" -> 4;
+                        case "gunpowder", "rotten_flesh", "string" -> 8;
+                        default -> 1;
+                    };
+                }
                 var sample = extras[i].equals("potion")
                     ? class_1844.method_57400(item, class_1847.field_8994)
                     : new class_1799(item, count);
@@ -583,6 +595,26 @@ public final class JavaLootrFixture implements FabricGameTest {
                         var axe = new class_9304.class_9305(class_9304.field_49385);
                         axe.method_57547(sharpness, 5);
                         class_1890.method_57530(sample, axe.method_57549());
+                    }
+                }
+                if (table.equals("woodland_mansion")) {
+                    stackCap = switch (extras[i]) {
+                        case "chainmail_chestplate", "diamond_chestplate", "diamond_hoe",
+                            "music_disc_13", "music_disc_cat" -> 1;
+                        default -> 64;
+                    };
+                    if (extras[i].equals("chainmail_chestplate")) {
+                        if (sample.method_7936() != 240) {
+                            throw new IllegalStateException("unexpected chainmail chestplate durability");
+                        }
+                        sample.method_7974(97);
+                        var protection = world.method_30349().method_46762(class_7924.field_41265)
+                            .method_46747(class_5321.method_29179(class_7924.field_41265,
+                                class_2960.method_60654("minecraft:protection")));
+                        var enchantments = new class_9304.class_9305(class_9304.field_49385);
+                        enchantments.method_57547(protection, 4);
+                        class_1890.method_57530(sample, enchantments.method_57549());
+                        armorTrim(world, sample, "copper", "vex", true);
                     }
                 }
                 if (sample.method_7960() || sample.method_7914() != stackCap

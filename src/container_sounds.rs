@@ -85,14 +85,20 @@ fn play(host: &mut dyn ServerHost, container: Container, edge: Edge) {
         // The ordinary command sends the same positional sound to the window's
         // own player and remote viewers. Flush outside their individual turns
         // so the selector can see both. No player text or saved NBT is interpolated.
-        let Ok(dimension) = Identifier::parse(container.level.dimension_id()) else {
-            return;
-        };
-        let [x, y, z] = center(container.pos);
-        let _ = host.commands().run_command(&format!(
-            "execute in {dimension} run playsound {sound} block @a {x} {y} {z} 0.5 0.95 0"
-        ));
+        if let Some(command) = sound_command(container.level.dimension_id(), container.pos, sound) {
+            let _ = host.commands().run_command(&command);
+        }
     }
+}
+
+fn sound_command(dimension: &str, pos: [i32; 3], sound: &'static str) -> Option<String> {
+    let dimension = Identifier::parse(dimension).ok()?;
+    let [x, y, z] = center(pos);
+    // minVolume=0 leaves out-of-range players silent instead of moving the
+    // cue from the holder to a point near one of them.
+    Some(format!(
+        "execute in {dimension} run playsound {sound} block @a {x} {y} {z} 0.5 0.95 0"
+    ))
 }
 
 #[cfg(test)]
@@ -154,5 +160,16 @@ mod tests {
             assert_eq!(sound(kind, Edge::FirstViewer), None);
             assert_eq!(sound(kind, Edge::LastViewer), None);
         }
+    }
+    #[test]
+    fn playback_command_keeps_the_holder_center_category_and_dimension() {
+        let cue = sound(BARREL, Edge::LastViewer).unwrap();
+        assert_eq!(
+            sound_command("example:rooms", [-2, 100, -1], cue).as_deref(),
+            Some(
+                "execute in example:rooms run playsound minecraft:block.barrel.close block @a -1.5 100.5 -0.5 0.5 0.95 0"
+            )
+        );
+        assert_eq!(sound_command("example:bad dimension", [0, 0, 0], cue), None);
     }
 }

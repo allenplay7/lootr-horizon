@@ -2560,8 +2560,119 @@ fn shipwreck_leather_preserves_compatible_single_enchantments_only() {
     let Some(Tag::Compound(components)) = altered.get_mut("components") else {
         unreachable!();
     };
-    components.insert("minecraft:dyed_color".into(), Tag::Int(0x336699));
+    components.insert("minecraft:dyed_color".into(), Tag::Int(0x01336699));
     assert!(stage::portable_stack(&altered).is_err());
+}
+
+const DYED_CHESTPLATE: &str = "minecraft:leather_chestplate";
+const DYE_RGB: i32 = 0x336699;
+
+fn dyed_chestplate(java: bool, dye_hidden: bool, enchant_hidden: bool) -> Tag {
+    let mut armor = if java {
+        java_applied_enchant_stack(
+            DYED_CHESTPLATE,
+            &[("minecraft:protection", 2)],
+            enchant_hidden,
+        )
+    } else {
+        horizon_single_enchant_stack(DYED_CHESTPLATE, "minecraft:protection", 2, enchant_hidden)
+    };
+    let Some(Tag::Compound(parts)) = armor.get_mut("components") else {
+        unreachable!()
+    };
+    parts.insert("minecraft:damage".into(), Tag::Int(37));
+    let dye = if java {
+        Tag::compound([
+            ("rgb", Tag::Int(DYE_RGB)),
+            ("show_in_tooltip", Tag::Byte(i8::from(!dye_hidden))),
+        ])
+    } else {
+        Tag::Int(DYE_RGB)
+    };
+    parts.insert("minecraft:dyed_color".into(), dye);
+    if !java && dye_hidden {
+        let mut hidden = Vec::new();
+        if enchant_hidden {
+            hidden.push(text("minecraft:enchantments"));
+        }
+        hidden.push(text("minecraft:dyed_color"));
+        parts.insert(
+            "minecraft:tooltip_display".into(),
+            Tag::compound([
+                ("hide_tooltip", Tag::Byte(0)),
+                ("hidden_components", Tag::List(hidden)),
+            ]),
+        );
+    }
+    armor
+}
+
+#[test]
+fn leather_dye_and_enchantment_hide_independently() {
+    for dye in [false, true] {
+        for enchant in [false, true] {
+            assert_eq!(
+                stage::portable_stack(&dyed_chestplate(true, dye, enchant)),
+                Ok(dyed_chestplate(false, dye, enchant))
+            );
+        }
+    }
+    let mut shorthand = dyed_chestplate(true, false, false);
+    *shorthand
+        .get_mut("components")
+        .unwrap()
+        .get_mut("minecraft:dyed_color")
+        .unwrap() = Tag::Int(DYE_RGB);
+    assert_eq!(
+        stage::portable_stack(&shorthand),
+        Ok(dyed_chestplate(false, false, false))
+    );
+}
+
+#[test]
+fn leather_refuses_malformed_dyes_and_each_items_broken_damage() {
+    for (piece, cap) in [
+        ("boots", 65),
+        ("helmet", 55),
+        ("chestplate", 80),
+        ("leggings", 75),
+    ] {
+        let id = format!("minecraft:leather_{piece}");
+        let sample = |wear| {
+            Tag::compound([
+                ("id", text(&id)),
+                ("count", Tag::Int(1)),
+                (
+                    "components",
+                    Tag::compound([
+                        ("minecraft:damage", Tag::Int(wear)),
+                        ("minecraft:dyed_color", Tag::Int(0xffffff)),
+                    ]),
+                ),
+            ])
+        };
+        let valid = sample(cap - 1);
+        assert_eq!(stage::portable_stack(&valid), Ok(valid));
+        assert!(stage::portable_stack(&sample(cap)).is_err());
+        assert!(stage::portable_stack(&sample(-1)).is_err());
+    }
+    for dye in [
+        Tag::Int(-1),
+        Tag::Int(0x1000000),
+        text("#336699"),
+        Tag::Byte(1),
+        Tag::compound([("rgb", Tag::Int(4)), ("show_in_tooltip", Tag::Byte(2))]),
+        Tag::compound([("rgb", Tag::Int(4)), ("extra", Tag::Int(1))]),
+        Tag::compound([("show_in_tooltip", Tag::Byte(0))]),
+    ] {
+        let mut invalid = dyed_chestplate(true, false, false);
+        *invalid
+            .get_mut("components")
+            .unwrap()
+            .get_mut("minecraft:dyed_color")
+            .unwrap() = dye;
+        assert!(stage::portable_stack(&invalid).is_err());
+    }
 }
 
 const RUIN_BIG_SAMPLE: &[(&str, i32)] = &[
@@ -2804,7 +2915,7 @@ fn bastion_crossbow_pair(enchantment: &str, level: i32, damage: i32, hidden: boo
 }
 
 #[test]
-fn bastion_saves_preserve_chain_rename_and_only_uncharged_vanilla_crossbows() {
+fn bastion_saves_preserve_chain_rename_and_vanilla_crossbow_wear() {
     for &(id, count) in BASTION_SAMPLE {
         let dest = if id == "minecraft:chain" {
             "minecraft:iron_chain"
@@ -2859,6 +2970,166 @@ fn bastion_saves_preserve_chain_rename_and_only_uncharged_vanilla_crossbows() {
         Tag::compound([("minecraft:damage", Tag::Int(1))]),
     );
     assert!(stage::portable_stack(&chain).is_err());
+}
+
+fn with_projectiles(mut crossbow: Tag, value: Tag) -> Tag {
+    let Tag::Compound(fields) = &mut crossbow else {
+        unreachable!()
+    };
+    let parts = fields
+        .entry("components".into())
+        .or_insert_with(|| Tag::Compound(Compound::new()));
+    let Tag::Compound(parts) = parts else {
+        unreachable!()
+    };
+    parts.insert("minecraft:charged_projectiles".into(), value);
+    crossbow
+}
+
+#[test]
+fn a_loaded_crossbow_keeps_exactly_one_plain_arrow_without_multishot() {
+    let (java, horizon) = bastion_crossbow_pair("minecraft:piercing", 4, 173, true);
+    let one = plain_stack("minecraft:arrow", 1);
+    for arrow in [
+        one.clone(),
+        Tag::compound([("id", text("minecraft:arrow"))]),
+    ] {
+        let projectiles = Tag::List(vec![arrow]);
+        assert_eq!(
+            stage::portable_stack(&with_projectiles(java.clone(), projectiles.clone())),
+            Ok(with_projectiles(horizon.clone(), projectiles))
+        );
+    }
+    for projectiles in [
+        Tag::List(vec![]),
+        Tag::List(vec![one.clone(), one.clone()]),
+        Tag::List(vec![plain_stack("minecraft:arrow", 2)]),
+        Tag::List(vec![plain_stack("minecraft:arrow", 0)]),
+        Tag::List(vec![plain_stack("minecraft:spectral_arrow", 1)]),
+        Tag::List(vec![plain_stack("minecraft:tipped_arrow", 1)]),
+        Tag::List(vec![plain_stack("minecraft:firework_rocket", 1)]),
+        Tag::List(vec![Tag::compound([
+            ("id", text("minecraft:arrow")),
+            ("count", Tag::Byte(1)),
+        ])]),
+        Tag::List(vec![Tag::compound([
+            ("id", text("minecraft:arrow")),
+            ("Slot", Tag::Byte(0)),
+        ])]),
+        Tag::List(vec![Tag::compound([
+            ("id", text("minecraft:arrow")),
+            ("components", Tag::Compound(Compound::new())),
+        ])]),
+        Tag::compound([("id", text("minecraft:arrow"))]),
+    ] {
+        assert!(stage::portable_stack(&with_projectiles(java.clone(), projectiles)).is_err());
+    }
+    let (multishot, _) = bastion_crossbow_pair("minecraft:multishot", 1, 173, false);
+    assert!(
+        stage::portable_stack(&with_projectiles(multishot, Tag::List(vec![one.clone()]))).is_err()
+    );
+    assert!(
+        stage::portable_stack(&with_projectiles(
+            plain_stack("minecraft:iron_sword", 1),
+            Tag::List(vec![one])
+        ))
+        .is_err()
+    );
+}
+
+fn multishot_projectiles() -> Tag {
+    let extra = Tag::compound([
+        ("id", text("minecraft:arrow")),
+        ("count", Tag::Int(1)),
+        (
+            "components",
+            Tag::compound([(
+                "minecraft:intangible_projectile",
+                Tag::Compound(Compound::new()),
+            )]),
+        ),
+    ]);
+    Tag::List(vec![
+        plain_stack("minecraft:arrow", 1),
+        extra.clone(),
+        extra,
+    ])
+}
+
+#[test]
+fn survival_multishot_requires_exactly_one_pickup_arrow_and_two_unit_marked_copies() {
+    let (java, horizon) = bastion_crossbow_pair("minecraft:multishot", 1, 173, true);
+    let charge = multishot_projectiles();
+    assert_eq!(
+        stage::portable_stack(&with_projectiles(java.clone(), charge.clone())),
+        Ok(with_projectiles(horizon, charge.clone()))
+    );
+    let Tag::List(arrows) = charge.clone() else {
+        unreachable!()
+    };
+    for (i, arrow) in arrows.iter().enumerate() {
+        let mut absent_count = arrows.clone();
+        let Tag::Compound(mut fields) = arrow.clone() else {
+            unreachable!()
+        };
+        fields.remove(&"count".into());
+        absent_count[i] = Tag::Compound(fields);
+        assert!(
+            stage::portable_stack(&with_projectiles(java.clone(), Tag::List(absent_count))).is_ok()
+        );
+    }
+    for invalid in [
+        vec![arrows[0].clone(); 3],
+        vec![arrows[1].clone(); 3],
+        vec![arrows[1].clone(), arrows[0].clone(), arrows[2].clone()],
+        vec![arrows[0].clone(), arrows[1].clone()],
+        vec![
+            arrows[0].clone(),
+            arrows[1].clone(),
+            arrows[2].clone(),
+            arrows[2].clone(),
+        ],
+    ] {
+        assert!(
+            stage::portable_stack(&with_projectiles(java.clone(), Tag::List(invalid))).is_err()
+        );
+    }
+    for (key, flag) in [
+        ("minecraft:intangible_projectile", Tag::Byte(1)),
+        (
+            "minecraft:intangible_projectile",
+            Tag::compound([("bad", Tag::Int(1))]),
+        ),
+        (
+            "!minecraft:intangible_projectile",
+            Tag::Compound(Compound::new()),
+        ),
+        (
+            "custom:intangible_projectile",
+            Tag::Compound(Compound::new()),
+        ),
+    ] {
+        let mut invalid = arrows.clone();
+        invalid[2] = Tag::compound([
+            ("id", text("minecraft:arrow")),
+            ("components", Tag::compound([(key, flag)])),
+        ]);
+        assert!(
+            stage::portable_stack(&with_projectiles(java.clone(), Tag::List(invalid))).is_err()
+        );
+    }
+    let mut invalid = arrows;
+    let parts = invalid[2].get_mut("components").unwrap();
+    let Tag::Compound(parts) = parts else {
+        unreachable!()
+    };
+    parts.insert(
+        "minecraft:custom_data".into(),
+        Tag::Compound(Compound::new()),
+    );
+    assert!(stage::portable_stack(&with_projectiles(java, Tag::List(invalid))).is_err());
+    let (piercing, _) = bastion_crossbow_pair("minecraft:piercing", 4, 173, true);
+    assert!(stage::portable_stack(&with_projectiles(piercing, charge)).is_err());
 }
 
 const END_CITY_SAMPLE: &[(&str, i32)] = &[
@@ -3220,7 +3491,7 @@ fn ancient_city_subset_retains_exact_counts_and_the_strong_potion_profile() {
     assert!(
         stage::portable_stack(&standard_potion_stack(
             "minecraft:tipped_arrow",
-            1,
+            65,
             "minecraft:strong_regeneration"
         ))
         .is_err()
@@ -3229,7 +3500,7 @@ fn ancient_city_subset_retains_exact_counts_and_the_strong_potion_profile() {
         stage::portable_stack(&standard_potion_stack(
             "minecraft:potion",
             1,
-            "minecraft:long_regeneration"
+            "fixture:long_regeneration"
         ))
         .is_err()
     );
@@ -3272,10 +3543,10 @@ fn trial_supply_preserves_only_portable_potion_contents_and_stack_limits() {
     }
     for (id, count, potion) in [
         ("minecraft:tipped_arrow", 65, "minecraft:poison"),
-        ("minecraft:tipped_arrow", 1, "minecraft:long_slowness"),
-        ("minecraft:tipped_arrow", 1, "minecraft:strength"),
+        ("minecraft:tipped_arrow", 1, "fixture:long_slowness"),
+        ("minecraft:tipped_arrow", 1, "minecraft:strength_extended"),
         ("minecraft:potion", 2, "minecraft:regeneration"),
-        ("minecraft:potion", 1, "minecraft:poison"),
+        ("minecraft:potion", 1, "fixture:poison"),
     ] {
         assert!(stage::portable_stack(&standard_potion_stack(id, count, potion)).is_err());
     }
@@ -3385,6 +3656,615 @@ fn stronghold_supplies_preserve_plain_stacks_without_guessing_map_or_compass_dat
     }
 }
 
+fn bound_compass(dimension: &str, pos: [i32; 3], tracked: Option<Tag>) -> Tag {
+    let mut fields = Compound::from([(
+        "target".into(),
+        Tag::compound([
+            ("dimension", text(dimension)),
+            ("pos", Tag::IntArray(pos.to_vec())),
+        ]),
+    )]);
+    if let Some(flag) = tracked {
+        fields.insert("tracked".into(), flag);
+    }
+    compass_with_tracker(Tag::Compound(fields), 1)
+}
+
+fn compass_with_tracker(tracker: Tag, count: i32) -> Tag {
+    Tag::compound([
+        ("id", text("minecraft:compass")),
+        ("count", Tag::Int(count)),
+        (
+            "components",
+            Tag::compound([("minecraft:lodestone_tracker", tracker)]),
+        ),
+    ])
+}
+
+fn packed_slot(slot: i32, item: Tag) -> Tag {
+    Tag::compound([("slot", Tag::Int(slot)), ("item", item)])
+}
+
+const DYED_SHULKER_COLORS: &[&str] = &[
+    "white",
+    "orange",
+    "magenta",
+    "light_blue",
+    "yellow",
+    "lime",
+    "pink",
+    "gray",
+    "light_gray",
+    "cyan",
+    "purple",
+    "blue",
+    "brown",
+    "green",
+    "red",
+    "black",
+];
+
+fn packed_shulker(slots: Vec<Tag>, count: i32) -> Tag {
+    packed_shulker_item("minecraft:shulker_box", slots, count)
+}
+
+fn packed_shulker_item(id: &str, slots: Vec<Tag>, count: i32) -> Tag {
+    Tag::compound([
+        ("id", text(id)),
+        ("count", Tag::Int(count)),
+        (
+            "components",
+            Tag::compound([("minecraft:container", Tag::List(slots))]),
+        ),
+    ])
+}
+
+fn fixture_shulker_contents() -> Vec<Tag> {
+    vec![
+        packed_slot(0, plain_stack("minecraft:emerald", 13)),
+        packed_slot(8, plain_stack("minecraft:ender_pearl", 16)),
+        packed_slot(26, plain_stack("minecraft:apple", 1)),
+    ]
+}
+
+#[test]
+fn vanilla_dyed_shulker_ids_preserve_sparse_contents_without_admitting_nested_boxes() {
+    for dye in DYED_SHULKER_COLORS {
+        let id = format!("minecraft:{dye}_shulker_box");
+        let source = packed_shulker_item(&id, fixture_shulker_contents(), 1);
+        assert_eq!(stage::portable_stack(&source), Ok(source));
+        let empty = plain_stack(&id, 1);
+        assert_eq!(stage::portable_stack(&empty), Ok(empty));
+        assert!(
+            stage::portable_stack(&packed_shulker_item(&id, fixture_shulker_contents(), 2))
+                .is_err()
+        );
+        for nested in [&*id, "minecraft:shulker_box"] {
+            let invalid = packed_shulker_item(&id, vec![packed_slot(0, plain_stack(nested, 1))], 1);
+            assert!(stage::portable_stack(&invalid).is_err(), "{invalid:?}");
+        }
+    }
+    for id in [
+        "other:light_blue_shulker_box",
+        "minecraft:silver_shulker_box",
+        "minecraft:orange_shulker",
+    ] {
+        let invalid = packed_shulker_item(id, fixture_shulker_contents(), 1);
+        assert!(stage::portable_stack(&invalid).is_err(), "{invalid:?}");
+    }
+}
+
+fn rocket_stack(count: i32, duration: Tag, explosions: Option<Tag>) -> Tag {
+    let mut firework = Compound::from([("flight_duration".into(), duration)]);
+    if let Some(explosions) = explosions {
+        firework.insert("explosions".into(), explosions);
+    }
+    Tag::compound([
+        ("id", text("minecraft:firework_rocket")),
+        ("count", Tag::Int(count)),
+        (
+            "components",
+            Tag::compound([("minecraft:fireworks", Tag::Compound(firework))]),
+        ),
+    ])
+}
+
+fn rocket_explosions() -> Tag {
+    Tag::List(vec![
+        Tag::compound([
+            ("shape", text("star")),
+            ("colors", Tag::IntArray(vec![11743532, 2437522])),
+            ("fade_colors", Tag::IntArray(vec![15790320])),
+            ("has_trail", Tag::Byte(1)),
+        ]),
+        Tag::compound([
+            ("shape", text("burst")),
+            ("colors", Tag::IntArray(vec![14602026])),
+            ("has_twinkle", Tag::Byte(1)),
+        ]),
+    ])
+}
+
+#[test]
+fn rockets_retain_flight_and_exact_ordered_stars() {
+    for rocket in [
+        plain_stack("minecraft:firework_rocket", 64),
+        rocket_stack(1, Tag::Byte(3), None),
+        rocket_stack(64, Tag::Byte(2), Some(rocket_explosions())),
+    ] {
+        assert_eq!(stage::portable_stack(&rocket), Ok(rocket));
+    }
+}
+
+#[test]
+fn refuses_nonportable_rocket_profiles() {
+    for bad in [
+        rocket_stack(65, Tag::Byte(2), Some(rocket_explosions())),
+        rocket_stack(1, Tag::Byte(0), None),
+        rocket_stack(1, Tag::Byte(4), None),
+        rocket_stack(1, Tag::Int(2), None),
+        rocket_stack(1, Tag::Byte(2), Some(Tag::List(vec![]))),
+    ] {
+        assert!(stage::portable_stack(&bad).is_err(), "{bad:?}");
+    }
+    for (key, value) in [
+        ("colors", Tag::IntArray(vec![-1])),
+        ("colors", Tag::IntArray(vec![0x1000000])),
+        ("colors", Tag::IntArray(vec![0; 9])),
+        ("fade_colors", Tag::IntArray(vec![])),
+        ("shape", text("mod:custom")),
+        ("has_trail", Tag::Byte(2)),
+        ("custom", Tag::Byte(1)),
+    ] {
+        let Tag::List(mut stars) = rocket_explosions() else {
+            unreachable!()
+        };
+        let Tag::Compound(star) = &mut stars[0] else {
+            unreachable!()
+        };
+        star.insert(key.into(), value);
+        let bad = rocket_stack(1, Tag::Byte(1), Some(Tag::List(stars)));
+        assert!(stage::portable_stack(&bad).is_err(), "{bad:?}");
+    }
+    let Tag::List(stars) = rocket_explosions() else {
+        unreachable!()
+    };
+    let seven = Tag::List(vec![stars[0].clone(); 7]);
+    let max = rocket_stack(1, Tag::Byte(1), Some(seven.clone()));
+    assert_eq!(stage::portable_stack(&max), Ok(max));
+    let bad = rocket_stack(1, Tag::Byte(2), Some(seven));
+    assert!(stage::portable_stack(&bad).is_err());
+}
+
+fn firework_star(count: i32, explosion: Tag) -> Tag {
+    Tag::compound([
+        ("id", text("minecraft:firework_star")),
+        ("count", Tag::Int(count)),
+        (
+            "components",
+            Tag::compound([("minecraft:firework_explosion", explosion)]),
+        ),
+    ])
+}
+
+fn fixture_firework_star_explosion() -> Tag {
+    Tag::compound([
+        ("shape", text("star")),
+        ("colors", Tag::IntArray(vec![11743532, 2437522])),
+        ("fade_colors", Tag::IntArray(vec![15790320])),
+        ("has_trail", Tag::Byte(1)),
+        ("has_twinkle", Tag::Byte(1)),
+    ])
+}
+
+#[test]
+fn firework_stars_preserve_the_exact_single_explosion_component() {
+    for count in [1, 2, 64] {
+        let star = firework_star(count, fixture_firework_star_explosion());
+        assert_eq!(stage::portable_stack(&star), Ok(star));
+    }
+}
+
+#[test]
+fn firework_stars_refuse_invalid_shapes_counts_and_extra_components() {
+    let explosion = fixture_firework_star_explosion();
+    for item in [
+        plain_stack("minecraft:firework_star", 1),
+        firework_star(0, explosion.clone()),
+        firework_star(65, explosion.clone()),
+        firework_star(1, Tag::List(vec![explosion.clone()])),
+    ] {
+        assert!(stage::portable_stack(&item).is_err(), "{item:?}");
+    }
+    let mut extra = firework_star(1, explosion.clone());
+    let Some(Tag::Compound(parts)) = extra.get_mut("components") else {
+        unreachable!();
+    };
+    parts.insert(
+        "!minecraft:firework_explosion".into(),
+        Tag::Compound(Compound::new()),
+    );
+    assert!(stage::portable_stack(&extra).is_err());
+    for (key, value) in [
+        ("shape", text("mod:custom")),
+        ("colors", Tag::IntArray(vec![])),
+        ("fade_colors", Tag::IntArray(vec![0x0100_0000])),
+        ("has_trail", Tag::Byte(0)),
+        ("has_twinkle", Tag::Int(1)),
+        ("unrecognized", Tag::Byte(1)),
+    ] {
+        let mut malformed = explosion.clone();
+        let Tag::Compound(fields) = &mut malformed else {
+            unreachable!()
+        };
+        fields.insert(key.into(), value);
+        let item = firework_star(1, malformed);
+        assert!(stage::portable_stack(&item).is_err(), "{item:?}");
+    }
+}
+
+fn banner_layer(pattern: &str, color: &str) -> Tag {
+    Tag::compound([("pattern", text(pattern)), ("color", text(color))])
+}
+
+fn patterned_banner_layers() -> Vec<Tag> {
+    vec![
+        banner_layer("minecraft:stripe_middle", "white"),
+        banner_layer("minecraft:guster", "red"),
+        banner_layer("minecraft:stripe_middle", "blue"),
+    ]
+}
+
+fn patterned_shield(count: i32, damage: i32) -> Tag {
+    Tag::compound([
+        ("id", text("minecraft:shield")),
+        ("count", Tag::Int(count)),
+        (
+            "components",
+            Tag::compound([
+                ("minecraft:damage", Tag::Int(damage)),
+                ("minecraft:base_color", text("blue")),
+                (
+                    "minecraft:banner_patterns",
+                    Tag::List(patterned_banner_layers()),
+                ),
+            ]),
+        ),
+    ])
+}
+
+#[test]
+fn shield_retains_exact_base_layers_and_wear() {
+    for damage in [0, 37, 335] {
+        let shield = patterned_shield(1, damage);
+        assert_eq!(stage::portable_stack(&shield), Ok(shield));
+    }
+    let plain = plain_stack("minecraft:shield", 1);
+    assert_eq!(stage::portable_stack(&plain), Ok(plain));
+    let base_only = Tag::compound([
+        ("id", text("minecraft:shield")),
+        ("count", Tag::Int(1)),
+        (
+            "components",
+            Tag::compound([("minecraft:base_color", text("light_gray"))]),
+        ),
+    ]);
+    assert_eq!(stage::portable_stack(&base_only), Ok(base_only));
+}
+
+#[test]
+fn shield_refuses_missing_or_invalid_decoration_and_unsupported_patches() {
+    for bad in [
+        patterned_shield(2, 37),
+        patterned_shield(1, 336),
+        patterned_shield(1, -1),
+    ] {
+        assert!(stage::portable_stack(&bad).is_err(), "{bad:?}");
+    }
+    for (key, value) in [
+        ("minecraft:base_color", None),
+        ("minecraft:base_color", Some(text("minecraft:blue"))),
+        ("minecraft:base_color", Some(Tag::Byte(11))),
+        ("minecraft:damage", Some(Tag::Short(37))),
+        (
+            "minecraft:banner_patterns",
+            Some(Tag::List(vec![banner_layer("custom:guster", "red")])),
+        ),
+        (
+            "minecraft:banner_patterns",
+            Some(Tag::List(vec![banner_layer("minecraft:guster", "red"); 7])),
+        ),
+        ("minecraft:max_damage", Some(Tag::Int(337))),
+        (
+            "minecraft:custom_data",
+            Some(Tag::compound([("extra", Tag::Int(1))])),
+        ),
+    ] {
+        let mut bad = patterned_shield(1, 37);
+        let Tag::Compound(fields) = &mut bad else {
+            unreachable!()
+        };
+        let Some(Tag::Compound(patch)) = fields.get_mut(&"components".into()) else {
+            unreachable!()
+        };
+        if let Some(value) = value {
+            patch.insert(key.into(), value);
+        } else {
+            patch.remove(&key.into());
+        }
+        assert!(stage::portable_stack(&bad).is_err(), "{bad:?}");
+    }
+}
+
+fn patterned_banner(id: &str, count: i32, layers: Tag) -> Tag {
+    Tag::compound([
+        ("id", text(id)),
+        ("count", Tag::Int(count)),
+        (
+            "components",
+            Tag::compound([("minecraft:banner_patterns", layers)]),
+        ),
+    ])
+}
+
+#[test]
+fn ordinary_banner_keeps_order_and_repeated_patterns() {
+    for (count, layers) in [
+        (1, patterned_banner_layers()),
+        (
+            16,
+            patterned_banner_layers()
+                .into_iter()
+                .cycle()
+                .take(6)
+                .collect(),
+        ),
+    ] {
+        let item = patterned_banner("minecraft:blue_banner", count, Tag::List(layers));
+        assert_eq!(stage::portable_stack(&item), Ok(item));
+    }
+    let plain = plain_stack("minecraft:light_gray_banner", 16);
+    assert_eq!(stage::portable_stack(&plain), Ok(plain));
+}
+
+#[test]
+fn refuses_banners_outside_the_verified_loom_profile() {
+    let first = || banner_layer("minecraft:stripe_middle", "white");
+    for (id, count) in [
+        ("minecraft:blue_banner", 0),
+        ("minecraft:blue_banner", 17),
+        ("minecraft:banner", 1),
+        ("example:blue_banner", 1),
+        ("minecraft:shield", 1),
+        ("minecraft:paper", 1),
+    ] {
+        let item = patterned_banner(id, count, Tag::List(vec![first()]));
+        assert!(stage::portable_stack(&item).is_err(), "{item:?}");
+    }
+    for bad in [
+        Tag::Int(1),
+        Tag::List(vec![]),
+        Tag::List(vec![first(); 7]),
+        Tag::List(vec![banner_layer("packs:stripe_middle", "white")]),
+        Tag::List(vec![banner_layer("minecraft:not_a_pattern", "white")]),
+        Tag::List(vec![banner_layer("stripe_middle", "white")]),
+        Tag::List(vec![banner_layer("minecraft:stripe_middle", "silver")]),
+        Tag::List(vec![Tag::compound([("pattern", text("minecraft:base"))])]),
+        Tag::List(vec![Tag::compound([
+            (
+                "pattern",
+                Tag::compound([
+                    ("asset_id", text("minecraft:base")),
+                    ("translation_key", text("block.minecraft.banner.base")),
+                ]),
+            ),
+            ("color", text("white")),
+        ])]),
+        Tag::List(vec![Tag::compound([
+            ("pattern", text("minecraft:base")),
+            ("color", text("white")),
+            ("extra", Tag::Byte(0)),
+        ])]),
+    ] {
+        let item = patterned_banner("minecraft:blue_banner", 1, bad);
+        assert!(stage::portable_stack(&item).is_err(), "{item:?}");
+    }
+    let mut special = patterned_banner("minecraft:white_banner", 1, Tag::List(vec![first()]));
+    let Tag::Compound(fields) = &mut special else {
+        unreachable!()
+    };
+    let Some(Tag::Compound(patch)) = fields.get_mut(&"components".into()) else {
+        unreachable!()
+    };
+    patch.insert(
+        "minecraft:item_name".into(),
+        text(r#"{"translate":"block.minecraft.ominous_banner"}"#),
+    );
+    assert!(stage::portable_stack(&special).is_err());
+}
+
+fn signed_book_fixture(java: bool, wrapped: bool, count: i32) -> Tag {
+    let wrap = |tag| {
+        if wrapped {
+            Tag::compound([("raw", tag)])
+        } else {
+            tag
+        }
+    };
+    let pages = ["Route \"A\"\n南 → north", "Counted 16 — finished."]
+        .into_iter()
+        .map(|line| {
+            let page = if java {
+                text(&serde_json::to_string(line).unwrap())
+            } else {
+                text(line)
+            };
+            wrap(page)
+        })
+        .collect();
+    Tag::compound([
+        ("id", text("minecraft:written_book")),
+        ("count", Tag::Int(count)),
+        (
+            "components",
+            Tag::compound([(
+                "minecraft:written_book_content",
+                Tag::compound([
+                    ("title", wrap(text("Field Notes Δ"))),
+                    ("author", text("LootrFixture")),
+                    ("generation", Tag::Int(1)),
+                    ("resolved", Tag::Byte(1)),
+                    ("pages", Tag::List(pages)),
+                ]),
+            )]),
+        ),
+    ])
+}
+
+#[test]
+fn resolved_signed_book_retains_literal_pages_and_refuses_lossy_conversion() {
+    for wrapped in [false, true] {
+        for count in [1, 16] {
+            assert_eq!(
+                stage::portable_stack(&signed_book_fixture(true, wrapped, count)),
+                Ok(signed_book_fixture(false, wrapped, count))
+            );
+        }
+    }
+    assert!(stage::portable_stack(&signed_book_fixture(true, true, 17)).is_err());
+    assert!(stage::portable_stack(&plain_stack("minecraft:written_book", 1)).is_err());
+    for (key, value) in [
+        (
+            "title",
+            Tag::compound([("raw", text("title")), ("filtered", text("alternate"))]),
+        ),
+        ("title", text(&"a".repeat(33))),
+        ("author", text("custom author")),
+        ("resolved", Tag::Byte(0)),
+        ("generation", Tag::Int(4)),
+        ("discard_me", Tag::Byte(1)),
+        ("pages", Tag::List(vec![])),
+        ("pages", Tag::List(vec![text("\"x\""); 101])),
+        (
+            "pages",
+            Tag::List(vec![text(
+                &serde_json::to_string(&"x".repeat(1025)).unwrap(),
+            )]),
+        ),
+        (
+            "pages",
+            Tag::List(vec![text(r#"{"text":"notes","color":"red"}"#)]),
+        ),
+        ("pages", Tag::List(vec![text(r#"{"translate":"books.x"}"#)])),
+        (
+            "pages",
+            Tag::List(vec![Tag::compound([
+                ("raw", text("\"x\"")),
+                ("filtered", text("\"y\"")),
+            ])]),
+        ),
+    ] {
+        let mut item = signed_book_fixture(true, true, 1);
+        let Some(Tag::Compound(book)) = item
+            .get_mut("components")
+            .unwrap()
+            .get_mut("minecraft:written_book_content")
+        else {
+            unreachable!()
+        };
+        book.insert(key.into(), value);
+        assert!(stage::portable_stack(&item).is_err(), "{key}");
+    }
+}
+
+#[test]
+fn packed_shulker_keeps_sparse_slots_and_refuses_ambiguous_or_nested_items() {
+    let empty = plain_stack("minecraft:shulker_box", 1);
+    assert_eq!(stage::portable_stack(&empty), Ok(empty));
+    let source = packed_shulker(fixture_shulker_contents(), 1);
+    assert_eq!(stage::portable_stack(&source), Ok(source));
+    assert!(stage::portable_stack(&packed_shulker(fixture_shulker_contents(), 2)).is_err());
+    let cap = packed_shulker(
+        (0..27)
+            .map(|i| packed_slot(i, plain_stack("minecraft:emerald", 64)))
+            .collect(),
+        1,
+    );
+    assert_eq!(stage::portable_stack(&cap), Ok(cap));
+    let box_in_box = packed_shulker(fixture_shulker_contents(), 1);
+    for (slot, item) in [
+        (-1, plain_stack("minecraft:apple", 1)),
+        (27, plain_stack("minecraft:apple", 1)),
+        (1, plain_stack("minecraft:ender_pearl", 17)),
+        (1, plain_stack("minecraft:diamond_pickaxe", 2)),
+        (1, plain_stack("minecraft:apple", 0)),
+        (1, plain_stack("minecraft:chain", 1)),
+        (1, plain_stack("other:emerald", 1)),
+        (1, plain_stack("minecraft:shulker_box", 1)),
+        (1, box_in_box),
+        (1, bound_compass("minecraft:overworld", [0, 63, 0], None)),
+    ] {
+        assert!(stage::portable_stack(&packed_shulker(vec![packed_slot(slot, item)], 1)).is_err());
+    }
+    let mut duplicate = fixture_shulker_contents();
+    duplicate.push(packed_slot(8, plain_stack("minecraft:emerald", 1)));
+    assert!(stage::portable_stack(&packed_shulker(duplicate, 1)).is_err());
+    let malformed = Tag::compound([
+        ("slot", Tag::Byte(8)),
+        ("item", plain_stack("minecraft:emerald", 1)),
+    ]);
+    assert!(stage::portable_stack(&packed_shulker(vec![malformed], 1)).is_err());
+}
+
+#[test]
+fn lodestone_compass_keeps_only_one_canonical_tracked_vanilla_target() {
+    for dim in [
+        "minecraft:overworld",
+        "minecraft:the_nether",
+        "minecraft:the_end",
+    ] {
+        for tracked in [None, Some(Tag::Byte(1))] {
+            let item = bound_compass(dim, [-273, 82, 291], tracked);
+            assert_eq!(stage::portable_stack(&item), Ok(item));
+        }
+    }
+    assert!(stage::portable_stack(&bound_compass("custom:moon", [0, 80, 0], None)).is_err());
+    for bad_flag in [Tag::Byte(0), Tag::Byte(2), Tag::Int(1)] {
+        assert!(
+            stage::portable_stack(&bound_compass(
+                "minecraft:overworld",
+                [0, 80, 0],
+                Some(bad_flag)
+            ))
+            .is_err()
+        );
+    }
+    let target = |pos| Tag::compound([("dimension", text("minecraft:overworld")), ("pos", pos)]);
+    for invalid in [
+        Tag::Compound(Compound::new()),
+        Tag::compound([("target", text("minecraft:overworld"))]),
+        Tag::compound([("target", target(Tag::IntArray(vec![1, 2])))]),
+        Tag::compound([("target", target(Tag::List(vec![Tag::Int(1); 3])))]),
+        Tag::compound([("target", target(Tag::IntArray(vec![1, 2, 3, 4])))]),
+        Tag::compound([
+            ("target", target(Tag::IntArray(vec![1, 2, 3]))),
+            ("extra", Tag::Byte(1)),
+        ]),
+    ] {
+        assert!(stage::portable_stack(&compass_with_tracker(invalid, 1)).is_err());
+    }
+    let valid = Tag::compound([("target", target(Tag::IntArray(vec![1, 2, 3])))]);
+    assert!(stage::portable_stack(&compass_with_tracker(valid.clone(), 2)).is_err());
+    let mut extra = compass_with_tracker(valid, 1);
+    let Some(Tag::Compound(patch)) = extra.get_mut("components") else {
+        unreachable!()
+    };
+    patch.insert(
+        "minecraft:custom_data".into(),
+        Tag::Compound(Compound::new()),
+    );
+    assert!(stage::portable_stack(&extra).is_err());
+}
 #[test]
 fn fortress_loot_keeps_vanilla_counts_and_refuses_unverified_gear_components() {
     for &(id, max) in FORTRESS_SAMPLE {
@@ -3862,6 +4742,70 @@ fn shipwreck_supply_preserves_stacks_and_only_vanilla_single_effect_stew() {
     assert!(stage::portable_stack(&plain_stack("minecraft:suspicious_stew", 1)).is_err());
 }
 
+const THROWABLE_FIXTURE: &[(&str, &str)] = &[
+    ("minecraft:splash_potion", "minecraft:long_weakness"),
+    ("minecraft:lingering_potion", "minecraft:slow_falling"),
+];
+
+const BREW_FIXTURE: &[(&str, i32, &str)] = &[
+    ("minecraft:potion", 1, "minecraft:long_water_breathing"),
+    ("minecraft:tipped_arrow", 3, "minecraft:long_weakness"),
+];
+
+#[test]
+fn each_potion_form_preserves_named_references_and_its_stack_limit() {
+    for (item, cap) in [
+        ("minecraft:potion", 1),
+        ("minecraft:splash_potion", 1),
+        ("minecraft:lingering_potion", 1),
+        ("minecraft:tipped_arrow", 64),
+    ] {
+        for name in stage::VANILLA_POTIONS {
+            let potion = format!("minecraft:{name}");
+            let sample = standard_potion_stack(item, cap, &potion);
+            assert_eq!(stage::portable_stack(&sample), Ok(sample));
+        }
+        for (count, potion) in [
+            (cap + 1, "minecraft:long_weakness"),
+            (0, "minecraft:long_weakness"),
+            (1, "pack:slow_falling"),
+            (1, "slow_falling"),
+            (1, "minecraft:unknown"),
+        ] {
+            assert!(stage::portable_stack(&standard_potion_stack(item, count, potion)).is_err());
+        }
+        assert!(stage::portable_stack(&plain_stack(item, 1)).is_err());
+        for (field, value) in [
+            ("custom_color", Tag::Int(44)),
+            ("custom_name", text("custom")),
+            (
+                "custom_effects",
+                Tag::List(vec![Tag::compound([("id", text("minecraft:slowness"))])]),
+            ),
+        ] {
+            let mut unsafe_stack = standard_potion_stack(item, 1, "minecraft:slow_falling");
+            let Some(Tag::Compound(contents)) = unsafe_stack
+                .get_mut("components")
+                .unwrap()
+                .get_mut("minecraft:potion_contents")
+            else {
+                unreachable!()
+            };
+            contents.insert(field.into(), value);
+            assert!(stage::portable_stack(&unsafe_stack).is_err());
+        }
+        let mut unsafe_stack = standard_potion_stack(item, 1, "minecraft:slow_falling");
+        let Some(Tag::Compound(patch)) = unsafe_stack.get_mut("components") else {
+            unreachable!()
+        };
+        patch.insert(
+            "minecraft:potion_duration_scale".into(),
+            Tag::Float(2.0f32.to_bits()),
+        );
+        assert!(stage::portable_stack(&unsafe_stack).is_err());
+    }
+}
+
 fn water_breathing_potion(count: i32) -> Tag {
     standard_potion_stack("minecraft:potion", count, "minecraft:water_breathing")
 }
@@ -3887,7 +4831,7 @@ fn buried_treasure_potion_accepts_only_the_verified_vanilla_contents() {
     assert!(stage::portable_stack(&water_breathing_potion(2)).is_err());
     assert!(stage::portable_stack(&plain_stack("minecraft:potion", 1)).is_err());
     for (field, value) in [
-        ("potion", text("minecraft:long_water_breathing")),
+        ("potion", text("minecraft:water_breathing_long")),
         ("potion", text("fixture:water_breathing")),
         ("custom_color", Tag::Int(0x123456)),
         (
@@ -4110,7 +5054,7 @@ fn outpost_items_keep_vanilla_horn_instruments_and_refuse_unsafe_patches() {
             "components",
             Tag::compound([(
                 "minecraft:charged_projectiles",
-                Tag::List(vec![plain_stack("minecraft:arrow", 1)]),
+                Tag::List(vec![plain_stack("minecraft:tipped_arrow", 1)]),
             )]),
         ),
     ]);
@@ -4320,6 +5264,82 @@ fn pinned_offline_datafix_checks_portable_item_shapes() {
         );
     }
     samples.insert(
+        "loaded_multishot_volley".into(),
+        with_projectiles(
+            bastion_crossbow_pair("minecraft:multishot", 1, 173, true).0,
+            multishot_projectiles(),
+        ),
+    );
+    let loaded = bastion_crossbow_pair("minecraft:piercing", 4, 173, true).0;
+    for (label, arrow) in [
+        (
+            "loaded_arrow_explicit_count",
+            plain_stack("minecraft:arrow", 1),
+        ),
+        (
+            "loaded_arrow_implicit_count",
+            Tag::compound([("id", text("minecraft:arrow"))]),
+        ),
+    ] {
+        samples.insert(
+            label.into(),
+            with_projectiles(loaded.clone(), Tag::List(vec![arrow])),
+        );
+    }
+    for (label, dimension, tracked) in [
+        ("bound_compass_default", "minecraft:overworld", None),
+        (
+            "bound_compass_explicit",
+            "minecraft:the_nether",
+            Some(Tag::Byte(1)),
+        ),
+    ] {
+        samples.insert(
+            label.into(),
+            bound_compass(dimension, [-273, 82, 291], tracked),
+        );
+    }
+    for dye in DYED_SHULKER_COLORS {
+        let id = format!("minecraft:{dye}_shulker_box");
+        samples.insert(
+            format!("packed_shulker_{dye}").as_str().into(),
+            packed_shulker_item(&id, fixture_shulker_contents(), 1),
+        );
+    }
+    samples.insert(
+        "packed_shulker_box".into(),
+        packed_shulker(fixture_shulker_contents(), 1),
+    );
+    samples.insert(
+        "signed_book_raw_wrapper".into(),
+        signed_book_fixture(true, true, 1),
+    );
+    samples.insert(
+        "signed_book_shorthand".into(),
+        signed_book_fixture(true, false, 16),
+    );
+    samples.insert(
+        "firework_rocket".into(),
+        rocket_stack(2, Tag::Byte(2), Some(rocket_explosions())),
+    );
+    for dye in [false, true] {
+        for enchant in [false, true] {
+            samples.insert(
+                format!("dyed_leather_{dye}_{enchant}").as_str().into(),
+                dyed_chestplate(true, dye, enchant),
+            );
+        }
+    }
+    samples.insert("patterned_shield".into(), patterned_shield(1, 37));
+    samples.insert(
+        "patterned_banner".into(),
+        patterned_banner(
+            "minecraft:blue_banner",
+            1,
+            Tag::List(patterned_banner_layers()),
+        ),
+    );
+    samples.insert(
         "plain_filled_map".into(),
         stage::portable_stack(&plain_map(17)).unwrap(),
     );
@@ -4328,6 +5348,27 @@ fn pinned_offline_datafix_checks_portable_item_shapes() {
     };
     old_treasure.remove(&"Slot".into());
     samples.insert("red_x_buried_treasure".into(), Tag::Compound(old_treasure));
+    for (item, _) in THROWABLE_FIXTURE {
+        for name in stage::VANILLA_POTIONS {
+            samples.insert(
+                format!("{item}/{name}").as_str().into(),
+                standard_potion_stack(item, 1, &format!("minecraft:{name}")),
+            );
+        }
+    }
+    for (item, _, _) in BREW_FIXTURE {
+        let cap = if *item == "minecraft:tipped_arrow" {
+            64
+        } else {
+            1
+        };
+        for name in stage::VANILLA_POTIONS {
+            samples.insert(
+                format!("{item}/{name}").as_str().into(),
+                standard_potion_stack(item, cap, &format!("minecraft:{name}")),
+            );
+        }
+    }
     samples.insert("buried_treasure_potion".into(), water_breathing_potion(1));
     for offset in [1, 2, 10, 11] {
         samples.insert(
@@ -4859,6 +5900,11 @@ fn upstream_java_gametest_then_lootr_overlay() {
     let neighbor = [pos[0] + dx, pos[1], pos[2]];
     let dimension = std::env::var("LOOTR_FIXTURE_DIMENSION").unwrap();
     let dimension = dimension.as_str();
+    let lodestone = (std::env::var("LOOTR_FIXTURE_LODESTONE_COMPASS").as_deref() == Ok("yes"))
+        .then(|| {
+            let [x, y, z] = pos;
+            [x + if x.rem_euclid(16) > 10 { -5 } else { 5 }, y, z]
+        });
     let expected_region = match dimension {
         "minecraft:overworld" => "region",
         "minecraft:the_nether" => "DIM-1/region",
@@ -5282,6 +6328,10 @@ fn upstream_java_gametest_then_lootr_overlay() {
     let patched = read(&output);
     let state_before = block_state::at(&original, pos).unwrap();
     let state_after = block_state::at(&patched, pos).unwrap();
+    if let Some(target) = lodestone {
+        let stone = block_state::at(&patched, target).unwrap();
+        assert_eq!(string(stone, "id").unwrap(), "minecraft:lodestone");
+    }
     assert_eq!(string(state_after, "id").unwrap(), kind);
     let properties = state_after.get("properties").unwrap();
     assert_eq!(string(properties, "facing").unwrap(), facing);
@@ -5363,10 +6413,108 @@ fn upstream_java_gametest_then_lootr_overlay() {
         panic!("missing second claim");
     };
     let with_seek_horn = table == "minecraft:chests/pillager_outpost";
+    let with_packed_shulker = std::env::var("LOOTR_FIXTURE_PACKED_SHULKER").as_deref() == Ok("yes");
+    let with_dyed_shulker = std::env::var("LOOTR_FIXTURE_DYED_SHULKER").as_deref() == Ok("yes");
+    let with_throwable_potions =
+        std::env::var("LOOTR_FIXTURE_THROWABLE_POTIONS").as_deref() == Ok("yes");
+    let with_dyed_leather = std::env::var("LOOTR_FIXTURE_DYED_LEATHER").as_deref() == Ok("yes");
+    let with_signed_book = std::env::var("LOOTR_FIXTURE_SIGNED_BOOK").as_deref() == Ok("yes");
+    let with_patterned_banner =
+        std::env::var("LOOTR_FIXTURE_PATTERNED_BANNER").as_deref() == Ok("yes");
+    let with_firework_star = std::env::var("LOOTR_FIXTURE_FIREWORK_STAR").as_deref() == Ok("yes");
+    let with_firework_rocket =
+        std::env::var("LOOTR_FIXTURE_FIREWORK_ROCKET").as_deref() == Ok("yes");
+    let with_patterned_shield =
+        std::env::var("LOOTR_FIXTURE_PATTERNED_SHIELD").as_deref() == Ok("yes");
+    let with_drink_and_arrows =
+        std::env::var("LOOTR_FIXTURE_DRINK_AND_ARROWS").as_deref() == Ok("yes");
     assert_eq!(
         items.len(),
-        3 + extra_stacks.len() + usize::from(with_map) + usize::from(with_seek_horn)
+        3 + extra_stacks.len()
+            + usize::from(with_map)
+            + usize::from(with_seek_horn)
+            + usize::from(with_packed_shulker)
+            + usize::from(with_dyed_shulker)
+            + 2 * usize::from(with_throwable_potions)
+            + 2 * usize::from(with_drink_and_arrows)
+            + usize::from(with_dyed_leather)
+            + usize::from(with_signed_book)
+            + usize::from(with_patterned_banner)
+            + usize::from(with_firework_rocket)
+            + usize::from(with_firework_star)
+            + usize::from(with_patterned_shield)
     );
+    if with_patterned_shield {
+        assert_eq!(items.get(&"21".into()), Some(&patterned_shield(1, 37)));
+    }
+    if with_firework_star {
+        assert_eq!(
+            items.get(&"5".into()),
+            Some(&firework_star(2, fixture_firework_star_explosion()))
+        );
+    }
+    if with_firework_rocket {
+        assert_eq!(
+            items.get(&"22".into()),
+            Some(&rocket_stack(2, Tag::Byte(2), Some(rocket_explosions())))
+        );
+    }
+    if with_patterned_banner {
+        assert_eq!(
+            items.get(&"23".into()),
+            Some(&patterned_banner(
+                "minecraft:blue_banner",
+                1,
+                Tag::List(patterned_banner_layers())
+            ))
+        );
+    }
+    if with_signed_book {
+        assert_eq!(
+            items.get(&"24".into()),
+            Some(&signed_book_fixture(false, true, 1))
+        );
+    }
+    if with_drink_and_arrows {
+        for (slot, (item, count, potion)) in ["17", "18"].into_iter().zip(BREW_FIXTURE) {
+            assert_eq!(
+                items.get(&slot.into()),
+                Some(&standard_potion_stack(item, *count, potion))
+            );
+        }
+    }
+    if with_throwable_potions {
+        for (slot, (item, potion)) in ["17", "18"].into_iter().zip(THROWABLE_FIXTURE) {
+            assert_eq!(
+                items.get(&slot.into()),
+                Some(&standard_potion_stack(item, 1, potion))
+            );
+        }
+    }
+    if with_dyed_leather {
+        assert_eq!(
+            items.get(&"19".into()),
+            Some(&dyed_chestplate(false, true, true))
+        );
+    }
+    if with_dyed_shulker {
+        assert_eq!(
+            items.get(&"20".into()),
+            Some(&packed_shulker_item(
+                "minecraft:light_blue_shulker_box",
+                fixture_shulker_contents(),
+                1
+            )),
+            "the migrated dyed item must retain its vanilla item ID and exact contents"
+        );
+    }
+    if with_packed_shulker {
+        assert_eq!(
+            items.get(&"25".into()),
+            Some(&packed_shulker(fixture_shulker_contents(), 1)),
+            "the migrated private item must retain exact vanilla box slots and counts"
+        );
+    }
     if with_map {
         let map = items.get(&"26".into()).expect("stocked map slot");
         let id = int(map.get("components").unwrap(), "minecraft:map_id").unwrap();
@@ -5416,7 +6564,11 @@ fn upstream_java_gametest_then_lootr_overlay() {
     for (offset, &(id, count)) in extra_stacks.iter().enumerate() {
         let slot = (10 + offset).to_string();
         let stack = items.get(&slot.as_str().into()).unwrap();
-        if id == "minecraft:iron_pickaxe" {
+        if id == "minecraft:compass"
+            && let Some(target) = lodestone
+        {
+            assert_eq!(stack, &bound_compass(dimension, target, None));
+        } else if id == "minecraft:iron_pickaxe" {
             let mut without_name = stack.clone();
             let Some(Tag::Compound(components)) = without_name.get_mut("components") else {
                 panic!("missing iron pickaxe components");
@@ -5488,10 +6640,17 @@ fn upstream_java_gametest_then_lootr_overlay() {
             patch.insert("minecraft:damage".into(), Tag::Int(damage));
             assert_eq!(stack, &expected, "saved trial corridor tool at slot {slot}");
         } else if table == "minecraft:chests/bastion_other" && id == "minecraft:crossbow" {
-            assert_eq!(
-                stack,
-                &bastion_crossbow_pair("minecraft:piercing", 4, 173, true).1
-            );
+            let mut expected = bastion_crossbow_pair("minecraft:piercing", 4, 173, true).1;
+            if std::env::var("LOOTR_FIXTURE_MULTISHOT_CROSSBOW").as_deref() == Ok("yes") {
+                expected = with_projectiles(
+                    bastion_crossbow_pair("minecraft:multishot", 1, 173, true).1,
+                    multishot_projectiles(),
+                );
+            } else if std::env::var("LOOTR_FIXTURE_LOADED_CROSSBOW").as_deref() == Ok("yes") {
+                expected =
+                    with_projectiles(expected, Tag::List(vec![plain_stack("minecraft:arrow", 1)]));
+            }
+            assert_eq!(stack, &expected);
         } else if table == "minecraft:chests/bastion_other" && id == "minecraft:chain" {
             assert_eq!(stack, &plain_stack("minecraft:iron_chain", count));
         } else if table == "minecraft:chests/ruined_portal"

@@ -54,3 +54,15 @@ remote broadcast path on the pinned host. The vanilla positional sound
 command is issued on the authority's level tick, outside a guest's turn,
 so it can target nearby remote players and the integrated local player
 through the game's normal positional playback path.
+
+## Replay the barrel sound checks on Linux
+
+Follow the [headless runner setup](QA-LINUX.md), then add
+`--sound-probe /path/to/pinned/horizon/source`. This uses the exact host
+revision's capture tool on loopback and saves packets in the disposable
+profiles. It tests the converted barrel's opening and closing edges on
+both clients, ordinary barrel cues, silence after a same-position holder
+replacement, and no playback from saved occupancy on restart. Pass both
+the candidate and v0.4.4 Wasm baseline to repeat on an upgraded world.
+This is a barrel packet receipt, not a physical audio or GUI test and not
+a replacement for the four-family fixture above.

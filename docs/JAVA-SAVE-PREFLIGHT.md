@@ -95,7 +95,8 @@ Staging accepts supported plain items from the 1.21.1 `simple_dungeon`,
 `abandoned_mineshaft`, `desert_pyramid`, `buried_treasure`,
 `shipwreck_supply`, `shipwreck_map`, `underwater_ruin_big`, `underwater_ruin_small`,
 `village/village_weaponsmith`, `pillager_outpost`, `nether_bridge`,
-`stronghold_library`, `stronghold_corridor`, `trial_chambers/corridor`, and the
+`stronghold_library`, `stronghold_corridor`, `trial_chambers/entrance`,
+`trial_chambers/corridor`, and the
 checked `ancient_city`, `end_city_treasure`, `ruined_portal`, and `bastion_other`
 subsets, the standard Water Breathing potion from
 buried treasure, single-effect shipwreck stew, standard enchanted books, plain emeralds
@@ -670,6 +671,42 @@ Compare health with the unshielded control and check the shield took normal
 vanilla wear while the base dye and layers remained unchanged. Restart again
 and confirm that only one shield exists in the owner's inventory, neither
 claim refills, and the adjacent vanilla chest still holds two iron ingots.
+
+#### Check ordinary Trial Chambers entrance loot
+
+Use the pinned Java Lootr fixture inputs and export to a new directory.
+Java Lootr writes one trial key, five sticks, one undamaged wooden axe, eight
+honeycomb and ten arrows in the stocked owner's claim. The second owner has
+an exhausted claim. The three added item types are supported only as plain
+stacks. This does not migrate trial spawners, vaults or their unlock state.
+
+```sh
+HORIZON_RESOURCES=/path/to/prepared/26.3 \
+  python tools/check_pinned_upgrade.py /path/to/pinned/horizon/source \
+    --java-fixture-inputs /path/to/checked/java/artifacts \
+    --fixture-table trial_chambers/entrance --fixture-container barrel \
+    --export-fixture /path/to/new/trial-entrance-export
+```
+
+Use [the pinned Linux runtime and package inputs](QA-LINUX.md) to check the
+export in a disposable copy with two headless clients. For a Wasm package:
+
+```sh
+python tools/check_linux_trial_entrance_migration.py \
+  --fixture /path/to/trial-entrance-export \
+  --runtime-dir /path/to/pinned-horizon-runtimes \
+  --resources /path/to/prepared/26.3 \
+  --rust-lib "$(rustc +1.99.1 --print target-libdir)" \
+  --candidate /path/to/lootr-wasm.hmod
+```
+
+For a native-source package use `--native-sdk-dir` instead of
+`--runtime-dir` and pass the native archive. The runner checks exact item
+totals for each player after withdrawing and after reopening both spent
+claims following a full host restart. It also checks the signed seed, two
+iron ingots in the ordinary chest, and absence of loose items. This tests a
+Java-generated save upgrade and offline multiplayer isolation, not Windows,
+authenticated LAN, or Trial Chambers world generation in Horizon.
 
 #### Check a vanilla ominous bottle
 

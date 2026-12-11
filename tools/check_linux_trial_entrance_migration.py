@@ -1,0 +1,185 @@
+"""Load an exported upstream-Java Trial Chambers entrance fixture on Linux."""
+import argparse
+from collections import Counter
+import json
+from pathlib import Path
+import re
+import shutil
+import tempfile
+import time
+
+import check_linux_gameplay as game
+from java_save_fixture import OFFLINE_NAMES, offline_uuid
+
+TABLE = "minecraft:chests/trial_chambers/entrance"
+DEPLETED, STOCKED = OFFLINE_NAMES
+EXPECTED = Counter({
+    "minecraft:diamond_pickaxe": 1, "minecraft:bucket": 16, "minecraft:enchanted_book": 1,
+    "minecraft:trial_key": 1, "minecraft:stick": 5, "minecraft:wooden_axe": 1,
+    "minecraft:honeycomb": 8, "minecraft:arrow": 10,
+})
+
+
+def all_stacks(snbt):
+    """Read only fixture inventories, where the host prints count before id."""
+    stacks = re.findall(r'\bcount: (\d+), (?:Slot: \d+b, )?id: "([a-z0-9_./:-]+)"', snbt)
+    game.require(len(stacks) == len(re.findall(r'\bid: "', snbt)), f"Unreadable stack in: {snbt}")
+    counts = Counter()
+    for amount, item in stacks:
+        game.require(int(amount) > 0, f"Invalid stack in: {snbt}")
+        counts[item] += int(amount)
+    return counts
+
+
+def read_fixture(folder):
+    manifest = json.loads((folder / "fixture.json").read_text())
+    game.require(manifest.get("disposable_fixture") is True
+                 and manifest.get("horizon_revision") == game.REV
+                 and manifest.get("source") == "Minecraft Java 1.21.1 with Lootr Fabric 1.11.38.127"
+                 and manifest.get("lootr_kind") == "barrel"
+                 and manifest.get("dimension") == "minecraft:overworld"
+                 and manifest.get("loot_table") == TABLE
+                 and manifest.get("offline_names") == list(OFFLINE_NAMES)
+                 and manifest.get("owners") == {"depleted": str(offline_uuid(DEPLETED)),
+                                                "pickaxe": str(offline_uuid(STOCKED))},
+                 "Pass the unedited disposable Trial Chambers entrance fixture export")
+    for key in ("lootr_container", "vanilla_chest"):
+        pos = manifest.get(key)
+        game.require(isinstance(pos, list) and len(pos) == 3 and all(type(x) is int for x in pos),
+                     f"Invalid generated holder position: {key}")
+    return manifest
+
+
+def fingerprint(folder):
+    paths = sorted(folder.rglob("*"))
+    game.require(not any(path.is_symlink() for path in paths), "Fixture export contains a link")
+    return {str(path.relative_to(folder)): game.digest(path) for path in paths if path.is_file()}
+
+
+def coords(pos):
+    return " ".join(map(str, pos))
+
+
+def load_holders(server, manifest):
+    for key in ("lootr_container", "vanilla_chest"):
+        x, _, z = pos = manifest[key]
+        game.console(server, f"forceload add {x} {z}")
+        game.wait(lambda: "Test passed" in game.console(server, f"execute if loaded {coords(pos)}"),
+                  f"upgraded {key} chunk loads", 45)
+
+
+def check_state(server, manifest, *, unopened):
+    site, vanilla = (coords(manifest[k]) for k in ("lootr_container", "vanilla_chest"))
+    for name in OFFLINE_NAMES:
+        key = f"lootr_player_{offline_uuid(name).hex}"
+        claim = game.console(server, f"data get block {site} {key}")
+        inventory = game.console(server, f"data get entity {name} Inventory")
+        game.require("entity data: [" in inventory, f"Cannot read inventory for {name}: {inventory}")
+        if name == STOCKED and unopened:
+            game.require(all_stacks(claim) == EXPECTED, f"Wrong migrated claim: {claim}")
+        else:
+            game.require(claim.endswith("block data: {}"), f"Claim is not exactly empty: {claim}")
+        expected = EXPECTED if name == STOCKED and not unopened else Counter()
+        game.require(all_stacks(inventory) == expected, f"Wrong inventory for {name}: {inventory}")
+    game.require(game.console(server, f"data get block {site} lootr_table_seed").endswith("-4000000000L"),
+                 "Migrated signed seed changed")
+    vanilla_items = game.console(server, f"data get block {vanilla} Items")
+    game.require(all_stacks(vanilla_items) == {"minecraft:iron_ingot": 2}
+                 and "Test passed" in game.console(server, f"execute if block {vanilla} minecraft:chest"),
+                 "The adjacent vanilla chest changed")
+    game.require("Test failed" in game.console(
+        server, f"execute positioned {site} if entity @e[type=minecraft:item,distance=..10]"),
+        "Unexpected loose items at the migrated holder")
+
+
+def withdraw_both(server, players, pos):
+    x, y, z = pos
+    site = coords(pos)
+    game.console(server, f"fill {x-2} {y-1} {z-2} {x+2} {y-1} {z+3} minecraft:stone")
+    game.console(server, f"fill {x-2} {y} {z+1} {x+2} {y+2} {z+3} minecraft:air")
+    for name in OFFLINE_NAMES:
+        client, _ = players[name]
+        game.console(server, f"gamemode creative {name}")
+        game.console(server, f"tp {name} {x+0.5} {y} {z+1.6} 180 40")
+
+        def arrives():
+            value = client.ask("state")
+            at = (value.get("player") or {}).get("position") or (0, 0, 0)
+            return value.get("screen") == "playing" and all(
+                abs(actual - expected) < .5 for actual, expected in zip(at, (x+.5, y, z+1.6)))
+
+        game.wait(arrives, f"{name} reaches the migrated fixture")
+        game.console(server, f"gamemode survival {name}")
+        game.wait(lambda: client.ask("state").get("gamemode") == "survival", f"{name} enters Survival")
+        game.wait(lambda: client.request(f"block {site}").get("block") == "lootr:lootr_barrel",
+                  f"{name} receives the migrated barrel")
+
+        def open_menu():
+            if client.ask("state").get("screen") == "container":
+                return True
+            result = client.request(f"interact {site}")
+            if result.get("screen") == "container":
+                return True
+            # Let the teleport settle on the server before another interaction.
+            time.sleep(0.6)
+            return False
+
+        game.wait(open_menu, f"{name} opens their migrated private claim")
+        game.withdraw(players[name])
+        client.ask("close")
+        # Move out of the ray used by the other player.
+        game.console(server, f"tp {name} {x-1.5} {y} {z+2.5}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("candidate", "fixture", "resources", "rust-lib"):
+        parser.add_argument("--" + name, type=Path, required=True)
+    loader = parser.add_mutually_exclusive_group(required=True)
+    loader.add_argument("--runtime-dir", type=Path)
+    loader.add_argument("--native-sdk-dir", type=Path)
+    parser.add_argument("--output-dir", type=Path, default=Path(tempfile.gettempdir()))
+    args = parser.parse_args()
+    for key, path in vars(args).items():
+        if path is not None:
+            setattr(args, key, path.resolve(strict=True))
+    manifest = read_fixture(args.fixture)
+    original = args.fixture / "test-world"
+    before = fingerprint(original)
+    game.require("level.dat" in before, "The generated export has no level.dat")
+    root = Path(tempfile.mkdtemp(prefix="lootr-trial-entrance-", dir=args.output_dir))
+    print(f"Disposable output: {root}", flush=True)
+    args.baseline = None
+    packages = game.prepare_package_inputs(args, root)
+    game.PLAYERS = OFFLINE_NAMES
+    world = root / "world"
+    port = game.initialize_world(world)
+    # The exported Java test world can spawn players above an unsafe column.
+    with (world / "server/server.properties").open("a") as props:
+        props.write("gamemode=creative\nforce-gamemode=true\n")
+    shutil.copytree(original, world / "server/Fixture", dirs_exist_ok=True)
+    (world / "server/config/lootr-server.conf").write_text("convert_on_chunk_load=false\n")
+    with game.phase(args, world, port, "withdraw", args.candidate) as (server, players):
+        load_holders(server, manifest)
+        check_state(server, manifest, unopened=True)
+        withdraw_both(server, players, manifest["lootr_container"])
+        check_state(server, manifest, unopened=False)
+    with game.phase(args, world, port, "restart", args.candidate) as (server, players):
+        load_holders(server, manifest)
+        check_state(server, manifest, unopened=False)
+        withdraw_both(server, players, manifest["lootr_container"])
+        check_state(server, manifest, unopened=False)
+    game.require(fingerprint(original) == before, "The retained fixture input changed")
+    report = {"host": game.REV, "packages": packages, "players": 2, "fixture_source": manifest["source"],
+              "loot_table": TABLE, "stocked_owner_inventory": dict(EXPECTED), "restart": True,
+              "package_type": "native" if args.native_sdk_dir else "wasm"}
+    (root / "result.json").write_text(json.dumps(report, indent=2) + "\n")
+    for profile in ("server", *OFFLINE_NAMES):
+        cache = world / profile / ".horizon-cache"
+        if cache.is_dir():
+            shutil.rmtree(cache)
+    print("PASS exact migrated private inventories, ordinary chest and restart", flush=True)
+
+
+if __name__ == "__main__":
+    main()

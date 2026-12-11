@@ -72,3 +72,60 @@ conversion rules, SDK pins, or the gameplay archive is made by the probe.
 The Windows and Linux CI jobs check the standalone Rust probe. They do
 not run an installed world. The safe write window before a first shared
 fill remains unverified and is required for production structure policy.
+
+## Saved-chunk discovery for Java `custom-map`
+
+Upstream calls this command `custom-map` because it walks chunks in the
+selected **world dimension**, not because it creates a filled map item. It
+reads existing region-file entries first, then loads and converts those
+chunks with its own region ticket. [Java command and directory scan](https://github.com/LootrMinecraft/Lootr/blob/fef3d548482ce08ba43fa9acaeaac71bc842e9ed/common/src/main/java/noobanidus/mods/lootr/common/command/CommandLootr.java#L479-L485) · [Java conversion job](https://github.com/LootrMinecraft/Lootr/blob/fef3d548482ce08ba43fa9acaeaac71bc842e9ed/common/src/main/java/noobanidus/mods/lootr/common/command/CustomConvertJob.java#L105-L160)
+
+The pinned Horizon SDK can construct a handle for an unloaded coordinate.
+Its loaded-chunk and status reads describe the current streaming set, not
+a list of region-file entries. Loading a coordinate to find out whether it
+exists can itself generate new terrain. Keep discovery separate from
+conversion. This diagnostic never converts a block or rolls a table.
+
+1. In a separate disposable seed-42 Overworld, install this standalone probe,
+   enable game tests, and keep the origin fixture loaded. Put purple wool at
+   `30 150 30`. The console command `lootr-chunk-catalog <fixture>` refuses
+   without that marker. Clients may not use it even with operator permission.
+   Only the named `saved` and `virgin` fixture sites are accepted.
+2. Force-load block column `2057 2057` with the vanilla command. Put a pending
+   vanilla chest at `2057 150 2057` with the one-emerald table and signed seed
+   `-881L`. Remove the force-load and shut down the server. Verify the saved
+   region entry for chunk `128 128` exists and the entry for `160 160`
+   does not. Keep both clients away from these sites. After restart,
+   `lootr-chunk-catalog saved` and its `virgin` counterpart must agree:
+   neither is loaded or listed, neither has a loaded status or vanilla force
+   flag, and querying them produces no load receipt.
+3. Force-load each site separately using the vanilla command. The saved
+   fixture should report `new=false` and retain its pending table and seed
+   without an open. Loading the virgin coordinate should report `new=true`.
+   Remove the saved site's force-load, but leave the virgin site forced
+   through one server restart. After restart it should report `new=false`
+   and still be force-loaded. Remove that force-load too. This is a control,
+   not a proposal to take ownership of a player's persistent force list.
+4. Check the independent nearby private barrel through both restarts.
+   Its spent owner must not receive more loot, its stocked owner must be
+   able to take their own emerald once, and the ordinary barrel must still
+   contain its one diamond.
+
+An initial experiment registered a ticket controller from
+`Hooks::register` with `r.register_ticket_controller("catalog_fixture",
+false)`. The pinned Wasm host stopped the probe group during load with
+`Invalid("unknown ticket controller")` decoding the registrar response,
+before any command or ticket could run. The SDK surface lists the registrar
+call as Wasm-capable, but the [ticket decoder](https://gitlab.com/horizon-rust/horizon/-/blob/11cd4438f756aa5ed1fb90802dfde0cf7a9e38be/crates/horizon-mod-vocab/src/wire/wire_types.rs#L732-741)
+requires the returned slot to be present in the guest's installed
+controller table. A usable Wasm registration path needs that handle to
+resolve on the guest. Do not infer lack of a native transient ticket
+API from this failure. The committed probe uses no ticket controller
+or mutating SDK calls.
+
+For [#17](https://github.com/allenplay7/lootr-horizon/issues/17) and
+[#16](https://github.com/allenplay7/lootr-horizon/issues/16), a faithful
+`custom-map` also needs a saved-only disk catalog or an existence query
+that does not generate terrain, and the separate stocked-container
+transaction boundary still applies. Neither test fixture performs a
+conversion or supplies those missing production guarantees.

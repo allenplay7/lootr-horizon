@@ -93,9 +93,11 @@ team identities into individual accounts.
 
 Staging accepts supported plain items from the 1.21.1 `simple_dungeon`,
 `abandoned_mineshaft`, `desert_pyramid`, `buried_treasure`,
-`shipwreck_supply`, `underwater_ruin_big`, `underwater_ruin_small`,
+`shipwreck_supply`, `shipwreck_map`, `underwater_ruin_big`, `underwater_ruin_small`,
 `village/village_weaponsmith`, `pillager_outpost`, `nether_bridge`,
-`stronghold_library`, `stronghold_corridor`, and `trial_chambers/corridor` loot tables, the standard Water Breathing potion from
+`stronghold_library`, `stronghold_corridor`, `trial_chambers/corridor`, and the
+checked `ancient_city`, `end_city_treasure`, `ruined_portal`, and `bastion_other`
+subsets, the standard Water Breathing potion from
 buried treasure, single-effect shipwreck stew, standard enchanted books, plain emeralds
 and diamonds, and iron and diamond pickaxes with optional damage and vanilla
 enchantments. Item-specific stack limits must agree with the Java 1.21.1 and
@@ -112,21 +114,50 @@ enchantment IDs and levels against the two vanilla registries, and preserves
 hidden applied enchantments separately from a book's stored enchantments. It refuses fortune with silk touch and additional
 pickaxe components such as repair cost. The trial corridor stone tools keep in-range damage only. Its iron axe can also keep
 one compatible built-in loot enchantment, including whether its enchantment tooltip was hidden.
-The potion must contain exactly the verified vanilla Water Breathing
-effect, with a count of one. Other potion variants, colors, custom effects,
-and unsupported stack patches still refuse the entire export. The buried
-treasure sword and chestplate support only their plain versions, with the
-same literal-name handling as other supported stacks.
+The buried treasure fixture carries one vanilla Water Breathing potion.
+Drinkable, splash and lingering bottles and tipped arrows preserve the
+46 explicitly shared vanilla potion IDs. Unknown IDs, custom colors or
+effects and unsupported stack patches still refuse the entire export.
+The Ancient City subset adds plain amethyst shards, candles, Disc Fragment
+5, echo shards, leads, sculk, catalysts, sensors, soul torches, and the
+Silence and Ward templates. It preserves the standard Strong Regeneration
+potion with a count of one and no custom effects. The fixture also checks
+a real Swift Sneak III book and its hidden stored-enchantment tooltip.
+Diamond hoes and diamond leggings keep in-range damage, the compatible
+built-in loot enchantments for each item, and their applied-enchantment
+tooltip visibility. The two vanilla registries agree on the 1,561 and
+495 durability limits. Fortune with Silk Touch, multiple protection
+variants on leggings, unsupported enchantments or levels, repair cost,
+and arbitrary component patches are refused rather than stripped.
+Swift Sneak on leggings is outside the verified loot set, even though
+the separate Swift Sneak book is supported. Custom potion contents and
+a multi-potion stack still refuse the whole export.
+
+The End City subset preserves the built-in loot enchantments, their
+tooltip visibility and in-range wear on iron and diamond swords,
+pickaxes, shovels and all four armor pieces. The allowed levels and
+compatible item groups are shared by both vanilla registries. Mutually
+exclusive damage, protection, mining, and boot movement enchantments
+are refused rather than silently changed. Plain Spire smithing templates
+and horse armor keep their original IDs and counts. An existing trim on
+iron, diamond, or golden armor preserves its material and pattern when
+both are named vanilla IDs shared by Java 1.21.1 and the pinned Horizon
+26.3 host. Trim and enchantment tooltip visibility are preserved separately.
+Custom or inline trim definitions, later materials such as Resin, trims on
+other gear, and otherwise unsupported patches still block the whole copy.
+This does not apply a new trim or migrate a resource pack.
+
 Shipwreck stew must contain exactly one of the six vanilla supply-table
 effects with a duration the table can roll. Non-instant effects keep their
 20-tick steps, saturation keeps its original 7–10 ticks, and an omitted
 duration retains the vanilla 160-tick default where applicable. Unknown
 effects, extra effect fields, and stacks of stew still refuse the export.
-Undamaged, undyed leather armor may carry one compatible vanilla
-`on_random_loot` enchantment at a valid level. The exporter preserves the
-level and hidden-tooltip setting. It refuses multiple enchantments, dye,
-damage, trims, and unsupported component patches instead of discarding
-them. Undamaged fishing rods can likewise preserve one compatible vanilla
+Leather armor may carry ordinary wear, a 24-bit RGB dye and one compatible
+vanilla `on_random_loot` enchantment at a valid level. The exporter preserves
+the dye and enchantment tooltip settings independently. It refuses broken
+or stacked armor, malformed dyes, multiple enchantments, trims and
+unsupported patches instead of discarding them. Undamaged fishing rods
+can likewise preserve one compatible vanilla
 `on_random_loot` enchantment with its tooltip visibility. Unknown or
 multiple enchantments and other custom rod components are refused.
 
@@ -134,8 +165,14 @@ A goat horn may be plain or carry exactly one explicit built-in instrument
 reference. All eight vanilla 1.21.1 horn IDs are also present in 26.3.
 The tool preserves the reference instead of substituting the default
 Ponder. It refuses inline instruments, custom references, component
-removals, and other unsupported components. Crossbows must be plain
-and uncharged. Both items must have a count of one.
+removals, and other unsupported components. A crossbow may carry damage
+below 465 and one compatible built-in Bastion loot enchantment. Its level
+and tooltip visibility are preserved. The loaded variant accepts one
+plain arrow without Multishot, or the vanilla Survival Multishot volley of
+one plain arrow followed by two copies marked as not recoverable in
+Survival. The exporter refuses a different count or order, missing or
+unrecognized pickup markers, other ammunition, and other nested item
+patches. Horns and crossbows must have a count of one.
 
 Inert staging still refuses filled maps because it does not bind world data.
 The region overlay described below supports one map per stack. A plain
@@ -338,11 +375,10 @@ there. Preflight treats that file as empty, but refuses nonempty files with
 an incomplete header or invalid chunk records.
 
 The fixture writer does not resolve the proposed state or items in a live
-registry. Applying the full Java item data upgrades, handling unsupported
-containers or owner keys, verifying holder preservation on an actual
-Java-generated world beyond the narrow fixture below, and checking settings
-and timers in game are outstanding. [#4](https://github.com/allenplay7/lootr-horizon/issues/4)
-stays open until the full path and real game verification exist.
+registry. Full Java item upgrades, unsupported containers and owner keys,
+and verification outside the bounded fixtures remain outstanding.
+[#4](https://github.com/allenplay7/lootr-horizon/issues/4) tracks general
+migration.
 
 ## Disposable verification fixture
 
@@ -467,8 +503,8 @@ to save apples in slot 10, the four undamaged iron armor pieces in slots
 and obsidian in slot 16. Each armor stack contains one item. The other
 stacks contain 64 each. Apply the two-player withdrawal and restart
 checks below to all seven slots. The fixture does not generate a village
-or test loot rolls. Damaged, enchanted or otherwise unsupported iron
-armor components still refuse the export.
+or test loot rolls. Iron armor with supported wear and enchantments uses
+the same rules as the End City subset. Other armor components are refused.
 
 Use `--fixture-table pillager_outpost --fixture-container barrel` to save
 arrows, a plain crossbow, dark oak logs, experience bottles, a plain goat
@@ -485,8 +521,9 @@ one undamaged golden chestplate and one undamaged golden sword in slots
 10–12. Slots 13 and 14 hold 64 Nether wart and 64 Rib armor trim
 smithing templates. The harness checks both owner claims and the
 adjacent ordinary chest in the Nether. It does not generate a fortress
-or test loot rolls. Damaged, enchanted or trimmed gear still refuses
-the entire export.
+or test loot rolls. The golden sword and chestplate use the same verified
+wear, enchantment and supported trim rules as ruined portal loot.
+Flint-and-steel component patches still refuse the export.
 
 Use `--fixture-table stronghold_library` to check books, paper, empty maps,
 ordinary compasses, and Eye armor trim smithing templates in slots 10–14
@@ -496,8 +533,200 @@ to check 16 ender pearls in slot 10 and 64 Eye templates in slot 11.
 The Java fixture checks the registry's stack limits. The offline overlay
 checks both owners, the exact slot counts, the signed seed, and the ordinary
 chest. This saves a sample through Java Lootr rather than generating a
-stronghold or rolling its tables. Lodestone-tracking compasses, a map ID
-on an empty map, and stored enchantments on a plain book remain unsupported.
+stronghold or rolling its tables. A map ID on an empty map and stored
+enchantments on a plain book remain unsupported.
+
+Add `--fixture-lodestone-compass --fixture-container barrel` to the
+Overworld stronghold-library command to seed a single bound compass.
+Java writes the tracker and a separate vanilla lodestone in the same
+saved chunk. The exporter accepts a single tracked compass with a
+canonical integer position in a vanilla dimension. It preserves the
+exact reference without creating or rebinding a lodestone. Custom
+dimensions, targetless or untracked components, and stacks of multiple
+bound compasses remain outside this verified profile.
+
+Open the disposable copy with both owners, withdraw the compass only
+as the stocked player, and restart. Verify the original lodestone and
+target survive. Then remove only that lodestone. The carried compass
+should lose its target and keep its item count. Restart again and check
+that the compass stays unbound, neither private claim pays again, and
+the separate ordinary chest still holds both iron ingots.
+
+#### Check a packed shulker box
+
+Add `--fixture-packed-shulker --fixture-container barrel` to the
+stronghold-library fixture command. The stocked claim includes one
+undyed vanilla shulker box with 13 emeralds in slot 0, 16 ender pearls
+in slot 8, and one apple in slot 26. The exporter preserves the exact
+slots and counts for supported plain item types. It refuses nested
+containers, item patches inside the box, unresolved IDs, invalid counts,
+and repeated or out-of-range slots.
+
+Withdraw the box only as its stocked owner and restart. Before placing
+it, verify the other player cannot take either the box or its contents
+from the original Lootr claim. Place the saved item on a clear floor.
+One item must leave the owner's inventory and become an ordinary
+shulker block with the same three loaded slots. Open that ordinary box
+as the other player, take its contents once, and reopen it with both
+players. After a full restart, the shared box and both original Lootr
+claims must remain empty, and the neighboring ordinary chest must
+still hold both iron ingots.
+
+#### Check a standard drink and tipped arrows
+
+Use `--fixture-table stronghold_corridor --fixture-container barrel --fixture-drink-and-arrows`.
+Java Lootr writes one extended Water Breathing potion in slot 17 and
+three extended Weakness arrows in slot 18. All four potion item forms use
+the same 46 named vanilla potion IDs. Bottles are limited to one item per
+stack and tipped arrows to 64. Custom effects, colors, potion names and
+duration overrides still refuse export.
+
+Withdraw the stocked claim and restart. In Survival, drinking the potion
+should grant the full extended effect and return one glass bottle. Use an
+ordinary bow to hit the second fixture player with one of the Weakness
+arrows. Verify the shorter arrow effect on the recipient, two arrows
+remaining with the original potion ID, and no refill or other changes to
+either private claim or the neighboring ordinary chest after restart.
+
+#### Check standard throwable potions
+
+Use `--fixture-table stronghold_library --fixture-container barrel --fixture-throwable-potions`.
+Java Lootr saves one extended Splash Potion of Weakness in slot 17 and one
+Lingering Potion of Slow Falling in slot 18. Both preserve their item form
+and exact named vanilla potion from the 46 shared Java 1.21.1 and pinned
+Horizon 26.3 registrations. Each item must be a single bottle. Custom
+effects, custom potion colors or names, altered duration scales and
+unrecognized IDs refuse export. Drinkable potions and tipped arrows use
+the same named-potion profile.
+
+Only the stocked owner should be able to withdraw either potion. Restart
+and throw the splash potion at a clear floor in Survival with the other
+player nearby. It should consume one bottle and affect both players. Move
+the other player away before throwing the lingering potion. Its cloud
+should apply Slow Falling to the player within range only. After restart,
+check the active effects, both empty claims, no second bottle or drops, and
+the unchanged neighboring vanilla chest.
+
+#### Check dyed and worn leather armor
+
+Use `--fixture-table stronghold_library --fixture-container barrel --fixture-dyed-leather`.
+Java Lootr saves one leather chestplate in the stocked owner's slot 19
+with RGB `#336699`, damage 37, and Protection II. Both the dye and
+enchantment tooltips are hidden. The pinned upgrade converts the dye to an
+RGB integer and retains both independent visibility flags.
+
+Withdraw the chestplate only with its stocked owner, restart, and equip it
+normally in Survival. Apply the same controlled eight-point hit to both
+players and verify that only the player wearing the dyed chestplate gets
+armor and enchantment protection. After restart, check for one equipped
+chestplate with the expected wear, original dye and tooltip settings, no
+payout from either spent claim, and an unchanged ordinary chest.
+
+#### Check a dyed packed shulker box
+
+Use `--fixture-table stronghold_library --fixture-container barrel --fixture-dyed-shulker`
+for the separate dyed fixture. Java Lootr writes a light blue box in slot 20
+with the same three sparse contents. The exporter preserves the exact
+item ID and contents for all 16 named vanilla dyes and the undyed box,
+with the same one-item limit and leaf-only inventory rules.
+
+After withdrawing the box as the stocked owner and restarting, place it
+in Survival. The block should stay light blue, and the other player
+should be able to withdraw the now-shared contents exactly once. Restart
+before mining the empty box and check that it returns exactly one empty
+light blue box. After a final restart, neither private claim should refill
+and the adjacent ordinary chest should still hold its two iron ingots.
+
+#### Check a plain signed book
+
+Add `--fixture-signed-book --fixture-container barrel` to the
+stronghold-library fixture. It saves an already-resolved signed book
+with a title, author, copy generation and two plain pages, including
+Unicode, quotes and a line break. The exporter upgrades raw literal
+page text without changing those values. It refuses styled or dynamic
+pages, filtered variants, malformed metadata and unresolved books
+instead of flattening or resolving them.
+
+Only the stocked owner should be able to withdraw the book. Restart,
+then place it on an empty vanilla lectern in Survival. The item should
+leave the owner's inventory once. The other player should be able to
+open the lectern and go to page two. Restart again and verify the same
+book, page number and exhausted private claims. The neighboring
+ordinary chest should still hold both iron ingots.
+
+#### Check a decorated shield
+
+Use `--fixture-table stronghold_library --fixture-container barrel --fixture-patterned-shield`.
+The Java Lootr fixture saves one shield with wear 37, a blue base and three
+ordered vanilla banner layers in the stocked owner's slot 21. The exporter
+keeps unmodified or dyed shields, with ordinary wear below 336 and at most
+six verified vanilla layers. Patterns require a known base dye. Stacked
+shields, custom layers, unsupported enchantments and unverified patches
+refuse export.
+
+After only the stocked owner withdraws the shield, restart the disposable
+world and raise it while facing a controlled frontal hit in Survival.
+Compare health with the unshielded control and check the shield took normal
+vanilla wear while the base dye and layers remained unchanged. Restart again
+and confirm that only one shield exists in the owner's inventory, neither
+claim refills, and the adjacent vanilla chest still holds two iron ingots.
+
+#### Check a crafted firework rocket
+
+Use `--fixture-table stronghold_library --fixture-container barrel --fixture-firework-rocket`.
+Java Lootr saves two identical Flight 2 firework rockets in the stocked
+owner's slot 22. The first star has two colors, a fade and a trail. The
+second is a different shape and color with twinkle. Migration preserves the
+duration, counts, and exact order of both stars and their colors. This
+profile is limited to ordinary rocket stacks of up to 64, Flight 1–3,
+named vanilla shapes and crafting-grid bounds for stars and colors. It
+refuses custom patches and command-only rocket shapes or durations outside
+the profile.
+
+Open the migrated barrel as both fixture owners. After only the stocked
+owner withdraws the rockets, restart and launch one from a clear vanilla
+block in Survival. The launch should consume one rocket. Check the launched
+entity's `FireworksItem` while it is in flight, and verify one rocket with
+the original stars remains in the owner's saved inventory after a restart.
+Neither private claim should pay again. The neighboring ordinary chest
+should still hold both iron ingots.
+
+#### Check a standalone firework star
+
+Use `--fixture-table stronghold_library --fixture-container barrel --fixture-firework-star`.
+Upstream Java Lootr saves two identical stars in the stocked owner's slot 5.
+The pinned DataFixer comparison checks exact counts, the star shape, ordered
+red and green colors, the white fade color, and both trail and twinkle flags.
+The exporter accepts up to 64 stars with one vanilla explosion component
+within the same color and shape bounds as a rocket's stars. It refuses bare
+stars, unknown components, non-vanilla shapes, and invalid color or flag
+encodings instead of stripping them.
+
+In a disposable exported world, withdraw the two stars with the stocked
+owner and check the depleted owner gets none. Restart the host process and
+open the barrel again as both owners. Verify that the stocked owner still
+has exactly two stars with unchanged components, neither claim refills,
+there are no dropped items, and the neighboring vanilla chest keeps its two
+iron ingots. This checks saved items and migration, not firework crafting.
+
+#### Check an ordinary patterned banner
+
+Use `--fixture-table stronghold_library --fixture-container barrel --fixture-patterned-banner`.
+Java Lootr saves one blue banner in the stocked owner's slot 23 with a white
+middle stripe, red Guster, and blue middle stripe in that order. Migration
+preserves the base dye, layer order and repeated patterns. The profile
+accepts ordinary vanilla colored banners up to their 16-item stack limit
+and up to six named vanilla layers. It refuses shields, special ominous
+banner metadata, inline or custom patterns, unknown dyes and other
+unverified components rather than dropping layers.
+
+Open the migrated barrel as both fixture owners. Only the stocked owner
+should receive the banner. Restart, then place it in Survival on a clear
+floor away from the fixture chests. Exactly one item should leave the
+inventory. Check for the three ordered layers with
+`data get block <x> <y> <z> patterns`. After another restart, verify the
+banner still has those layers, both claims stay exhausted, and the
+neighboring ordinary chest still contains its two iron ingots.
 
 Use `--fixture-table trial_chambers/corridor --fixture-container barrel` for the
 ten corridor stacks. The stocked owner has a damage-124 iron axe with hidden
@@ -592,6 +821,160 @@ Java fixture saves the decoration through the vanilla map API. The pinned
 offline tests require both the new item ID and the original target and
 pixels. This is not the Java `custom-map` operator job or a test of
 structure location and generation.
+
+Use `--fixture-table shipwreck_map --fixture-treasure-map` to check a
+shipwreck map chest. It keeps its own signed loot-table seed, the ordinary
+compass, empty map, clock, paper, feather, book and Coast trim stacks, and
+the separate bound treasure map. The empty map does not allocate an ID or
+depend on the world map store. Clock and feather accept the same literal
+name handling as other plain stacks. Counts outside the vanilla stack
+limit and arbitrary components, including a map ID attached to any of
+the ordinary stacks, still refuse the export. The GameTest uses the real
+Java Lootr save API and vanilla map API. It does not generate a shipwreck
+or locate a buried-treasure structure.
+
+### Generate an Ancient City claim fixture
+
+Use `--fixture-table ancient_city --fixture-container barrel` with the
+pinned Java GameTest and a new `--export-fixture` directory. This saves a
+Lootr barrel using the real Ancient City loot-table ID and explicitly
+seeds representative stacks in the stocked owner's private inventory.
+It does not try to generate a city or claim that the items are one
+random roll. Leave `--fixture-timers` off.
+
+Use the two fixture owners to open the copied world on the pinned host.
+Before either owner takes anything, the depleted claim must stay empty
+and the stocked claim must retain all 17 stacks. Stop and restart.
+Withdraw each owner's items, verify both exact inventories, then stop
+and restart again. The stocked owner must retain the Strong Regeneration
+potion and the hidden Swift Sneak III book exactly as exported. Their
+diamond hoe keeps 241 damage and hidden Efficiency V and Fortune III.
+Their diamond leggings keep visible Protection IV and Unbreaking III
+with no added wear. Neither
+owner should receive any new items, the neighboring vanilla chest must
+keep both iron ingots, and the stopped input export must remain unchanged.
+
+### Generate an End City claim fixture
+
+Pass `--fixture-table end_city_treasure --fixture-container barrel
+--fixture-dimension end` to the pinned Java GameTest with a new
+`--export-fixture` directory. Java places a barrel with the real End City
+loot-table ID in the End and saves the two owners' claims and a separate
+vanilla chest. It deliberately seeds representative gear through the Lootr
+save API, so this procedure does not reproduce generation of an End City
+or a random loot roll.
+
+Open the disposable copy with each owner, targeting the saved End
+coordinates in `fixture.json`. Reload it and withdraw all 20 stocked
+stacks, then restart and attempt withdrawal again. Verify the original
+wear and enchantment levels of all 12 sword, shovel and armor stacks.
+The six diamond stacks hide applied enchantments and the six iron stacks
+show them. The depleted owner's inventory must stay empty, the other
+owner must get each exported stack exactly once, and the neighboring
+vanilla chest must still contain its two iron ingots. The source export
+must not be opened or changed by either client.
+
+#### Check trimmed armor in the same fixture
+
+Add `--fixture-armor-trims` to the End City command. The pinned Java game
+writes four real trim components with all four combinations of trim and
+enchantment tooltip visibility. The fixture checks their exact components
+after applying the overlay rather than merely checking the item IDs.
+
+| Item | Material | Pattern | Hidden tooltip entries |
+| --- | --- | --- | --- |
+| Diamond helmet | Quartz | Spire | Enchantments |
+| Diamond chestplate | Diamond | Ward | Enchantments and trim |
+| Iron helmet | Gold | Coast | Trim |
+| Iron chestplate | Emerald | Silence | None |
+
+Repeat the two-player withdrawal and restart check above. The stacks in the
+stocked player's saved inventory must retain those components and occur
+exactly once. Both barrel claims must remain empty after the withdrawal.
+This checks saved components, not client render parity or smithing.
+
+### Generate a ruined portal claim fixture
+
+Pass `--fixture-table ruined_portal --fixture-container barrel
+--fixture-dimension nether` to the pinned Java GameTest with a new
+`--export-fixture` directory. It saves claims with the real ruined portal
+table ID and signed seed through Java Lootr's inventory API. The fixture
+does not generate a portal or reproduce random loot rolls.
+
+The stocked owner has five golden tools (including the sword and axe),
+four golden armor pieces, eight plain portal items, and three common
+fixture stacks. The exporter keeps bounded damage, the compatible
+vanilla enchantment IDs and levels, and hidden applied-enchantment
+tooltips. It still refuses unknown patches, impossible counts, invalid
+durability, incompatible enchantments, and unsupported trims. The
+filled-map fixture cannot run alongside this fixture because both need
+slot 26.
+
+Use a new copy of the exported save to check both owners in Horizon.
+Open the stocked and spent claims without withdrawing, then restart
+and check both again. Withdraw every stocked stack once and restart
+again. The stocked owner should receive exactly 20 stacks with their
+original counts, wear, enchantments and visibility. The other inventory
+stays empty. Neither owner should receive anything on the final reopen.
+The separate ordinary chest must retain both iron ingots, and the stopped
+input export must remain byte-identical.
+
+This sequence passed on the pinned `11cd443` Horizon 26.3 Linux dedicated
+host with the checked v0.4.5 Wasm package and two loopback clients. The
+DataFixer converted the Java 1.21.1 save and the staged claims retained
+the two distinct owners, the signed seed, all nine gear component
+patches, and exact item counts. The stocked owner withdrew all 20 stacks
+on the second launch. Neither owner got more on the third, and the
+ordinary chest and all 31 stopped export files stayed unchanged. The
+spent owner's inventory stayed empty and no loose items appeared. This
+is a disposable fixture result, not a general migration guarantee.
+
+### Generate a Bastion claim fixture
+
+Pass `--fixture-table bastion_other --fixture-container barrel
+--fixture-dimension nether` to the pinned Java GameTest with a new
+`--export-fixture` directory. Upstream Java Lootr saves a stocked and a
+spent claim beneath the real Bastion table ID. This seeds a representative
+inventory and does not generate a Bastion or test random rolls.
+
+The stocked claim has an uncharged crossbow at slot 10 with 173 damage
+and hidden Piercing IV. The banner pattern and Pigstep in slots 14 and
+15 each have a count of one. The other sample stacks contain 64 items,
+including a Java chain stack at slot 21. Horizon's pinned DataFixer
+renames `minecraft:chain` to `minecraft:iron_chain`. The export makes the
+same change in the Lootr claim while preserving the slot and count. It
+does not accept the new ID as if it came from Java 1.21.1.
+
+Open the disposable copy with both owners, restart, and take all 16
+stocked stacks. Restart again and try both claims. The stocked player
+should have exactly one worn crossbow with the original enchantment and
+tooltip, 64 iron chains, and the other saved stacks without duplication.
+The spent owner should receive nothing, and the signed seed and neighboring
+ordinary chest should remain unchanged.
+
+#### Check a loaded crossbow
+
+Add `--fixture-loaded-crossbow` to the Bastion command and choose a new
+export directory. Java Lootr saves the same crossbow with a single loaded
+plain arrow. Verify that only the stocked player receives it, the arrow
+stays loaded through a full stop and restart, and the spent claim pays
+nothing. On the disposable host, select the withdrawn crossbow and aim
+at a clear backstop. One Survival shot must create exactly one arrow
+entity, raise damage from 173 to 174, and remove the loaded ammunition.
+After saving and restarting, the crossbow must still be discharged and
+neither claim can provide a replacement stack.
+
+#### Check Survival Multishot pickup
+
+Use `--fixture-multishot-crossbow` instead of `--fixture-loaded-crossbow`
+with a new Bastion fixture export. This writes Multishot I with one plain
+arrow and two copies bearing vanilla's intangible marker. Fire from
+Survival after withdrawing and restarting. The server must show exactly
+three arrow entities, only one with pickup enabled for Survival. Attempt
+to collect the two copies first, then collect the paid arrow. Only one
+arrow should enter the player's inventory. Damage should go from 173 to
+176. Restart again and verify the discharged crossbow, the one recovered
+arrow, both exhausted claims, and the ordinary neighboring chest.
 
 ### Generate a Nether or End fixture
 
@@ -786,6 +1169,35 @@ Regenerate a history fixture if its manifest names `LootrFixtureHistory`
 or `LootrFixtureVisual`. Those names exceed Horizon's 16-character login
 limit. Renaming the old clients would produce the wrong offline UUIDs.
 
+### Verify refusal of a real Java reference inventory
+
+Run the pinned harness with `--fixture-reference-refusal` and no
+`--export-fixture`:
+
+```powershell
+python tools/check_pinned_upgrade.py "C:\Fixtures\Pinned Horizon Source" --java-fixture-inputs "C:\Fixtures\Java Fixture Jars" --fixture-reference-refusal
+```
+
+The Java GameTest calls upstream's actual `custom-chest` implementation
+against a stocked vanilla chest beside a supported table-backed Lootr
+holder. The custom chest retains its two ingots as a **reference
+template**, not as a pending table or a shared inventory. The test also
+saves a spent owner's claim separately. Its sidecar still says
+`newType: "lootr:chest"`, so the type ID alone cannot distinguish it from
+a normal claim. Either reference marker is enough to refuse a mixed or
+partial record. The pinned DataFixer must retain
+that holder and the matched Java sidecar on a disposable clone. The Rust
+audit diagnoses the reference type, without printing template contents,
+and both staging and region-overlay generation refuse the whole mixed
+export. Both inputs remain unchanged. There is nothing to install or
+play in this negative case.
+
+A complete custom-holder importer must represent the template separately
+from saved owner records. Stripping the reference, importing it as shared
+items, or substituting a loot table can delete the template or incorrectly
+pay a spent owner. The live Java conversion commands are a separate path
+tracked by [#17](https://github.com/allenplay7/lootr-horizon/issues/17).
+
 ### Verify refusal of a real unclaimed Lootr entity
 
 Run the Java fixture command with `--fixture-entity-refusal` in place of
@@ -839,27 +1251,50 @@ of the **stopped** timed export, with the same two fixture identities. Set
 the world-specific Lootr settings before either copy is opened. Use
 `/time query gametime` and compare the refresh copy's
 `/data get block <pos> lootr_refresh_at` with the recorded deadline before
-any open. Do not schedule a replacement timer. For a deterministic pickup
-check, a test data pack can replace `minecraft:chests/simple_dungeon` with a
-single emerald in each disposable copy. The old saved stacks must still be
-present before refresh and must never reappear as the new reward.
+any open. Do not schedule a replacement timer. Generate the Overworld
+barrel fixture with the default `simple_dungeon` table and both test
+identities. Copy [the deterministic timer data pack](../tests/fixtures/migrated-timer-pack)
+into `datapacks` on each disposable Horizon copy. It replaces only the
+fixture's table with one amethyst shard, distinct from the original
+saved inventory. It is not part of the mod. Disable normal conversion
+for both copies and keep the stocked vanilla control next to the barrel.
 
-1. With refresh enabled and decay disabled, record the migrated refresh
-   deadline. Before it is due, the depleted claim stays empty and the other
-   owner still sees their saved items. Wait to the existing deadline without
-   rescheduling it. Both owners can then roll a new private claim once.
-   The previous stocked items must not appear in anybody else's claim or
-   as drops. Save, restart, and check that each newly depleted claim stays
-   empty before the next refresh deadline.
-2. With decay enabled and refresh disabled, load the chest's chunk and let
-   it tick. The saved decay is already due, so the chest should disappear
-   without spilling either player's items. Save and restart. The chest must
-   remain absent and the neighboring vanilla chest still contains both
-   iron ingots.
+1. With `refresh_ticks = 12000` and `decay_ticks = 0`, record the migrated
+   refresh deadline. Before it is due, the depleted claim stays empty
+   and the other owner still sees their saved items. Close both menus,
+   save, and stop the host before the deadline. Restart and verify the
+   same absolute deadline and unmodified claims before it comes due.
+   Wait for that deadline with the barrel loaded and both menus closed.
+   Both old claims must be removed without paying either player or
+   dropping a stack. Both owners can then take their own single amethyst
+   shard. The other owner must not get a claim or any items when only the
+   first owner takes theirs. Save and restart again, before the **new**
+   deadline. Each spent claim remains empty and reopening cannot pay
+   another shard. The signed seed and ordinary chest remain unchanged.
+2. In the other copy, use `refresh_ticks = 0` and `decay_ticks = 12000`.
+   Load the barrel's chunk without opening the barrel. The saved decay
+   is already due, so the barrel should disappear without spilling
+   either player's items. Save and restart. The barrel stays absent,
+   both inventories stay empty, and the vanilla chest still contains
+   its two iron ingots.
 
-The Rust exporter validates the stopped checkpoint but cannot prove that
-Horizon applied it. Record the actual host tick, both distinct owners'
-inventories, and the state of ordinary storage before and after restarting.
+The Rust exporter also checks that an absolute deadline which would
+overflow refuses the entire overlay without mutating or publishing any
+regions. Record the actual host tick, both distinct owners' inventories,
+and the state of the ordinary storage before and after restarting.
+
+On the pinned Horizon 26.3 Linux host, the Java 1.21.1 barrel fixture
+exported at game time 55 with refresh due at 1255 and decay already due
+at 55. The two private records matched before the first stop and again
+at tick 639 after restart. By tick 1258, with both menus closed, refresh
+had removed both prior claims. One owner taking a shard left the other
+claim absent until that owner opened it. Both players retained exactly
+one shard and both spent records survived a second restart. In the
+separate decay copy, the barrel was gone by the first inspection at
+tick 348 and remained gone at tick 563 after restart. The neighboring
+vanilla chest still held two ingots in both copies. No private loot
+dropped and all 31 input export files stayed byte-identical. This
+was a loopback two-client Wasm run, not Windows native validation.
 
 ### Remaining live validation
 

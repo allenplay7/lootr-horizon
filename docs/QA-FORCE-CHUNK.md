@@ -51,7 +51,10 @@ are skipped rather than opened or generated. A request with no loaded
 chunks, an invalid radius, or a full queue changes nothing. Overlapping
 requests share existing entries. A batch that would exceed the cap is
 refused in full. The level processes up to four operator entries per tick.
-Ordinary automatic queue entries retain their existing behavior.
+Ordinary automatic queue entries retain their existing behavior. A chunk
+also queued by streaming is scanned once at streaming priority when
+automatic conversion is enabled, without using one of the four operator
+slots. With automatic conversion disabled, only its operator request runs.
 
 1. With automatic load conversion disabled, place eligible pending chests
    in the center chunk, a negative adjacent chunk and a diagonal chunk.

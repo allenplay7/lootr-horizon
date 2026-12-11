@@ -1,0 +1,7 @@
+{
+  "pack": {
+    "description": "Deterministic reward for the disposable migrated timer fixture",
+    "min_format": [121, 0],
+    "max_format": [121, 0]
+  }
+}

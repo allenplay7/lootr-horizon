@@ -128,6 +128,13 @@ const OPERATOR_CHUNKS_PER_TICK: usize = 4;
 enum Request {
     Load,
     Operator,
+    Both,
+}
+
+impl Request {
+    fn has_operator(self) -> bool {
+        matches!(self, Self::Operator | Self::Both)
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -168,6 +175,11 @@ impl Recheck {
             .lock()
             .unwrap()
             .entry((dimension.to_owned(), chunk))
+            .and_modify(|request| {
+                if *request == Request::Operator {
+                    *request = Request::Both;
+                }
+            })
             .or_insert(Request::Load);
     }
 
@@ -187,12 +199,15 @@ impl Recheck {
         let mut queued = self.chunks.lock().unwrap();
         let outstanding = queued
             .values()
-            .filter(|&&request| request == Request::Operator)
+            .filter(|request| request.has_operator())
             .count();
         let mut additions = BTreeSet::new();
         for chunk in chunks {
             let key = (dimension.to_owned(), chunk);
-            if queued.get(&key) != Some(&Request::Operator) {
+            if !queued
+                .get(&key)
+                .is_some_and(|request| request.has_operator())
+            {
                 additions.insert(key);
                 if outstanding + additions.len() > MAX_OPERATOR_CHUNKS {
                     return Err(QueueFull);
@@ -201,7 +216,12 @@ impl Recheck {
         }
         // Admission is all-or-nothing, including upgrades of automatic entries.
         let added = additions.len();
-        queued.extend(additions.into_iter().map(|key| (key, Request::Operator)));
+        for key in additions {
+            queued
+                .entry(key)
+                .and_modify(|request| *request = Request::Both)
+                .or_insert(Request::Operator);
+        }
         Ok(added)
     }
 
@@ -221,18 +241,23 @@ impl Recheck {
 
     fn take(&self, dimension: &str, automatic: bool) -> Vec<[i32; 2]> {
         let mut queue = self.chunks.lock().unwrap();
+        // If streaming already asked for a scan, it takes precedence over
+        // the operator budget. The same scan satisfies both requests.
+        let mut chunks: Vec<_> = queue
+            .extract_if(|(id, _), request| {
+                id == dimension
+                    && (*request == Request::Load || automatic && *request == Request::Both)
+            })
+            .filter_map(|((_, pos), _)| automatic.then_some(pos))
+            .collect();
         let mut operators: Vec<_> = queue
             .iter()
             .filter_map(|((id, pos), request)| {
-                (id == dimension && *request == Request::Operator).then_some(*pos)
+                (id == dimension && request.has_operator()).then_some(*pos)
             })
             .collect();
         operators.sort_unstable();
         operators.truncate(OPERATOR_CHUNKS_PER_TICK);
-        let mut chunks: Vec<_> = queue
-            .extract_if(|(id, _), request| id == dimension && *request == Request::Load)
-            .filter_map(|((_, pos), _)| automatic.then_some(pos))
-            .collect();
         for pos in operators {
             queue.remove(&(dimension.to_owned(), pos));
             chunks.push(pos);
@@ -516,5 +541,22 @@ mod tests {
         );
         q.forget("overworld", [4, 0]);
         assert_eq!(q.take("overworld", false), [[5, 0]]);
+    }
+    #[test]
+    fn overlapping_operator_requests_do_not_delay_or_repeat_automatic_scans() {
+        let q = Recheck::default();
+        let dimension = "overworld";
+        q.add(dimension, [6, 0]);
+        assert_eq!(
+            q.queue_operator_batch(dimension, (0..7).map(|x| [x, 0])),
+            Ok(7)
+        );
+        q.add(dimension, [5, 0]);
+        assert_eq!(
+            q.take(dimension, true),
+            [[0, 0], [1, 0], [2, 0], [3, 0], [5, 0], [6, 0]]
+        );
+        assert_eq!(q.take(dimension, true), [[4, 0]]);
+        assert!(q.take(dimension, true).is_empty());
     }
 }

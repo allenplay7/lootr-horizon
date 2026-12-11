@@ -2779,6 +2779,74 @@ const TRIAL_ENTRANCE_SAMPLE: &[(&str, i32)] = &[
     ("minecraft:arrow", 10),
 ];
 
+const TRIAL_INTERSECTION_BARREL_SAMPLE: &[(&str, i32)] = &[
+    ("minecraft:diamond_axe", 1),
+    ("minecraft:diamond_pickaxe", 1),
+    ("minecraft:diamond", 3),
+    ("minecraft:compass", 1),
+    ("minecraft:bucket", 2),
+    ("minecraft:golden_axe", 1),
+    ("minecraft:golden_pickaxe", 1),
+    ("minecraft:bamboo_planks", 15),
+    ("minecraft:baked_potato", 10),
+];
+
+fn worn_tool(mut item: Tag, damage: i32) -> Tag {
+    let Tag::Compound(stack) = &mut item else {
+        unreachable!();
+    };
+    let Tag::Compound(patch) = stack
+        .entry("components".into())
+        .or_insert_with(|| Tag::Compound(Compound::new()))
+    else {
+        unreachable!();
+    };
+    patch.insert("minecraft:damage".into(), Tag::Int(damage));
+    item
+}
+
+fn trial_intersection_axe_pair(damage: i32, hidden: bool) -> (Tag, Tag) {
+    let id = "minecraft:diamond_axe";
+    let sharpness = "minecraft:sharpness";
+    (
+        worn_tool(
+            java_applied_enchant_stack(id, &[(sharpness, 5)], hidden),
+            damage,
+        ),
+        worn_tool(
+            horizon_single_enchant_stack(id, sharpness, 5, hidden),
+            damage,
+        ),
+    )
+}
+
+#[test]
+fn trial_intersection_axe_keeps_wear_and_legal_enchantments_only() {
+    for (damage, hidden) in [(1000, false), (1560, true)] {
+        let (input, expected) = trial_intersection_axe_pair(damage, hidden);
+        assert_eq!(stage::portable_stack(&input), Ok(expected));
+    }
+    for damage in [-1, 1561] {
+        assert!(stage::portable_stack(&trial_intersection_axe_pair(damage, false).0).is_err());
+    }
+    let id = "minecraft:diamond_axe";
+    assert!(stage::portable_stack(&plain_stack(id, 2)).is_err());
+    for levels in [
+        &[("minecraft:sharpness", 6)][..],
+        &[("minecraft:looting", 1)],
+        &[("minecraft:sharpness", 1), ("minecraft:smite", 1)],
+        &[("minecraft:silk_touch", 1), ("minecraft:fortune", 1)],
+    ] {
+        assert!(
+            stage::portable_stack(&worn_tool(
+                java_applied_enchant_stack(id, levels, false),
+                1000
+            ))
+            .is_err()
+        );
+    }
+}
+
 #[test]
 fn trial_entrance_accepts_plain_loot_and_refuses_unverified_components() {
     for &(id, count) in TRIAL_ENTRANCE_SAMPLE {
@@ -5365,6 +5433,14 @@ fn pinned_offline_datafix_checks_portable_item_shapes() {
             trial_corridor_tool(id, Tag::Int(damage)),
         );
     }
+    samples.insert(
+        "trial_intersection_diamond_axe".into(),
+        trial_intersection_axe_pair(1000, false).0,
+    );
+    samples.insert(
+        "trial_intersection_diamond_axe_hidden".into(),
+        trial_intersection_axe_pair(1560, true).0,
+    );
     for id in ["minecraft:diamond_hoe", "minecraft:diamond_leggings"] {
         samples.insert(
             format!("ancient_city_{id}").as_str().into(),
@@ -5978,6 +6054,10 @@ fn upstream_java_gametest_then_lootr_overlay() {
         Ok("trial_chambers/entrance") => (
             "minecraft:chests/trial_chambers/entrance",
             TRIAL_ENTRANCE_SAMPLE,
+        ),
+        Ok("trial_chambers/intersection_barrel") => (
+            "minecraft:chests/trial_chambers/intersection_barrel",
+            TRIAL_INTERSECTION_BARREL_SAMPLE,
         ),
         Ok("trial_chambers/corridor") => (
             "minecraft:chests/trial_chambers/corridor",
@@ -6698,7 +6778,16 @@ fn upstream_java_gametest_then_lootr_overlay() {
     for (offset, &(id, count)) in extra_stacks.iter().enumerate() {
         let slot = (10 + offset).to_string();
         let stack = items.get(&slot.as_str().into()).unwrap();
-        if id == "minecraft:compass"
+        if table == "minecraft:chests/trial_chambers/intersection_barrel" {
+            let expected = match id {
+                "minecraft:diamond_axe" => trial_intersection_axe_pair(1000, false).1,
+                "minecraft:diamond_pickaxe" => worn_tool(plain_stack(id, count), 900),
+                "minecraft:golden_axe" => worn_tool(plain_stack(id, count), 19),
+                "minecraft:golden_pickaxe" => worn_tool(plain_stack(id, count), 18),
+                _ => plain_stack(id, count),
+            };
+            assert_eq!(stack, &expected, "saved intersection stack in slot {slot}");
+        } else if id == "minecraft:compass"
             && let Some(target) = lodestone
         {
             assert_eq!(stack, &bound_compass(dimension, target, None));

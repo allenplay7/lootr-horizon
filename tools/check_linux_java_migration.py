@@ -13,6 +13,7 @@ from java_save_fixture import OFFLINE_NAMES, offline_uuid
 
 DEPLETED, STOCKED = OFFLINE_NAMES
 TRIAL_ENTRANCE = "minecraft:chests/trial_chambers/entrance"
+TRIAL_INTERSECTION_BARREL = "minecraft:chests/trial_chambers/intersection_barrel"
 VILLAGE_FISHER = "minecraft:chests/village/village_fisher"
 WATER_BUCKET = "minecraft:water_bucket"
 COMMON_CLAIM = Counter({
@@ -22,6 +23,11 @@ EXPECTED = {
     TRIAL_ENTRANCE: COMMON_CLAIM + Counter({
         "minecraft:trial_key": 1, "minecraft:stick": 5, "minecraft:wooden_axe": 1,
         "minecraft:honeycomb": 8, "minecraft:arrow": 10,
+    }),
+    TRIAL_INTERSECTION_BARREL: COMMON_CLAIM + Counter({
+        "minecraft:diamond_axe": 1, "minecraft:diamond_pickaxe": 1, "minecraft:diamond": 3,
+        "minecraft:compass": 1, "minecraft:bucket": 2, "minecraft:golden_axe": 1,
+        "minecraft:golden_pickaxe": 1, "minecraft:bamboo_planks": 15, "minecraft:baked_potato": 10,
     }),
     VILLAGE_FISHER: COMMON_CLAIM + Counter({
         "minecraft:emerald": 1, "minecraft:cod": 3, "minecraft:salmon": 3,
@@ -41,6 +47,14 @@ def all_stacks(snbt):
             game.require(int(amount) == 1, f"Stacked water bucket in: {snbt}")
         counts[item] += int(amount)
     return counts
+
+
+def check_intersection_axe(snbt):
+    enchants = re.escape('"minecraft:enchantments": {"minecraft:sharpness": 5}')
+    wear = re.escape('"minecraft:damage": 1000')
+    shape = (r'\{components: \{(?:' + enchants + ', ' + wear + '|' + wear + ', ' + enchants
+             + r')\}, count: 1, (?:Slot: \d+b, )?id: "minecraft:diamond_axe"\}')
+    game.require(len(re.findall(shape, snbt)) == 1, f"Saved intersection axe changed: {snbt}")
 
 
 def read_fixture(folder):
@@ -83,7 +97,8 @@ def load_holders(server, manifest):
 
 def check_state(server, manifest, *, unopened):
     site, vanilla = (coords(manifest[k]) for k in ("lootr_container", "vanilla_chest"))
-    stocked = EXPECTED[manifest["loot_table"]]
+    table = manifest["loot_table"]
+    stocked = EXPECTED[table]
     for name in OFFLINE_NAMES:
         key = f"lootr_player_{offline_uuid(name).hex}"
         claim = game.console(server, f"data get block {site} {key}")
@@ -95,6 +110,8 @@ def check_state(server, manifest, *, unopened):
             game.require(claim.endswith("block data: {}"), f"Claim is not exactly empty: {claim}")
         expected = stocked if name == STOCKED and not unopened else Counter()
         game.require(all_stacks(inventory) == expected, f"Wrong inventory for {name}: {inventory}")
+        if name == STOCKED and table == TRIAL_INTERSECTION_BARREL:
+            check_intersection_axe(claim if unopened else inventory)
     game.require(game.console(server, f"data get block {site} lootr_table_seed").endswith("-4000000000L"),
                  "Migrated signed seed changed")
     vanilla_items = game.console(server, f"data get block {vanilla} Items")

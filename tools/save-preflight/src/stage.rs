@@ -72,6 +72,7 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:dark_oak_log", 64),
     ("minecraft:detector_rail", 64),
     ("minecraft:diamond", 64),
+    ("minecraft:diamond_axe", 1),
     ("minecraft:diamond_boots", 1),
     ("minecraft:diamond_chestplate", 1),
     ("minecraft:diamond_helmet", 1),
@@ -820,13 +821,18 @@ pub(super) fn portable_stack(item: &Tag) -> Result<Tag> {
                 MINING_TOOL_ENCHANTMENT_LIMITS,
             )?
         }
-        "minecraft:golden_axe" => {
+        id @ ("minecraft:diamond_axe" | "minecraft:golden_axe") => {
+            let durability = if id == "minecraft:diamond_axe" {
+                1561
+            } else {
+                GOLD_TOOL_DURABILITY
+            };
             let limits: Vec<_> = MINING_TOOL_ENCHANTMENT_LIMITS
                 .iter()
                 .chain(AXE_DAMAGE_ENCHANTMENTS)
                 .copied()
                 .collect();
-            let converted = migrate_equipment_components(&patch, GOLD_TOOL_DURABILITY, &limits)?;
+            let converted = migrate_equipment_components(&patch, durability, &limits)?;
             reject_enchantment_conflict(&converted, SWORD_DAMAGE_FAMILY)?;
             converted
         }

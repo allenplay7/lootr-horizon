@@ -42,6 +42,13 @@ choose the parent, not an existing save. Allow about 1.5 GB of temporary disk
 space for caches and world data. On success the enlarged caches are removed.
 On failure, the per-process logs and disposable worlds remain for diagnosis.
 
+For a candidate containing `/lootr force-radius`, add `--radius` to run the
+negative-coordinate and diagonal fixture as well. It refuses the command
+for a non-operator and rejects invalid or unloaded scopes before checking
+the boundary between radius one and radius two. After a full process
+restart it verifies the original seeds, absence of claims or dropped
+items on the queued holders, and refusal when conversion is disabled.
+
 ## What passes
 
 Each case installs the selected package and checks the server's loaded mod

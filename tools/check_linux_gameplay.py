@@ -252,6 +252,59 @@ def check_state(server, second_spent):
             "Unexpected dropped items")
 
 
+# The center is in chunk (-1, 0). The outer chest is two chunks east.
+RADIUS_CENTER = "-1 100 0"
+RADIUS_CHESTS = (("-2 100 0", -1002), ("-18 100 -1", -1018), ("18 100 0", -123418))
+
+
+def block_is(server, pos, block):
+    return "Test passed" in console(server, f"execute if block {pos} {block}")
+
+
+def radius_state(server, sites):
+    for pos, seed in sites:
+        require(block_is(server, pos, "lootr:lootr_chest"), f"Unconverted radius fixture at {pos}")
+        report = console(server, f"data get block {pos} lootr_table_seed")
+        require(report.endswith(f"{seed}L"), f"Radius scan changed the saved seed at {pos}: {report}")
+        report = console(server, f"data get block {pos}")
+        require("lootr_player_" not in report, f"Radius scan created a claim at {pos}")
+        report = console(server, f"execute positioned {pos} if entity @e[type=minecraft:item,distance=..4]")
+        require("Test failed" in report, f"Radius scan left a dropped item at {pos}")
+
+
+def exercise_radius(server, players):
+    for pos, seed in RADIUS_CHESTS:
+        x, _, z = pos.split()
+        console(server, f"forceload add {x} {z}")
+        wait(lambda: "Test passed" in console(server, f"execute if loaded {pos}"), f"fixture chunk {pos}")
+        result = console(server, f'setblock {pos} minecraft:chest'
+                                 f'{{LootTable:"lootr_qa:chests/sample",LootTableSeed:{seed}L}}')
+        require("Changed" in result, result)
+    guest = players[PLAYERS[1]][0]
+    guest.ask(f"command lootr force-radius {RADIUS_CENTER} 2")
+    wait(lambda: "unknown" in json.dumps(guest.ask("messages 20")).casefold(),
+         "non-operator command refusal")
+    for invalid in (0, 3):
+        result = console(server, f"lootr force-radius {RADIUS_CENTER} {invalid}")
+        require("requires a radius of 1 or 2" in result, result)
+    result = console(server, "lootr force-radius 1000000 100 1000000 2")
+    require("No chunks in the radius are loaded" in result, result)
+    require(all(block_is(server, pos, "minecraft:chest") for pos, _ in RADIUS_CHESTS),
+            "A refused radius command converted a chest")
+    inner, outer = RADIUS_CHESTS[:2], RADIUS_CHESTS[2:]
+    result = console(server, f"lootr force-radius {RADIUS_CENTER} 1")
+    require("loaded in range" in result and "Queued" in result, result)
+    wait(lambda: all(block_is(server, pos, "lootr:lootr_chest") for pos, _ in inner),
+         "radius-one inner and diagonal conversion")
+    radius_state(server, inner)
+    require(block_is(server, outer[0][0], "minecraft:chest"), "Radius one reached the outer chest")
+    result = console(server, f"lootr force-radius {RADIUS_CENTER} 2")
+    require("loaded in range" in result and "Queued" in result, result)
+    wait(lambda: block_is(server, outer[0][0], "lootr:lootr_chest"), "radius-two outer conversion")
+    radius_state(server, RADIUS_CHESTS)
+    print("Radius one and two selected the expected loaded holders without rolling loot", flush=True)
+
+
 @contextmanager
 def phase(args, root, port, label, archive):
     with ExitStack() as stack:
@@ -304,12 +357,21 @@ def scenario(args, root, old=None):
         config.write_text("convert_on_chunk_load=false\n")
     with phase(args, root, port, "upgrade" if old else "first-restart", args.candidate) as (server, players):
         check_state(server, second_spent=False)
+        if args.radius:
+            exercise_radius(server, players)
+            check_state(server, second_spent=False)
         for name in PLAYERS:
             open_claim(server, players, name)
             withdraw(players[name])
             players[name][0].ask("close")
         check_state(server, second_spent=True)
+    if args.radius:
+        config.write_text("convert_on_chunk_load=false\ndisable_conversion=true\n")
     with phase(args, root, port, "final-restart", args.candidate) as (server, players):
+        if args.radius:
+            radius_state(server, RADIUS_CHESTS)
+            result = console(server, f"lootr force-radius {RADIUS_CENTER} 2")
+            require("conversion is disabled" in result, result)
         for name in PLAYERS:
             open_claim(server, players, name)
             withdraw(players[name])
@@ -325,6 +387,7 @@ def main():
     parser.add_argument("--runtime-dir", type=Path, required=True, help="Pinned full client and server SDK runtime directories")
     parser.add_argument("--resources", type=Path, required=True, help="Prepared Minecraft 26.3 resources")
     parser.add_argument("--rust-lib", type=Path, required=True, help="Pinned Rust runtime directory from rustc --print target-libdir")
+    parser.add_argument("--radius", action="store_true", help="Also exercise the force-radius operator command")
     parser.add_argument("--only", choices=("fresh", "upgrade"), help="Run just one case")
     parser.add_argument("--output-dir", type=Path, default=Path(tempfile.gettempdir()),
                         help="Existing parent for a new disposable fixture directory")
@@ -358,7 +421,7 @@ def main():
             if cache.is_dir():
                 shutil.rmtree(cache)
     result = {"host": REV, "packages": inputs, "passed": [name for name, _ in modes],
-              "players": 2, "authentication": "offline-loopback"}
+              "players": 2, "authentication": "offline-loopback", "radius_checked": args.radius}
     (root / "result.json").write_text(json.dumps(result, indent=2) + "\n")
     print(root / "result.json", flush=True)
 

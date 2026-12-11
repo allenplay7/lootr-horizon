@@ -2,6 +2,7 @@
 import argparse
 import json
 from pathlib import Path
+import re
 import runpy
 import shutil
 import struct
@@ -19,6 +20,7 @@ CUES = (UNOPENED, REFRESH, DECAY)
 CONFIG = (
     "convert_on_chunk_load=false\nambient_unopened_particles=true\n"
     "ambient_timer_particles=true\nrefresh_ticks=14400\ndecay_ticks=7200\n"
+    "refresh_all=false\ndecay_all=false\n"
 )
 
 
@@ -34,13 +36,19 @@ def cue_payload(packet):
     return None
 
 
+def parse_gametime(response):
+    match = re.fullmatch(r"The game time is ([0-9]+) tick\(s\)", response)
+    game.require(match is not None, f"Unexpected game time response: {response}")
+    return int(match[1])
+
+
 def cue_window(server, root, label, expected):
     """Take a fresh window after the server and both clients settle."""
     time.sleep(0.5)
     paths = [root / name / f"{label}-packets.jsonl" for name in game.PLAYERS]
     starts = [len(path.read_bytes().rpartition(b"\n")[0].splitlines()) for path in paths]
     def tick():
-        return int(game.console(server, "time query gametime").split()[-1])
+        return parse_gametime(game.console(server, "time query gametime"))
     until = tick() + 160  # Two complete sampling cycles, even on a slow host.
     game.wait(lambda: tick() >= until, f"{label} ambient sample window", timeout=45)
     time.sleep(0.2)  # Allow the last packet to reach the capture file.

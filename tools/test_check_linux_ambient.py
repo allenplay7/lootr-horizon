@@ -1,10 +1,15 @@
 import struct
 import unittest
 
-from check_linux_ambient import CUES, cue_payload
+from check_linux_ambient import CUES, cue_payload, parse_gametime
 
 
 class AmbientCaptureTests(unittest.TestCase):
+    def test_clock_uses_the_server_tick_count(self):
+        self.assertEqual(parse_gametime("The game time is 357 tick(s)"), 357)
+        with self.assertRaises(RuntimeError):
+            parse_gametime("The command failed")
+
     def test_only_clientbound_play_ambient_payloads_are_selected(self):
         pos_and_dimension = struct.pack(">iii", -4, 100, 0) + b"minecraft:overworld"
         packet = {"state": "play", "dir": "s2c", "name": "custom_payload"}

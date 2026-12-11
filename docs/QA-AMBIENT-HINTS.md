@@ -32,7 +32,8 @@ drops a delayed cue when the local block is no longer an eligible kind.
    Stand two different players within eight blocks. With unopened hints enabled,
    both should get the cue without any claim being created.
 2. Have A take their one emerald and close the barrel. Leave B without a claim.
-   Enable refresh timers and explicitly `lootr schedule-refresh` for the
+   Enable refresh and decay timers, set `refresh_all=false` and
+   `decay_all=false` with empty timer filter lists, and explicitly `lootr schedule-refresh` for the
    test barrel. A should receive a refresh hint, B an unopened hint. Repeat
    with A farther than eight blocks or in Spectator and check that A no longer
    receives cues while B still sees their own unopened hint.

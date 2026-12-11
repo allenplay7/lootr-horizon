@@ -270,7 +270,8 @@ if __name__ == "__main__":
                                  "underwater_ruin_big", "underwater_ruin_small",
                                  "village/village_weaponsmith", "village/village_fisher",
                                  "nether_bridge", "stronghold_library",
-                                 "stronghold_corridor", "trial_chambers/entrance", "trial_chambers/corridor", "trial_chambers/supply"),
+                                 "stronghold_corridor", "trial_chambers/entrance", "trial_chambers/corridor",
+                                 "trial_chambers/intersection_barrel", "trial_chambers/supply"),
                         default="simple_dungeon", help="pending loot table and saved stack fixture")
     parser.add_argument("--fixture-armor-trims", action="store_true",
                         help="give four saved End City armor stacks vanilla trims")

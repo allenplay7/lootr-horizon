@@ -27,6 +27,17 @@ class JavaMigrationFixtureTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "Stacked water bucket"):
             migration.all_stacks('[{count: 3, id: "minecraft:water_bucket"}]')
 
+    def test_intersection_axe_keeps_exact_visible_components(self):
+        snbt = ('{components: {"minecraft:enchantments": {"minecraft:sharpness": 5}, '
+                '"minecraft:damage": 1000}, count: 1, id: "minecraft:diamond_axe"}')
+        migration.check_intersection_axe(snbt)
+        migration.check_intersection_axe(snbt.replace('id:', 'Slot: 4b, id:'))
+        for before, after in (("1000", "1001"), ("sharpness", "smite"), ("axe", "hoe"),
+                              ('5},', '5, "minecraft:unbreaking": 1},'),
+                              ('1000}', '1000, "minecraft:repair_cost": 1}')):
+            with self.subTest(after=after), self.assertRaisesRegex(RuntimeError, "axe changed"):
+                migration.check_intersection_axe(snbt.replace(before, after))
+
     def test_refuses_wrong_export_tag_table_or_offline_identity(self):
         manifest = {
             "disposable_fixture": True,
@@ -44,7 +55,8 @@ class JavaMigrationFixtureTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             path = root / "fixture.json"
-            for table in (migration.TRIAL_ENTRANCE, migration.VILLAGE_FISHER):
+            for table in (migration.TRIAL_ENTRANCE, migration.TRIAL_INTERSECTION_BARREL,
+                          migration.VILLAGE_FISHER):
                 valid = {**manifest, "loot_table": table}
                 path.write_text(json.dumps(valid))
                 self.assertEqual(migration.read_fixture(root), valid)

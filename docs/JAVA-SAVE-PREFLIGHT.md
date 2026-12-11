@@ -96,7 +96,7 @@ Staging accepts supported plain items from the 1.21.1 `simple_dungeon`,
 `shipwreck_supply`, `shipwreck_map`, `underwater_ruin_big`, `underwater_ruin_small`,
 `village/village_weaponsmith`, `village/village_fisher`, `pillager_outpost`, `nether_bridge`,
 `stronghold_library`, `stronghold_corridor`, `trial_chambers/entrance`,
-`trial_chambers/corridor`, and the
+`trial_chambers/corridor`, `trial_chambers/intersection_barrel`, and the
 checked `ancient_city`, `end_city_treasure`, `ruined_portal`, and `bastion_other`
 subsets, the standard Water Breathing potion from
 buried treasure, single-effect shipwreck stew, standard enchanted books, plain emeralds
@@ -707,6 +707,24 @@ claims following a full host restart. It also checks the signed seed, two
 iron ingots in the ordinary chest, and absence of loose items. This tests a
 Java-generated save upgrade and offline multiplayer isolation, not Windows,
 authenticated LAN, or Trial Chambers world generation in Horizon.
+
+#### Check Trial Chambers intersection barrel gear
+
+Use the same export and replay commands with
+`--fixture-table trial_chambers/intersection_barrel` and a new output directory.
+The Java fixture writes each of the nine vanilla table items into the stocked
+claim. It includes one Sharpness V diamond axe with 1,000 damage, a worn
+diamond pickaxe, and worn golden axe and pickaxe. The normal compass has no
+world reference. This is a controlled Java Lootr save, not a check that
+Horizon generates or rolls the same structure.
+
+The converter checks the diamond axe's one-item limit and damage below
+1,561. It preserves compatible vanilla mining and damage enchantments, and
+refuses unsupported levels, item patches or conflicting enchantments.
+The Linux runner checks that the migrated axe has the exact saved damage
+and enchantment before withdrawal, after withdrawal, and after reopening
+both spent claims following a full restart. The second player, neighboring
+ordinary chest and retained input are independent controls.
 
 #### Check ordinary village fisher loot
 

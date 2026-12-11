@@ -172,7 +172,7 @@ def script_step(pair, steps, ticks):
 
 def open_claim(server, players, name):
     other = next(p for p in PLAYERS if p != name)
-    console(server, f"tp {name} 4.5 100 2.5 180 18")
+    console(server, f"tp {name} 4.5 100 1.6 180 40")
     console(server, f"tp {other} 11.5 100 4.5")
     client, _ = players[name]
 
@@ -180,12 +180,23 @@ def open_claim(server, players, name):
         value = client.ask("state")
         pos = (value.get("player") or {}).get("position") or (0, 0, 0)
         return (value.get("screen") == "playing" and value.get("gamemode") == "survival"
-                and abs(pos[0] - 4.5) < .4 and abs(pos[2] - 2.5) < .4)
+                and abs(pos[0] - 4.5) < .4 and abs(pos[2] - 1.6) < .4)
 
     wait(arrived, f"{name} near test container")
-    wait(lambda: client.request(f"look-at block {SITE}").get("ok"), f"{name} aims at barrel")
-    script_step(players[name], {2: ["mouse right click"]}, 8)
-    wait(lambda: client.ask("state").get("screen") == "container", f"{name} sees its private menu")
+    wait(lambda: client.request(f"block {SITE}").get("block") in
+         {"minecraft:barrel", "lootr:lootr_barrel"}, f"{name} received the barrel")
+
+    def open_menu():
+        if client.ask("state").get("screen") == "container":
+            return True
+        result = client.request(f"interact {SITE}")
+        if result.get("screen") == "container":
+            return True
+        # Server and client may not both have processed the latest teleport yet.
+        time.sleep(0.6)
+        return False
+
+    wait(open_menu, f"{name} sees its private menu")
 
 
 def withdraw(pair):

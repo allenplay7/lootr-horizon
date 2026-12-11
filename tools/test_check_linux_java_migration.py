@@ -67,6 +67,7 @@ class JavaMigrationFixtureTests(unittest.TestCase):
             path = root / "fixture.json"
             for table in (migration.TRIAL_ENTRANCE, migration.TRIAL_INTERSECTION_BARREL,
                           migration.VILLAGE_FISHER, migration.VILLAGE_SNOWY_HOUSE,
+                          migration.VILLAGE_SHEPHERD,
                           migration.WOODLAND_MANSION):
                 valid = {**manifest, "loot_table": table}
                 path.write_text(json.dumps(valid))

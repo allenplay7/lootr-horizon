@@ -95,6 +95,7 @@ Staging accepts supported plain items from the 1.21.1 `simple_dungeon`,
 `abandoned_mineshaft`, `desert_pyramid`, `buried_treasure`,
 `shipwreck_supply`, `shipwreck_map`, `underwater_ruin_big`, `underwater_ruin_small`,
 `village/village_weaponsmith`, `village/village_fisher`, `village/village_snowy_house`,
+`village/village_shepherd`,
 `pillager_outpost`, `nether_bridge`,
 `stronghold_library`, `stronghold_corridor`, `trial_chambers/entrance`,
 `trial_chambers/corridor`, `trial_chambers/intersection_barrel`, and the checked
@@ -771,6 +772,20 @@ After withdrawal, the stocked Survival client consumes the soup. The Linux
 replay verifies the vanilla six food points and exactly one returned bowl,
 then reopens both spent claims following a full restart. The bowl, remaining
 private payout, neighboring ordinary chest and signed seed are checked again.
+
+#### Check village shepherd wool and working shears
+
+Use the same export and replay commands with
+`--fixture-table village/village_shepherd`. Java Lootr saves the five wool
+colors, an emerald, wheat, and one pair of shears. The fixture sets the
+shears to 97 damage to check used gear. Shears stay unstackable and
+must have damage below 238. The converter refuses enchantment or other
+unverified patches on shears.
+
+The stocked Survival client uses its migrated shears on an ordinary
+pumpkin. The replay checks the carved block, one point of wear and four
+vanilla pumpkin seeds. It then checks the saved pumpkin, wear and seed
+count after restart and reopens both exhausted claims.
 
 #### Check a vanilla ominous bottle
 

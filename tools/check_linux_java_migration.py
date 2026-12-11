@@ -16,8 +16,10 @@ DEPLETED, STOCKED = OFFLINE_NAMES
 TRIAL_ENTRANCE = "minecraft:chests/trial_chambers/entrance"
 TRIAL_INTERSECTION_BARREL = "minecraft:chests/trial_chambers/intersection_barrel"
 VILLAGE_FISHER = "minecraft:chests/village/village_fisher"
+VILLAGE_SNOWY_HOUSE = "minecraft:chests/village/village_snowy_house"
 WOODLAND_MANSION = "minecraft:chests/woodland_mansion"
 WATER_BUCKET = "minecraft:water_bucket"
+SOUP, BOWL = "minecraft:beetroot_soup", "minecraft:bowl"
 COMMON_CLAIM = Counter({
     "minecraft:diamond_pickaxe": 1, "minecraft:bucket": 16, "minecraft:enchanted_book": 1,
 })
@@ -34,6 +36,11 @@ EXPECTED = {
     VILLAGE_FISHER: COMMON_CLAIM + Counter({
         "minecraft:emerald": 1, "minecraft:cod": 3, "minecraft:salmon": 3,
         WATER_BUCKET: 3, "minecraft:barrel": 3, "minecraft:wheat_seeds": 3, "minecraft:coal": 3,
+    }),
+    VILLAGE_SNOWY_HOUSE: COMMON_CLAIM + Counter({
+        SOUP: 1, "minecraft:blue_ice": 1, "minecraft:snow_block": 1, "minecraft:furnace": 1,
+        "minecraft:snowball": 7, "minecraft:potato": 7, "minecraft:bread": 4,
+        "minecraft:beetroot_seeds": 5, "minecraft:emerald": 4, "minecraft:coal": 4,
     }),
     WOODLAND_MANSION: COMMON_CLAIM + Counter({
         "minecraft:chainmail_chestplate": 1, "minecraft:vex_armor_trim_smithing_template": 1,
@@ -118,7 +125,7 @@ def load_holders(server, manifest):
                   f"upgraded {key} chunk loads", 45)
 
 
-def check_state(server, manifest, *, unopened):
+def check_state(server, manifest, *, unopened, consumed=False):
     site, vanilla = (coords(manifest[k]) for k in ("lootr_container", "vanilla_chest"))
     table = manifest["loot_table"]
     stocked = EXPECTED[table]
@@ -132,6 +139,8 @@ def check_state(server, manifest, *, unopened):
         else:
             game.require(claim.endswith("block data: {}"), f"Claim is not exactly empty: {claim}")
         expected = stocked if name == STOCKED and not unopened else Counter()
+        if expected and consumed:
+            expected = expected - Counter({SOUP: 1}) + Counter({BOWL: 1})
         game.require(all_stacks(inventory) == expected, f"Wrong inventory for {name}: {inventory}")
         if name == STOCKED and table == TRIAL_INTERSECTION_BARREL:
             check_intersection_axe(claim if unopened else inventory)
@@ -187,6 +196,22 @@ def withdraw_both(server, players, pos):
         game.console(server, f"tp {name} {x-1.5} {y} {z+2.5}")
 
 
+def consume_snowy_house_soup(server, pair):
+    client, _ = pair
+
+    def food():
+        return (client.ask("state").get("player") or {}).get("food", 20)
+
+    game.console(server, f"effect give {STOCKED} minecraft:hunger 10 255 true")
+    game.wait(lambda: food() <= 12, "stocked owner is hungry enough for the soup")
+    game.console(server, f"effect clear {STOCKED} minecraft:hunger")
+    time.sleep(0.2)
+    before = food()
+    client.ask(f"select {SOUP}")
+    game.script_step(pair, {1: ["look 0 -80"], 3: ["mouse right down"], 37: ["mouse right up"]}, 42)
+    game.wait(lambda: food() == before + 6, "vanilla beetroot soup restores exactly six food points")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("candidate", "fixture", "resources", "rust-lib"):
@@ -215,21 +240,30 @@ def main():
         props.write("gamemode=creative\nforce-gamemode=true\n")
     shutil.copytree(original, world / "server/Fixture", dirs_exist_ok=True)
     (world / "server/config/lootr-server.conf").write_text("convert_on_chunk_load=false\n")
+    table = manifest["loot_table"]
+    consume = table == VILLAGE_SNOWY_HOUSE
     with game.phase(args, world, port, "withdraw", args.candidate) as (server, players):
         load_holders(server, manifest)
         check_state(server, manifest, unopened=True)
         withdraw_both(server, players, manifest["lootr_container"])
         check_state(server, manifest, unopened=False)
+        if consume:
+            consume_snowy_house_soup(server, players[STOCKED])
+            check_state(server, manifest, unopened=False, consumed=True)
     with game.phase(args, world, port, "restart", args.candidate) as (server, players):
         load_holders(server, manifest)
-        check_state(server, manifest, unopened=False)
+        check_state(server, manifest, unopened=False, consumed=consume)
         withdraw_both(server, players, manifest["lootr_container"])
-        check_state(server, manifest, unopened=False)
+        check_state(server, manifest, unopened=False, consumed=consume)
     game.require(fingerprint(original) == before, "The retained fixture input changed")
-    table = manifest["loot_table"]
     report = {"host": game.REV, "packages": packages, "players": 2, "fixture_source": manifest["source"],
               "loot_table": table, "stocked_owner_inventory": dict(EXPECTED[table]), "restart": True,
               "package_type": "native" if args.native_sdk_dir else "wasm"}
+    if consume:
+        report["beetroot_soup_consumed"] = True
+        report["vanilla_bowl_retained_after_restart"] = True
+        report["stocked_owner_inventory_after_restart"] = dict(
+            EXPECTED[table] - Counter({SOUP: 1}) + Counter({BOWL: 1}))
     (root / "result.json").write_text(json.dumps(report, indent=2) + "\n")
     for profile in ("server", *OFFLINE_NAMES):
         cache = world / profile / ".horizon-cache"

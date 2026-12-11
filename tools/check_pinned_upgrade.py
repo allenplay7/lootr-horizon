@@ -268,7 +268,7 @@ if __name__ == "__main__":
                                  "end_city_treasure", "ruined_portal", "bastion_other",
                                  "buried_treasure", "shipwreck_supply", "shipwreck_map", "pillager_outpost",
                                  "underwater_ruin_big", "underwater_ruin_small",
-                                 "village/village_weaponsmith", "village/village_fisher",
+                                 "village/village_weaponsmith", "village/village_fisher", "village/village_snowy_house",
                                  "nether_bridge", "stronghold_library",
                                  "stronghold_corridor", "trial_chambers/entrance", "trial_chambers/corridor",
                                  "trial_chambers/intersection_barrel", "trial_chambers/supply",

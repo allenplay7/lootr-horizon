@@ -94,7 +94,8 @@ team identities into individual accounts.
 Staging accepts supported plain items from the 1.21.1 `simple_dungeon`,
 `abandoned_mineshaft`, `desert_pyramid`, `buried_treasure`,
 `shipwreck_supply`, `shipwreck_map`, `underwater_ruin_big`, `underwater_ruin_small`,
-`village/village_weaponsmith`, `village/village_fisher`, `pillager_outpost`, `nether_bridge`,
+`village/village_weaponsmith`, `village/village_fisher`, `village/village_snowy_house`,
+`pillager_outpost`, `nether_bridge`,
 `stronghold_library`, `stronghold_corridor`, `trial_chambers/entrance`,
 `trial_chambers/corridor`, `trial_chambers/intersection_barrel`, and the checked
 `woodland_mansion`, `ancient_city`, `end_city_treasure`, `ruined_portal`, and `bastion_other`
@@ -756,6 +757,20 @@ entities, whose claims are migrated separately. The Linux replay checks exact
 counts and the three individual bucket stacks, private claims, the adjacent
 ordinary chest and no duplicate payout after restart. This verifies the saved
 item payload, not village generation or fishing behavior.
+
+#### Check snowy-village loot and beetroot soup
+
+Use the same export and replay commands with
+`--fixture-table village/village_snowy_house`. Java Lootr writes all ten ordinary
+table items into the stocked owner's claim. One beetroot soup, a plain furnace,
+blue ice, one snow block and seven snowballs exercise the added item types.
+Soup has a stack limit of one, snowballs have a limit of 16, and furnace item
+patches with block-entity data are refused rather than discarded.
+
+After withdrawal, the stocked Survival client consumes the soup. The Linux
+replay verifies the vanilla six food points and exactly one returned bowl,
+then reopens both spent claims following a full restart. The bowl, remaining
+private payout, neighboring ordinary chest and signed seed are checked again.
 
 #### Check a vanilla ominous bottle
 

@@ -175,6 +175,8 @@ public final class JavaLootrFixture implements FabricGameTest {
                 "iron_helmet", "iron_leggings", "oak_sapling", "obsidian"};
             case "village/village_fisher" -> new String[]{"emerald", "cod", "salmon", "water_bucket",
                 "water_bucket", "water_bucket", "barrel", "wheat_seeds", "coal"};
+            case "village/village_snowy_house" -> new String[]{"beetroot_soup", "blue_ice", "snow_block",
+                "furnace", "snowball", "potato", "bread", "beetroot_seeds", "emerald", "coal"};
             case "woodland_mansion" -> new String[]{"chainmail_chestplate",
                 "vex_armor_trim_smithing_template", "lead", "enchanted_golden_apple",
                 "music_disc_13", "music_disc_cat", "name_tag", "diamond_hoe", "diamond_chestplate",
@@ -394,6 +396,14 @@ public final class JavaLootrFixture implements FabricGameTest {
                         default -> 3;
                     };
                 }
+                if (table.equals("village/village_snowy_house")) {
+                    count = switch (extras[i]) {
+                        case "snowball", "potato" -> 7;
+                        case "beetroot_seeds" -> 5;
+                        case "bread", "emerald", "coal" -> 4;
+                        default -> 1;
+                    };
+                }
                 if (table.equals("trial_chambers/intersection_barrel")) {
                     count = switch (extras[i]) {
                         case "diamond" -> 3;
@@ -568,6 +578,13 @@ public final class JavaLootrFixture implements FabricGameTest {
                     || (table.equals("village/village_fisher") && !extras[i].equals("water_bucket"))
                     || extras[i].equals("tipped_arrow")
                     || (boundCompass && extras[i].equals("compass")) ? 64 : count;
+                if (table.equals("village/village_snowy_house")) {
+                    stackCap = switch (extras[i]) {
+                        case "beetroot_soup" -> 1;
+                        case "snowball" -> 16;
+                        default -> 64;
+                    };
+                }
                 if (table.equals("trial_chambers/intersection_barrel")) {
                     stackCap = switch (extras[i]) {
                         case "bucket" -> 16;

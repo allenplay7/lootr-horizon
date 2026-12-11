@@ -24,9 +24,14 @@ class JavaMigrationFixtureTests(unittest.TestCase):
     def test_water_buckets_must_remain_separate_stacks(self):
         self.assertEqual(migration.all_stacks('[{count: 1, id: "minecraft:water_bucket"}]'),
                          {migration.WATER_BUCKET: 1})
-        with self.assertRaisesRegex(RuntimeError, "Stacked water bucket"):
+        with self.assertRaisesRegex(RuntimeError, "Stacked minecraft:water_bucket"):
             migration.all_stacks('[{count: 3, id: "minecraft:water_bucket"}]')
 
+    def test_multiple_cakes_must_stay_unstacked(self):
+        one = '{count: 1, id: "minecraft:cake"}'
+        self.assertEqual(migration.all_stacks(f'[{", ".join([one] * 4)}]'), {migration.CAKE: 4})
+        with self.assertRaisesRegex(RuntimeError, "Stacked minecraft:cake"):
+            migration.all_stacks('[{count: 4, id: "minecraft:cake"}]')
     def test_intersection_axe_keeps_exact_visible_components(self):
         snbt = ('{components: {"minecraft:enchantments": {"minecraft:sharpness": 5}, '
                 '"minecraft:damage": 1000}, count: 1, id: "minecraft:diamond_axe"}')
@@ -73,6 +78,15 @@ class JavaMigrationFixtureTests(unittest.TestCase):
                 valid = {**manifest, "loot_table": table}
                 path.write_text(json.dumps(valid))
                 self.assertEqual(migration.read_fixture(root), valid)
+            for kind in ("chest", "barrel"):
+                selected = {**manifest, "loot_table": migration.TRIAL_INTERSECTION_CHEST,
+                            "lootr_kind": kind}
+                path.write_text(json.dumps(selected))
+                if kind == "chest":
+                    self.assertEqual(migration.read_fixture(root), selected)
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "unedited disposable"):
+                        migration.read_fixture(root)
             for field, bad in (("disposable_fixture", False), ("loot_table", "minecraft:empty"),
                                ("owners", {}), ("lootr_container", [False, 0, 0])):
                 path.write_text(json.dumps({**manifest, field: bad}))

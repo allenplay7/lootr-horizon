@@ -2779,6 +2779,47 @@ const TRIAL_ENTRANCE_SAMPLE: &[(&str, i32)] = &[
     ("minecraft:arrow", 10),
 ];
 
+const TRIAL_INTERSECTION_CHEST_SAMPLE: &[(&str, i32)] = &[
+    ("minecraft:diamond_block", 1),
+    ("minecraft:emerald_block", 3),
+    ("minecraft:diamond_axe", 1),
+    ("minecraft:diamond_pickaxe", 1),
+    ("minecraft:diamond", 2),
+    ("minecraft:cake", 1),
+    ("minecraft:cake", 1),
+    ("minecraft:cake", 1),
+    ("minecraft:cake", 1),
+    ("minecraft:amethyst_shard", 20),
+    ("minecraft:iron_block", 2),
+];
+
+#[test]
+fn trial_intersection_chest_preserves_plain_stack_limits_and_refuses_edited_cake() {
+    for &(id, count) in TRIAL_INTERSECTION_CHEST_SAMPLE {
+        let plain = plain_stack(id, count);
+        assert_eq!(stage::portable_stack(&plain), Ok(plain));
+    }
+    for (id, count) in [
+        ("minecraft:cake", 2),
+        ("minecraft:diamond_block", 65),
+        ("minecraft:emerald_block", 65),
+    ] {
+        assert!(stage::portable_stack(&plain_stack(id, count)).is_err());
+    }
+    let partial_cake = Tag::compound([
+        ("id", text("minecraft:cake")),
+        ("count", Tag::Int(1)),
+        (
+            "components",
+            Tag::compound([(
+                "minecraft:block_state",
+                Tag::compound([("bites", text("3"))]),
+            )]),
+        ),
+    ]);
+    assert!(stage::portable_stack(&partial_cake).is_err());
+}
+
 const TRIAL_INTERSECTION_BARREL_SAMPLE: &[(&str, i32)] = &[
     ("minecraft:diamond_axe", 1),
     ("minecraft:diamond_pickaxe", 1),
@@ -6249,6 +6290,10 @@ fn upstream_java_gametest_then_lootr_overlay() {
             "minecraft:chests/trial_chambers/entrance",
             TRIAL_ENTRANCE_SAMPLE,
         ),
+        Ok("trial_chambers/intersection") => (
+            "minecraft:chests/trial_chambers/intersection",
+            TRIAL_INTERSECTION_CHEST_SAMPLE,
+        ),
         Ok("trial_chambers/intersection_barrel") => (
             "minecraft:chests/trial_chambers/intersection_barrel",
             TRIAL_INTERSECTION_BARREL_SAMPLE,
@@ -6988,6 +7033,16 @@ fn upstream_java_gametest_then_lootr_overlay() {
             assert_eq!(stack, &worn_tool(plain_stack(id, count), 97));
         } else if table == "minecraft:chests/woodland_mansion" && id == MANSION_SAMPLE[0].0 {
             assert_eq!(stack, &mansion_mail_pair(97, "minecraft:vex").1);
+        } else if table == "minecraft:chests/trial_chambers/intersection" {
+            let expected = match id {
+                "minecraft:diamond_axe" => worn_tool(plain_stack(id, count), 1000),
+                "minecraft:diamond_pickaxe" => worn_tool(plain_stack(id, count), 900),
+                _ => plain_stack(id, count),
+            };
+            assert_eq!(
+                stack, &expected,
+                "saved intersection chest stack in slot {slot}"
+            );
         } else if table == "minecraft:chests/trial_chambers/intersection_barrel" {
             let expected = match id {
                 "minecraft:diamond_axe" => trial_intersection_axe_pair(1000, false).1,

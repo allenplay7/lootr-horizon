@@ -154,6 +154,9 @@ public final class JavaLootrFixture implements FabricGameTest {
             case "stronghold_corridor" -> new String[]{"ender_pearl", "eye_armor_trim_smithing_template"};
             case "trial_chambers/entrance" -> new String[]{"trial_key", "stick", "wooden_axe",
                 "honeycomb", "arrow"};
+            case "trial_chambers/intersection" -> new String[]{"diamond_block", "emerald_block",
+                "diamond_axe", "diamond_pickaxe", "diamond", "cake", "cake", "cake", "cake",
+                "amethyst_shard", "iron_block"};
             case "trial_chambers/intersection_barrel" -> new String[]{"diamond_axe", "diamond_pickaxe",
                 "diamond", "compass", "bucket", "golden_axe", "golden_pickaxe", "bamboo_planks", "baked_potato"};
             case "trial_chambers/corridor" -> new String[]{"iron_axe", "honeycomb", "stone_axe",
@@ -428,6 +431,14 @@ public final class JavaLootrFixture implements FabricGameTest {
                 if (table.equals("village/village_butcher")) {
                     count = extras[i].equals("emerald") ? 1 : 3;
                 }
+                if (table.equals("trial_chambers/intersection")) {
+                    count = switch (extras[i]) {
+                        case "emerald_block" -> 3;
+                        case "diamond", "iron_block" -> 2;
+                        case "amethyst_shard" -> 20;
+                        default -> 1;
+                    };
+                }
                 if (table.equals("trial_chambers/intersection_barrel")) {
                     count = switch (extras[i]) {
                         case "diamond" -> 3;
@@ -620,6 +631,18 @@ public final class JavaLootrFixture implements FabricGameTest {
                 }
                 if (table.equals("village/village_mason") || table.equals("village/village_butcher")) {
                     stackCap = 64;
+                }
+                if (table.equals("trial_chambers/intersection")) {
+                    stackCap = switch (extras[i]) {
+                        case "cake", "diamond_axe", "diamond_pickaxe" -> 1;
+                        default -> 64;
+                    };
+                    if (extras[i].equals("diamond_axe") || extras[i].equals("diamond_pickaxe")) {
+                        if (sample.method_7936() != 1561) {
+                            throw new IllegalStateException("unexpected Trial Intersection durability: " + id);
+                        }
+                        sample.method_7974(extras[i].equals("diamond_axe") ? 1000 : 900);
+                    }
                 }
                 if (table.equals("trial_chambers/intersection_barrel")) {
                     stackCap = switch (extras[i]) {

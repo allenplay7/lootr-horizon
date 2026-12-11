@@ -99,7 +99,8 @@ Staging accepts supported plain items from the 1.21.1 `simple_dungeon`,
 `village/village_mason`, `village/village_butcher`,
 `pillager_outpost`, `nether_bridge`,
 `stronghold_library`, `stronghold_corridor`, `trial_chambers/entrance`,
-`trial_chambers/corridor`, `trial_chambers/intersection_barrel`, and the checked
+`trial_chambers/corridor`, `trial_chambers/intersection`,
+`trial_chambers/intersection_barrel`, and the checked
 `woodland_mansion`, `ancient_city`, `end_city_treasure`, `ruined_portal`, and `bastion_other`
 subsets, the standard Water Breathing potion from
 buried treasure, single-effect shipwreck stew, standard enchanted books, plain emeralds
@@ -710,6 +711,20 @@ claims following a full host restart. It also checks the signed seed, two
 iron ingots in the ordinary chest, and absence of loose items. This tests a
 Java-generated save upgrade and offline multiplayer isolation, not Windows,
 authenticated LAN, or Trial Chambers world generation in Horizon.
+
+#### Check the Trial Chambers intersection chest
+
+Use the same export and replay commands with
+`--fixture-table trial_chambers/intersection --fixture-container chest`.
+The actual Java Lootr chest contains each of the eight ordinary table
+item types, including four separate cakes, plain diamond and emerald
+blocks, and worn diamond tools. The chest and barrel use distinct tables.
+
+The exporter checks cake's one-item limit and refuses unverified cake
+block-state patches. The Linux replay verifies all four cakes remain
+individual stacks and both worn tools keep their exact damage. The
+migrated chest and neighboring vanilla chest stay separate single
+containers through restart. No placement or eating check is implied.
 
 #### Check Trial Chambers intersection barrel gear
 

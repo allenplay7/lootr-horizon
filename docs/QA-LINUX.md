@@ -60,3 +60,39 @@ Wasm packages. For downloaded release assets, use the separate
 This runner does not validate Windows loader behavior, authenticated LAN,
 rendering, or sound. It is not a replacement for their platform-specific
 fixtures.
+
+## Native package mode
+
+The same smoke test can make a disposable Linux installation from an API-only
+native Lootr source archive. It uses the pinned host's SDK entry template and
+dynamic loader. It leaves the source archive unchanged, places the extracted
+package beside the fixed game executable, and builds a checked shared library
+from a separate source copy for each client/server target. No Wasm copy of
+Lootr is installed in this mode. Only compile native archives you trust.
+
+In addition to the prepared resources and pinned Rust toolchain, put these
+four archives from the [pinned Horizon SDK release](../reference/horizon-sdk/README.md)
+in one folder. Leave them compressed.
+
+- `runtime-x86_64-unknown-linux-gnu.tar.xz`
+- `runtime-x86_64-unknown-linux-gnu-server.tar.xz`
+- `api-x86_64-unknown-linux-gnu.tar.xz`
+- `api-x86_64-unknown-linux-gnu-server.tar.xz`
+
+The tool checks all four archive hashes against the repository-pinned SDK
+index and checks the exact compiler identity before loading any fixture.
+
+```sh
+python tools/check_linux_gameplay.py \
+  --native-sdk-dir /path/to/pinned-sdk-archives \
+  --resources /path/to/prepared/26.3 \
+  --rust-lib "$(rustc +1.99.1 --print target-libdir)" \
+  --candidate dist/lootr-0.4.5.hmod \
+  --baseline /path/to/lootr-0.4.4.hmod
+```
+
+The baseline can be the downloaded [v0.4.4 release archive](https://github.com/allenplay7/lootr-horizon/releases/tag/v0.4.4)
+after verifying it against its published SHA-256. Omit it for just the
+fresh-world and restart checks. `result.json` records the exact input hashes
+and distinguishes native from Wasm runs. It verifies the Linux native loader,
+not the Windows Launcher, authenticated LAN, or graphical and audio behavior.

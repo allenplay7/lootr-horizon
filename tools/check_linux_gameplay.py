@@ -1,4 +1,4 @@
-"""Exercise a Lootr Wasm package on the pinned Linux host and two headless clients."""
+"""Exercise a Lootr package on the pinned Linux host and two headless clients."""
 import argparse
 from collections import Counter
 from contextlib import ExitStack, contextmanager
@@ -108,9 +108,14 @@ def console(server, command):
 @contextmanager
 def launch(args, home, label, archive, *, port=None, name=None):
     client = name is not None
-    distribution = runtime(args.runtime_dir, server=not client)
-    (home / "horizon-mods").mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(archive, home / "horizon-mods/lootr.hmod")
+    if native_builds := getattr(args, "native_builds", {}):
+        executable, deps, _ = native_builds[archive]["client" if client else "server"]
+        home.mkdir(parents=True, exist_ok=True)
+    else:
+        distribution = runtime(args.runtime_dir, server=not client)
+        executable, deps = distribution / "bin/horizon-client", distribution / "deps"
+        (home / "horizon-mods").mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(archive, home / "horizon-mods/lootr.hmod")
     (home / "horizon-mods.txt").write_text("mod.lootr:true\n")
     if client:
         (home / "options.txt").write_text("wasm.compile_timeout_secs:120\n")
@@ -120,9 +125,9 @@ def launch(args, home, label, archive, *, port=None, name=None):
     env = os.environ | {
         "HORIZON_HOME": str(home), "XDG_CONFIG_HOME": str(home / "xdg-config"),
         "XDG_DATA_HOME": str(home / "xdg-data"), "HORIZON_NO_AUDIO": "1",
-        "LD_LIBRARY_PATH": f"{distribution / 'deps'}:{args.rust_lib}",
+        "LD_LIBRARY_PATH": f"{deps}:{args.rust_lib}",
     }
-    command = [distribution / "bin/horizon-client", "--resources", args.resources,
+    command = [executable, "--resources", args.resources,
                "--control-socket", endpoint]
     if client:
         command += ["--headless", "--game-dir", home, "--home", home,
@@ -259,30 +264,30 @@ def check_state(server, second_spent):
             "Unexpected dropped items")
 
 
-def captured_barrel_sounds(args, root, label, site):
+def captured_barrel_sounds(args, root, label, site, *, near=PLAYERS):
     # Sound coordinates are fixed-point eighths of blocks, at the holder center.
     point = tuple(8 * int(axis) + 4 for axis in site.split())
     if site == VANILLA:
         # The pinned vanilla east-facing barrel plays at its front face.
         point = (point[0] + 4, point[1], point[2])
     return {
-        name: barrel_receipts(root / name / f"{label}-packets.jsonl", args.sound_ids, point)
+        name: barrel_receipts(root / name / f"{label}-packets.jsonl", args.sound_ids, point if name in near else None)
         for name in PLAYERS
     }
 
 
-def verify_sound_step(args, root, label, site, action, edge=None):
-    before = captured_barrel_sounds(args, root, label, site)
+def verify_sound_step(args, root, label, site, action, edge=None, *, near=PLAYERS):
+    before = captured_barrel_sounds(args, root, label, site, near=near)
     action()
     wanted = {
-        name: count + Counter({(edge, BLOCK_CATEGORY): 1}) if edge else count
+        name: count + Counter({(edge, BLOCK_CATEGORY): 1}) if edge and name in near else count
         for name, count in before.items()
     }
     if edge:
-        wait(lambda: captured_barrel_sounds(args, root, label, site) == wanted,
-             f"one {edge} sound on both clients at {site}", 6)
+        wait(lambda: captured_barrel_sounds(args, root, label, site, near=near) == wanted,
+             f"one {edge} sound on each nearby client at {site}", 6)
     time.sleep(0.5)
-    actual = captured_barrel_sounds(args, root, label, site)
+    actual = captured_barrel_sounds(args, root, label, site, near=near)
     require(actual == wanted, f"Unexpected {edge or 'silent step'} sounds at {site}: {actual}, expected {wanted}")
 
 
@@ -294,14 +299,24 @@ def exercise_barrel_sounds(args, root, label, server, players):
         client.ask("close")
         wait(lambda: client.ask("state")["screen"] == "playing", f"{name} closes their menu")
 
-    def step(site, action, edge=None):
-        verify_sound_step(args, root, label, site, action, edge)
+    def step(site, action, edge=None, *, near=PLAYERS):
+        verify_sound_step(args, root, label, site, action, edge, near=near)
 
     step(SITE, lambda: open_claim(server, players, a), "open")
     step(SITE, lambda: open_claim(server, players, b, side_by_side=True))
     require(players[a][0].ask("state")["screen"] == "container", "The first private viewer was displaced")
     step(SITE, lambda: close(a))
     step(SITE, lambda: close(b), "close")
+
+    # The block sound must stay at its source, not be moved toward a remote
+    # observer. Compare the distant client's barrel receipts at every position.
+    console(server, "fill 29 99 3 32 99 6 minecraft:stone")
+    console(server, f"tp {b} 30.5 100 4.5")
+    wait(lambda: abs((players[b][0].ask("state").get("player") or {}).get("position", [0])[0]
+                     - 30.5) < 0.5, "second client outside barrel sound range")
+    step(SITE, lambda: open_claim(server, players, a, side_by_side=True), "open", near=(a,))
+    step(SITE, lambda: close(a), "close", near=(a,))
+
     step(VANILLA, lambda: open_claim(server, players, a, site=VANILLA, private=False), "open")
     step(VANILLA, lambda: close(a), "close")
 
@@ -315,14 +330,16 @@ def exercise_barrel_sounds(args, root, label, server, players):
     step(replacement, lambda: close(a))
     require("Test passed" in console(server, f"execute if block {replacement} minecraft:stone"),
             "The replacement did not remain stone")
-    print("Both clients received the expected barrel edges, vanilla cues, and no stale replacement close", flush=True)
+    print("Both clients received the expected barrel edges, distance silence, vanilla cues, and no stale replacement close", flush=True)
 
 
 @contextmanager
 def phase(args, root, port, label, archive, *, capture=False):
     with ExitStack() as stack:
         server = stack.enter_context(launch(args, root / "server", label, archive))
-        require({"id": "lootr", "version": version(archive)} in server.ask("server-mods")["mods"],
+        native_builds = getattr(args, "native_builds", {})
+        installed = native_builds[archive]["server"][2] if native_builds else version(archive)
+        require({"id": "lootr", "version": installed} in server.ask("server-mods")["mods"],
                 f"{archive.name} failed to load")
         players = {}
         for name in PLAYERS:
@@ -404,8 +421,10 @@ def scenario(args, root, old=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--candidate", type=Path, required=True)
-    parser.add_argument("--baseline", type=Path, help="Previous Lootr Wasm package for a separate stopped-save upgrade")
-    parser.add_argument("--runtime-dir", type=Path, required=True, help="Pinned full client and server SDK runtime directories")
+    parser.add_argument("--baseline", type=Path, help="Previous Lootr package for a separate stopped-save upgrade")
+    loader = parser.add_mutually_exclusive_group(required=True)
+    loader.add_argument("--runtime-dir", type=Path, help="Pinned client and server runtime directories for Wasm")
+    loader.add_argument("--native-sdk-dir", type=Path, help="Directory with both pinned runtime and API SDK archives. Compiles trusted native source inputs.")
     parser.add_argument("--resources", type=Path, required=True, help="Prepared Minecraft 26.3 resources")
     parser.add_argument("--rust-lib", type=Path, required=True, help="Pinned Rust runtime directory from rustc --print target-libdir")
     parser.add_argument("--sound-probe", type=Path, help="Pinned Horizon checkout supplying tools/net_capture.py")
@@ -425,16 +444,31 @@ def main():
                         "crates/horizon-protocol/src/ids.rs"], check=True)
         args.start_capture = runpy.run_path(str(args.sound_probe / "tools/net_capture.py"))["start_background"]
         args.sound_ids = load_sound_ids(args.resources)
-    runtime(args.runtime_dir, server=True)
-    runtime(args.runtime_dir, server=False)
+    if args.runtime_dir:
+        runtime(args.runtime_dir, server=True)
+        runtime(args.runtime_dir, server=False)
     require((args.resources / "data").is_dir(), "Missing prepared resources")
     require(args.output_dir.is_dir(), "Output parent must be a directory")
     root = Path(tempfile.mkdtemp(prefix="lootr-linux-", dir=args.output_dir))
-    inputs = {"candidate": {"version": version(args.candidate), "sha256": digest(args.candidate)}}
-    if args.baseline:
-        inputs["baseline"] = {"version": version(args.baseline), "sha256": digest(args.baseline)}
-        require(inputs["baseline"]["version"] != inputs["candidate"]["version"], "Upgrade needs two distinct Lootr versions")
     print(f"Disposable output: {root}", flush=True)
+    archives = {"candidate": args.candidate}
+    if args.baseline:
+        archives["baseline"] = args.baseline
+    args.native_builds = {}
+    inputs = {}
+    if args.native_sdk_dir:
+        from linux_native_fixture import Builder
+        builder = Builder(args.native_sdk_dir, root / "sdk")
+    for label, archive in archives.items():
+        if args.native_sdk_dir:
+            builds = builder.install(archive, root / "installed" / label)
+            args.native_builds[archive] = builds
+            release = builds["server"][2]
+        else:
+            release = version(archive)
+        inputs[label] = {"version": release, "sha256": digest(archive)}
+    if args.baseline:
+        require(inputs["baseline"]["version"] != inputs["candidate"]["version"], "Upgrade needs two distinct Lootr versions")
     modes = [("fresh", None)]
     if args.baseline:
         modes.append(("upgrade", args.baseline))
@@ -449,7 +483,9 @@ def main():
             if cache.is_dir():
                 shutil.rmtree(cache)
     result = {"host": REV, "packages": inputs, "passed": [name for name, _ in modes],
-              "players": 2, "authentication": "offline-loopback", "barrel_sound_receipts_checked": bool(args.sound_probe)}
+              "players": 2, "authentication": "offline-loopback",
+              "package_type": "native" if args.native_sdk_dir else "wasm",
+              "barrel_sound_receipts_checked": bool(args.sound_probe)}
     (root / "result.json").write_text(json.dumps(result, indent=2) + "\n")
     print(root / "result.json", flush=True)
 

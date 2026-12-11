@@ -49,7 +49,7 @@ chest or shulker lid animation, a private first-claim cue, or timer particles.
    checks after the stopped v0.4.4 fixture upgrade.
 
 Rust unit coverage tests the edge transitions, overlap between distinct
-holders, and sound-event selection. The SDK typed level sound takes the
+holders, independent dimension unload, and sound-event selection. The SDK typed level sound takes the
 remote broadcast path on the pinned host. The vanilla positional sound
 command is issued on the authority's level tick, outside a guest's turn,
 so it can target nearby remote players and the integrated local player
@@ -60,9 +60,15 @@ through the game's normal positional playback path.
 Follow the [headless runner setup](QA-LINUX.md), then add
 `--sound-probe /path/to/pinned/horizon/source`. This uses the exact host
 revision's capture tool on loopback and saves packets in the disposable
-profiles. It tests the converted barrel's opening and closing edges on
-both clients, ordinary barrel cues, silence after a same-position holder
-replacement, and no playback from saved occupancy on restart. Pass both
-the candidate and v0.4.4 Wasm baseline to repeat on an upgraded world.
+profiles. Use `--native-sdk-dir` with native archives or `--runtime-dir`
+with Wasm archives. Pass the candidate and matching v0.4.4 baseline for
+a separate stopped-save upgrade.
+
+The runner checks first-open and last-close packets for both nearby
+clients, ordinary barrel cues, silence after a same-position holder
+replacement, and no playback from saved occupancy on restart. It moves
+one client out of range, then checks the nearby client still gets cues
+at the source position and the distant client gets none at any position.
+
 This is a barrel packet receipt, not a physical audio or GUI test and not
 a replacement for the four-family fixture above.

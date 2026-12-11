@@ -105,7 +105,10 @@ fn sound_command(dimension: &str, pos: [i32; 3], sound: &'static str) -> Option<
 mod tests {
     use super::*;
 
-    use api::{prelude::BlockEntitiesHost, testing::FakeHost};
+    use api::{
+        prelude::BlockEntitiesHost,
+        testing::{FakeHost, FakeLevel},
+    };
 
     fn holder(host: &mut FakeHost, pos: [i32; 3]) -> Container {
         let level = host.level.level();
@@ -141,6 +144,24 @@ mod tests {
             viewer_edges(&HashSet::from([a, b]), &HashSet::from([b, c])),
             [(a, Edge::LastViewer), (c, Edge::FirstViewer)]
         );
+    }
+
+    #[test]
+    fn unloading_one_dimension_forgets_only_its_viewers() {
+        let mut overworld_host = FakeHost::new();
+        let mut nether_host = FakeHost::new();
+        nether_host.level = FakeLevel::new("minecraft:the_nether");
+        let overworld = holder(&mut overworld_host, [4, 100, 0]);
+        let nether = holder(&mut nether_host, [4, 100, 0]);
+        assert_ne!(overworld.level, nether.level);
+
+        let sounds = Sounds::default();
+        sounds.flush(&mut overworld_host, overworld.level, [overworld]);
+        sounds.flush(&mut nether_host, nether.level, [nether]);
+        sounds.level_unload("minecraft:overworld");
+        let viewed = sounds.viewed.lock().unwrap();
+        assert!(!viewed.contains_key(&overworld.level));
+        assert_eq!(viewed.get(&nether.level), Some(&HashSet::from([nether])));
     }
 
     #[test]

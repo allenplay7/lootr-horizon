@@ -611,9 +611,9 @@ public final class JavaLootrFixture implements FabricGameTest {
                         var protection = world.method_30349().method_46762(class_7924.field_41265)
                             .method_46747(class_5321.method_29179(class_7924.field_41265,
                                 class_2960.method_60654("minecraft:protection")));
-                        var enchantments = new class_9304.class_9305(class_9304.field_49385);
-                        enchantments.method_57547(protection, 4);
-                        class_1890.method_57530(sample, enchantments.method_57549());
+                        var chestplateEnchantments = new class_9304.class_9305(class_9304.field_49385);
+                        chestplateEnchantments.method_57547(protection, 4);
+                        class_1890.method_57530(sample, chestplateEnchantments.method_57549());
                         armorTrim(world, sample, "copper", "vex", true);
                     }
                 }

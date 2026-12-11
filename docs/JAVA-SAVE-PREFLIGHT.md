@@ -671,6 +671,33 @@ vanilla wear while the base dye and layers remained unchanged. Restart again
 and confirm that only one shield exists in the owner's inventory, neither
 claim refills, and the adjacent vanilla chest still holds two iron ingots.
 
+#### Check a vanilla ominous bottle
+
+The bounded Java 1.21.1 profile accepts ordinary ominous bottles with no
+override (Bad Omen I) or the canonical integer amplifier 0 through 4.
+The stack limit is 64. Non-integer and out-of-range values or unrelated
+component patches fail closed. This does not migrate vaults or trial spawners.
+
+Run the pinned offline DataFixer as above and capture its output:
+
+```sh
+HORIZON_RESOURCES=/path/to/prepared/26.3 \
+  python tools/check_pinned_upgrade.py /path/to/pinned/horizon/source > ominous-datafix.log
+```
+
+It checks every vanilla amplifier against the pinned DataFixer, then reads
+three level-IV bottles back from a private claim in a synthetic migrated
+region. The separate [Linux gameplay fixture](QA-LINUX.md) can load that
+exact recorded stack into a disposable claim in the pinned runtime. Use
+`tools/check_linux_ominous_migration.py` with the normal candidate,
+resources and Rust library arguments, either `--native-sdk-dir` or
+`--runtime-dir`, and `--datafix-log ominous-datafix.log`. It checks the
+staged stack across restart, allows only the stocked owner to withdraw it,
+checks Survival drinking and the remaining count, and reopens both spent
+claims after a full restart. The ordinary barrel and both inventories are
+checked independently. This is a synthetic Java-to-Horizon migration plus
+live item check, not a Java-generated trial vault fixture.
+
 #### Check a crafted firework rocket
 
 Use `--fixture-table stronghold_library --fixture-container barrel --fixture-firework-rocket`.

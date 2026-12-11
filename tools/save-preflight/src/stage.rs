@@ -139,6 +139,7 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:nether_wart", 64),
     ("minecraft:oak_sapling", 64),
     ("minecraft:obsidian", 64),
+    (OMINOUS_BOTTLE, 64),
     ("minecraft:paper", 64),
     ("minecraft:poisonous_potato", 64),
     ("minecraft:potato", 64),
@@ -169,6 +170,8 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
 const ENCHANTED_BOOK: &str = "minecraft:enchanted_book";
 const WRITTEN_BOOK: &str = "minecraft:written_book";
 const WRITTEN_BOOK_CONTENT: &str = "minecraft:written_book_content";
+const OMINOUS_BOTTLE: &str = "minecraft:ominous_bottle";
+const OMINOUS_AMPLIFIER: &str = "minecraft:ominous_bottle_amplifier";
 const FIREWORK_ROCKET: &str = "minecraft:firework_rocket";
 const FIREWORK_STAR: &str = "minecraft:firework_star";
 const FIREWORK_EXPLOSION: &str = "minecraft:firework_explosion";
@@ -780,6 +783,7 @@ pub(super) fn portable_stack(item: &Tag) -> Result<Tag> {
             patch
         }
         GOAT_HORN => migrate_horn(patch)?,
+        OMINOUS_BOTTLE => migrate_ominous_bottle(patch)?,
         FIREWORK_ROCKET => migrate_firework_rocket(patch)?,
         FIREWORK_STAR => migrate_firework_star(patch)?,
         CROSSBOW => migrate_crossbow(patch)?,
@@ -1003,6 +1007,19 @@ fn is_dyed_item(id: &str, suffix: &str) -> bool {
     id.strip_prefix("minecraft:")
         .and_then(|item| item.strip_suffix(suffix))
         .is_some_and(|dye| DYE_COLORS.contains(&dye))
+}
+
+fn migrate_ominous_bottle(patch: Compound) -> Result<Compound> {
+    // Both the Java 1.21.1 item codec and the pinned Horizon registry use a
+    // canonical integer amplifier, where 0 is the implicit level-I default.
+    // Never clamp malformed input or silently strip a different component.
+    if patch.is_empty()
+        || (patch.len() == 1
+            && matches!(patch.get(&OMINOUS_AMPLIFIER.into()), Some(Tag::Int(0..=4))))
+    {
+        return Ok(patch);
+    }
+    Err("unsupported Java ominous bottle amplifier or component".into())
 }
 
 fn migrate_firework_rocket(patch: Compound) -> Result<Compound> {

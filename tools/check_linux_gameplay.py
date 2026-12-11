@@ -280,7 +280,7 @@ def phase(args, root, port, label, archive):
         console(server, "save-all flush")
 
 
-def scenario(args, root, old=None):
+def initialize_world(root):
     server_home = root / "server"
     shutil.copytree(ROOT / "tests/fixtures/custom-loot-pack", server_home / "Fixture/datapacks/lootr_qa")
     (server_home / "eula.txt").write_text("eula=true\n")
@@ -293,6 +293,12 @@ def scenario(args, root, old=None):
         "level-name=Fixture\nlevel-seed=42\nspawn-monsters=false\nwasm.compile_timeout_secs=120\n"
     )
     (server_home / "config").mkdir()
+    return port
+
+
+def scenario(args, root, old=None):
+    port = initialize_world(root)
+    server_home = root / "server"
     config = server_home / "config/lootr-server.conf"
     if not old:
         config.write_text("convert_on_chunk_load=false\n")
@@ -325,6 +331,28 @@ def scenario(args, root, old=None):
     print("PASS", "save upgrade" if old else "fresh world", "and process restart", flush=True)
 
 
+def prepare_package_inputs(args, root):
+    archives = {"candidate": args.candidate}
+    if args.baseline:
+        archives["baseline"] = args.baseline
+    args.native_builds = {}
+    inputs = {}
+    if args.native_sdk_dir:
+        from linux_native_fixture import Builder
+        builder = Builder(args.native_sdk_dir, root / "sdk")
+    for label, archive in archives.items():
+        if args.native_sdk_dir:
+            builds = builder.install(archive, root / "installed" / label)
+            args.native_builds[archive] = builds
+            release = builds["server"][2]
+        else:
+            release = version(archive)
+        inputs[label] = {"version": release, "sha256": digest(archive)}
+    if args.baseline:
+        require(inputs["baseline"]["version"] != inputs["candidate"]["version"], "Upgrade needs two distinct Lootr versions")
+    return inputs
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--candidate", type=Path, required=True)
@@ -350,24 +378,7 @@ def main():
     require(args.output_dir.is_dir(), "Output parent must be a directory")
     root = Path(tempfile.mkdtemp(prefix="lootr-linux-", dir=args.output_dir))
     print(f"Disposable output: {root}", flush=True)
-    archives = {"candidate": args.candidate}
-    if args.baseline:
-        archives["baseline"] = args.baseline
-    args.native_builds = {}
-    inputs = {}
-    if args.native_sdk_dir:
-        from linux_native_fixture import Builder
-        builder = Builder(args.native_sdk_dir, root / "sdk")
-    for label, archive in archives.items():
-        if args.native_sdk_dir:
-            builds = builder.install(archive, root / "installed" / label)
-            args.native_builds[archive] = builds
-            release = builds["server"][2]
-        else:
-            release = version(archive)
-        inputs[label] = {"version": release, "sha256": digest(archive)}
-    if args.baseline:
-        require(inputs["baseline"]["version"] != inputs["candidate"]["version"], "Upgrade needs two distinct Lootr versions")
+    inputs = prepare_package_inputs(args, root)
     modes = [("fresh", None)]
     if args.baseline:
         modes.append(("upgrade", args.baseline))

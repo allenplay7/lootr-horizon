@@ -197,6 +197,7 @@ def open_claim(server, players, name):
         return False
 
     wait(open_menu, f"{name} sees its private menu")
+    require(claim(server, name) is not None, f"{name} did not receive a private menu")
 
 
 def withdraw(pair):
@@ -285,7 +286,9 @@ def scenario(args, root, old=None):
         "level-name=Fixture\nlevel-seed=42\nspawn-monsters=false\nwasm.compile_timeout_secs=120\n"
     )
     (server_home / "config").mkdir()
-    (server_home / "config/lootr-server.conf").write_text("convert_on_chunk_load=false\n")
+    config = server_home / "config/lootr-server.conf"
+    if not old:
+        config.write_text("convert_on_chunk_load=false\n")
     a, b = PLAYERS
     with phase(args, root, port, "baseline" if old else "fresh", old or args.candidate) as (server, players):
         setup(server)
@@ -296,6 +299,9 @@ def scenario(args, root, old=None):
         open_claim(server, players, b)
         players[b][0].ask("close")
         check_state(server, second_spent=False)
+    if old:
+        # v0.4.4 treats this newer setting as invalid and disables conversion.
+        config.write_text("convert_on_chunk_load=false\n")
     with phase(args, root, port, "upgrade" if old else "first-restart", args.candidate) as (server, players):
         check_state(server, second_spent=False)
         for name in PLAYERS:
@@ -319,12 +325,15 @@ def main():
     parser.add_argument("--runtime-dir", type=Path, required=True, help="Pinned full client and server SDK runtime directories")
     parser.add_argument("--resources", type=Path, required=True, help="Prepared Minecraft 26.3 resources")
     parser.add_argument("--rust-lib", type=Path, required=True, help="Pinned Rust runtime directory from rustc --print target-libdir")
+    parser.add_argument("--only", choices=("fresh", "upgrade"), help="Run just one case")
     parser.add_argument("--output-dir", type=Path, default=Path(tempfile.gettempdir()),
                         help="Existing parent for a new disposable fixture directory")
     args = parser.parse_args()
     for key, path in vars(args).items():
-        if path is not None:
+        if isinstance(path, Path):
             setattr(args, key, path.resolve(strict=True))
+    if args.only == "upgrade" and not args.baseline:
+        parser.error("--only upgrade requires --baseline")
     runtime(args.runtime_dir, server=True)
     runtime(args.runtime_dir, server=False)
     require((args.resources / "data").is_dir(), "Missing prepared resources")
@@ -338,6 +347,8 @@ def main():
     modes = [("fresh", None)]
     if args.baseline:
         modes.append(("upgrade", args.baseline))
+    if args.only:
+        modes = [(name, old) for name, old in modes if name == args.only]
     for name, old in modes:
         folder = root / name
         scenario(args, folder, old)

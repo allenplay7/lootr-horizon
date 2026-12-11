@@ -35,7 +35,8 @@ python tools/check_linux_gameplay.py \
   --baseline /path/to/lootr-0.4.4-wasm.hmod
 ```
 
-Omit `--baseline` for just the fresh-world check. The runner creates its own
+Omit `--baseline` for just the fresh-world check or pass `--only upgrade`
+with both packages to run just the upgrade. The runner creates its own
 test world and client homes in a new temp directory. Use `--output-dir` to
 choose the parent, not an existing save. Allow about 1.5 GB of temporary disk
 space for caches and world data. On success the enlarged caches are removed.

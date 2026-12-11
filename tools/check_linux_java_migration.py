@@ -1,6 +1,7 @@
 """Verify a checked upstream-Java save export on pinned Linux Horizon."""
 import argparse
 from collections import Counter
+from itertools import permutations
 import json
 from pathlib import Path
 import re
@@ -15,6 +16,7 @@ DEPLETED, STOCKED = OFFLINE_NAMES
 TRIAL_ENTRANCE = "minecraft:chests/trial_chambers/entrance"
 TRIAL_INTERSECTION_BARREL = "minecraft:chests/trial_chambers/intersection_barrel"
 VILLAGE_FISHER = "minecraft:chests/village/village_fisher"
+WOODLAND_MANSION = "minecraft:chests/woodland_mansion"
 WATER_BUCKET = "minecraft:water_bucket"
 COMMON_CLAIM = Counter({
     "minecraft:diamond_pickaxe": 1, "minecraft:bucket": 16, "minecraft:enchanted_book": 1,
@@ -33,6 +35,14 @@ EXPECTED = {
         "minecraft:emerald": 1, "minecraft:cod": 3, "minecraft:salmon": 3,
         WATER_BUCKET: 3, "minecraft:barrel": 3, "minecraft:wheat_seeds": 3, "minecraft:coal": 3,
     }),
+    WOODLAND_MANSION: COMMON_CLAIM + Counter({
+        "minecraft:chainmail_chestplate": 1, "minecraft:vex_armor_trim_smithing_template": 1,
+        "minecraft:lead": 1, "minecraft:enchanted_golden_apple": 1, "minecraft:music_disc_13": 1,
+        "minecraft:music_disc_cat": 1, "minecraft:name_tag": 1, "minecraft:diamond_hoe": 1,
+        "minecraft:diamond_chestplate": 1, "minecraft:melon_seeds": 4, "minecraft:pumpkin_seeds": 4,
+        "minecraft:beetroot_seeds": 4, "minecraft:gunpowder": 8, "minecraft:rotten_flesh": 8,
+        "minecraft:string": 8, "minecraft:coal": 4,
+    }),
 }
 
 
@@ -49,12 +59,25 @@ def all_stacks(snbt):
     return counts
 
 
+def check_exact_components(snbt, item, choices):
+    """Match precisely one known fixture stack regardless of printed field ordering."""
+    fields = "|".join(re.escape(", ".join(parts)) for option in choices for parts in permutations(option))
+    shape = (r'\{components: \{(?:' + fields
+             + r')\}, count: 1, (?:Slot: \d+b, )?id: "' + re.escape(item) + r'"\}')
+    game.require(len(re.findall(shape, snbt)) == 1, f"Saved {item} changed: {snbt}")
+
+
 def check_intersection_axe(snbt):
-    enchants = re.escape('"minecraft:enchantments": {"minecraft:sharpness": 5}')
-    wear = re.escape('"minecraft:damage": 1000')
-    shape = (r'\{components: \{(?:' + enchants + ', ' + wear + '|' + wear + ', ' + enchants
-             + r')\}, count: 1, (?:Slot: \d+b, )?id: "minecraft:diamond_axe"\}')
-    game.require(len(re.findall(shape, snbt)) == 1, f"Saved intersection axe changed: {snbt}")
+    fields = ('"minecraft:enchantments": {"minecraft:sharpness": 5}', '"minecraft:damage": 1000')
+    check_exact_components(snbt, "minecraft:diamond_axe", [fields])
+
+
+def check_mansion_mail(snbt):
+    fields = ('"minecraft:enchantments": {"minecraft:protection": 4}', '"minecraft:damage": 97')
+    trim = 'material: "minecraft:copper"', 'pattern: "minecraft:vex"'
+    choices = [(*fields, '"minecraft:trim": {' + ", ".join(order) + '}')
+               for order in permutations(trim)]
+    check_exact_components(snbt, "minecraft:chainmail_chestplate", choices)
 
 
 def read_fixture(folder):
@@ -112,6 +135,8 @@ def check_state(server, manifest, *, unopened):
         game.require(all_stacks(inventory) == expected, f"Wrong inventory for {name}: {inventory}")
         if name == STOCKED and table == TRIAL_INTERSECTION_BARREL:
             check_intersection_axe(claim if unopened else inventory)
+        if name == STOCKED and table == WOODLAND_MANSION:
+            check_mansion_mail(claim if unopened else inventory)
     game.require(game.console(server, f"data get block {site} lootr_table_seed").endswith("-4000000000L"),
                  "Migrated signed seed changed")
     vanilla_items = game.console(server, f"data get block {vanilla} Items")

@@ -4458,6 +4458,73 @@ fn fortress_loot_keeps_vanilla_counts_and_refuses_unverified_gear_components() {
     }
 }
 
+const MANSION_SAMPLE: &[(&str, i32)] = &[
+    ("minecraft:chainmail_chestplate", 1),
+    ("minecraft:vex_armor_trim_smithing_template", 1),
+    ("minecraft:lead", 1),
+    ("minecraft:enchanted_golden_apple", 1),
+    ("minecraft:music_disc_13", 1),
+    ("minecraft:music_disc_cat", 1),
+    ("minecraft:name_tag", 1),
+    ("minecraft:diamond_hoe", 1),
+    ("minecraft:diamond_chestplate", 1),
+    ("minecraft:melon_seeds", 4),
+    ("minecraft:pumpkin_seeds", 4),
+    ("minecraft:beetroot_seeds", 4),
+    ("minecraft:gunpowder", 8),
+    ("minecraft:rotten_flesh", 8),
+    ("minecraft:string", 8),
+    ("minecraft:coal", 4),
+];
+
+fn mansion_mail_pair(damage: i32, pattern: &str) -> (Tag, Tag) {
+    let id = MANSION_SAMPLE[0].0;
+    let protection = "minecraft:protection";
+    let mut java = worn_tool(
+        java_applied_enchant_stack(id, &[(protection, 4)], false),
+        damage,
+    );
+    let mut horizon = worn_tool(
+        horizon_single_enchant_stack(id, protection, 4, false),
+        damage,
+    );
+    for item in [&mut java, &mut horizon] {
+        let Some(Tag::Compound(parts)) = item.get_mut("components") else {
+            unreachable!();
+        };
+        parts.insert(
+            "minecraft:trim".into(),
+            Tag::compound([
+                ("material", text("minecraft:copper")),
+                ("pattern", text(pattern)),
+            ]),
+        );
+    }
+    (java, horizon)
+}
+
+#[test]
+fn mansion_chainmail_preserves_wear_protection_and_vex_without_custom_patches() {
+    for damage in [97, 239] {
+        let (source, expected) = mansion_mail_pair(damage, "minecraft:vex");
+        assert_eq!(stage::portable_stack(&source), Ok(expected));
+    }
+    assert!(stage::portable_stack(&mansion_mail_pair(240, "minecraft:vex").0).is_err());
+    assert!(stage::portable_stack(&mansion_mail_pair(97, "custom:vex").0).is_err());
+    let id = MANSION_SAMPLE[0].0;
+    assert!(stage::portable_stack(&plain_stack(id, 2)).is_err());
+    for levels in [
+        &[("minecraft:respiration", 1)][..],
+        &[
+            ("minecraft:protection", 1),
+            ("minecraft:fire_protection", 1),
+        ],
+    ] {
+        assert!(stage::portable_stack(&java_applied_enchant_stack(id, levels, false)).is_err());
+    }
+    assert!(stage::portable_stack(&plain_stack(MANSION_SAMPLE[1].0, 65)).is_err());
+}
+
 const FISHER_SAMPLE: &[(&str, i32)] = &[
     ("minecraft:emerald", 1),
     ("minecraft:cod", 3),
@@ -5441,6 +5508,10 @@ fn pinned_offline_datafix_checks_portable_item_shapes() {
         "trial_intersection_diamond_axe_hidden".into(),
         trial_intersection_axe_pair(1560, true).0,
     );
+    samples.insert(
+        "mansion_copper_vex_chainmail".into(),
+        mansion_mail_pair(97, "minecraft:vex").0,
+    );
     for id in ["minecraft:diamond_hoe", "minecraft:diamond_leggings"] {
         samples.insert(
             format!("ancient_city_{id}").as_str().into(),
@@ -6076,6 +6147,7 @@ fn upstream_java_gametest_then_lootr_overlay() {
             WEAPONSMITH_SAMPLE,
         ),
         Ok("village/village_fisher") => ("minecraft:chests/village/village_fisher", FISHER_SAMPLE),
+        Ok("woodland_mansion") => ("minecraft:chests/woodland_mansion", MANSION_SAMPLE),
         _ => panic!("fixture generator must set a supported loot table"),
     };
     let with_treasure_map = std::env::var("LOOTR_FIXTURE_TREASURE_MAP").as_deref() == Ok("yes");
@@ -6778,7 +6850,9 @@ fn upstream_java_gametest_then_lootr_overlay() {
     for (offset, &(id, count)) in extra_stacks.iter().enumerate() {
         let slot = (10 + offset).to_string();
         let stack = items.get(&slot.as_str().into()).unwrap();
-        if table == "minecraft:chests/trial_chambers/intersection_barrel" {
+        if table == "minecraft:chests/woodland_mansion" && id == MANSION_SAMPLE[0].0 {
+            assert_eq!(stack, &mansion_mail_pair(97, "minecraft:vex").1);
+        } else if table == "minecraft:chests/trial_chambers/intersection_barrel" {
             let expected = match id {
                 "minecraft:diamond_axe" => trial_intersection_axe_pair(1000, false).1,
                 "minecraft:diamond_pickaxe" => worn_tool(plain_stack(id, count), 900),

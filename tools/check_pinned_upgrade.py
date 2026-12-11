@@ -271,7 +271,8 @@ if __name__ == "__main__":
                                  "village/village_weaponsmith", "village/village_fisher",
                                  "nether_bridge", "stronghold_library",
                                  "stronghold_corridor", "trial_chambers/entrance", "trial_chambers/corridor",
-                                 "trial_chambers/intersection_barrel", "trial_chambers/supply"),
+                                 "trial_chambers/intersection_barrel", "trial_chambers/supply",
+                                 "woodland_mansion"),
                         default="simple_dungeon", help="pending loot table and saved stack fixture")
     parser.add_argument("--fixture-armor-trims", action="store_true",
                         help="give four saved End City armor stacks vanilla trims")

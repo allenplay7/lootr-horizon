@@ -1,9 +1,10 @@
-"""Exercise a Lootr Wasm package on the pinned Linux host and two headless clients."""
+"""Exercise a Lootr package on the pinned Linux host and two headless clients."""
 import argparse
 from contextlib import ExitStack, contextmanager
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import socket
@@ -105,9 +106,14 @@ def console(server, command):
 @contextmanager
 def launch(args, home, label, archive, *, port=None, name=None):
     client = name is not None
-    distribution = runtime(args.runtime_dir, server=not client)
-    (home / "horizon-mods").mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(archive, home / "horizon-mods/lootr.hmod")
+    if native_builds := getattr(args, "native_builds", {}):
+        executable, deps, _ = native_builds[archive]["client" if client else "server"]
+        home.mkdir(parents=True, exist_ok=True)
+    else:
+        distribution = runtime(args.runtime_dir, server=not client)
+        executable, deps = distribution / "bin/horizon-client", distribution / "deps"
+        (home / "horizon-mods").mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(archive, home / "horizon-mods/lootr.hmod")
     (home / "horizon-mods.txt").write_text("mod.lootr:true\n")
     if client:
         (home / "options.txt").write_text("wasm.compile_timeout_secs:120\n")
@@ -117,9 +123,9 @@ def launch(args, home, label, archive, *, port=None, name=None):
     env = os.environ | {
         "HORIZON_HOME": str(home), "XDG_CONFIG_HOME": str(home / "xdg-config"),
         "XDG_DATA_HOME": str(home / "xdg-data"), "HORIZON_NO_AUDIO": "1",
-        "LD_LIBRARY_PATH": f"{distribution / 'deps'}:{args.rust_lib}",
+        "LD_LIBRARY_PATH": f"{deps}:{args.rust_lib}",
     }
-    command = [distribution / "bin/horizon-client", "--resources", args.resources,
+    command = [executable, "--resources", args.resources,
                "--control-socket", endpoint]
     if client:
         command += ["--headless", "--game-dir", home, "--home", home,
@@ -255,6 +261,10 @@ def check_state(server, second_spent):
 # The center is in chunk (-1, 0). The outer chest is two chunks east.
 RADIUS_CENTER = "-1 100 0"
 RADIUS_CHESTS = (("-2 100 0", -1002), ("-18 100 -1", -1018), ("18 100 0", -123418))
+# An independently ticketed chest at the far-away radius-two square's corner.
+SPARSE_CENTER = "1056 100 1056"
+SPARSE_CHEST = ("1024 100 1024", -10241024)
+
 
 
 def block_is(server, pos, block):
@@ -270,6 +280,40 @@ def radius_state(server, sites):
         require("lootr_player_" not in report, f"Radius scan created a claim at {pos}")
         report = console(server, f"execute positioned {pos} if entity @e[type=minecraft:item,distance=..4]")
         require("Test failed" in report, f"Radius scan left a dropped item at {pos}")
+
+
+def loaded_overworld(server):
+    return next(row["chunks"] for row in server.ask("server-status")["levels"]
+                if row["dimension"] == "minecraft:overworld")
+
+
+def exercise_sparse_radius(server):
+    pos, seed = SPARSE_CHEST
+    x, _, z = pos.split()
+    console(server, f"forceload add {x} {z}")
+    wait(lambda: "Test passed" in console(server, f"execute if loaded {pos}"),
+         "independently loaded sparse fixture")
+    result = console(server, f'setblock {pos} minecraft:chest'
+                             f'{{LootTable:"lootr_qa:chests/sample",LootTableSeed:{seed}L}}')
+    require("Changed" in result, result)
+
+    # Wait for the preceding vanilla ticket to settle before measuring the command.
+    samples = []
+    def settled():
+        samples.append(loaded_overworld(server))
+        return len(samples) >= 5 and len(set(samples[-5:])) == 1
+
+    wait(settled, "stable Overworld resident chunk count")
+    before = samples[-1]
+    result = console(server, f"lootr force-radius {SPARSE_CENTER} 2")
+    match = re.search(r"Queued (\d+) new Lootr rechecks .*\((\d+) loaded in range\)", result)
+    require(match is not None and 0 < int(match[1]) == int(match[2]) < 25,
+            f"Sparse scan did not select only already-resident chunks: {result}")
+    wait(lambda: block_is(server, pos, "lootr:lootr_chest"), "sparse corner conversion")
+    radius_state(server, (SPARSE_CHEST,))
+    require(loaded_overworld(server) == before, "Radius scan changed the resident chunk count")
+    print(f"Sparse radius converted the corner holder, queued {match[1]}/25, and loaded no chunks",
+          flush=True)
 
 
 def exercise_radius(server, players):
@@ -309,7 +353,9 @@ def exercise_radius(server, players):
 def phase(args, root, port, label, archive):
     with ExitStack() as stack:
         server = stack.enter_context(launch(args, root / "server", label, archive))
-        require({"id": "lootr", "version": version(archive)} in server.ask("server-mods")["mods"],
+        native_builds = getattr(args, "native_builds", {})
+        installed = native_builds[archive]["server"][2] if native_builds else version(archive)
+        require({"id": "lootr", "version": installed} in server.ask("server-mods")["mods"],
                 f"{archive.name} failed to load")
         players = {}
         for name in PLAYERS:
@@ -359,6 +405,7 @@ def scenario(args, root, old=None):
         check_state(server, second_spent=False)
         if args.radius:
             exercise_radius(server, players)
+            exercise_sparse_radius(server)
             check_state(server, second_spent=False)
         for name in PLAYERS:
             open_claim(server, players, name)
@@ -369,7 +416,9 @@ def scenario(args, root, old=None):
         config.write_text("convert_on_chunk_load=false\ndisable_conversion=true\n")
     with phase(args, root, port, "final-restart", args.candidate) as (server, players):
         if args.radius:
-            radius_state(server, RADIUS_CHESTS)
+            wait(lambda: "Test passed" in console(server, f"execute if loaded {SPARSE_CHEST[0]}"),
+                 "sparse corner ticket after restart")
+            radius_state(server, (*RADIUS_CHESTS, SPARSE_CHEST))
             result = console(server, f"lootr force-radius {RADIUS_CENTER} 2")
             require("conversion is disabled" in result, result)
         for name in PLAYERS:
@@ -383,8 +432,10 @@ def scenario(args, root, old=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--candidate", type=Path, required=True)
-    parser.add_argument("--baseline", type=Path, help="Previous Lootr Wasm package for a separate stopped-save upgrade")
-    parser.add_argument("--runtime-dir", type=Path, required=True, help="Pinned full client and server SDK runtime directories")
+    parser.add_argument("--baseline", type=Path, help="Previous Lootr package for a separate stopped-save upgrade")
+    loader = parser.add_mutually_exclusive_group(required=True)
+    loader.add_argument("--runtime-dir", type=Path, help="Pinned client and server runtime directories for Wasm")
+    loader.add_argument("--native-sdk-dir", type=Path, help="Directory with both pinned runtime and API SDK archives. Compiles trusted native source inputs.")
     parser.add_argument("--resources", type=Path, required=True, help="Prepared Minecraft 26.3 resources")
     parser.add_argument("--rust-lib", type=Path, required=True, help="Pinned Rust runtime directory from rustc --print target-libdir")
     parser.add_argument("--radius", action="store_true", help="Also exercise the force-radius operator command")
@@ -397,16 +448,31 @@ def main():
             setattr(args, key, path.resolve(strict=True))
     if args.only == "upgrade" and not args.baseline:
         parser.error("--only upgrade requires --baseline")
-    runtime(args.runtime_dir, server=True)
-    runtime(args.runtime_dir, server=False)
+    if args.runtime_dir:
+        runtime(args.runtime_dir, server=True)
+        runtime(args.runtime_dir, server=False)
     require((args.resources / "data").is_dir(), "Missing prepared resources")
     require(args.output_dir.is_dir(), "Output parent must be a directory")
     root = Path(tempfile.mkdtemp(prefix="lootr-linux-", dir=args.output_dir))
-    inputs = {"candidate": {"version": version(args.candidate), "sha256": digest(args.candidate)}}
-    if args.baseline:
-        inputs["baseline"] = {"version": version(args.baseline), "sha256": digest(args.baseline)}
-        require(inputs["baseline"]["version"] != inputs["candidate"]["version"], "Upgrade needs two distinct Lootr versions")
     print(f"Disposable output: {root}", flush=True)
+    archives = {"candidate": args.candidate}
+    if args.baseline:
+        archives["baseline"] = args.baseline
+    args.native_builds = {}
+    inputs = {}
+    if args.native_sdk_dir:
+        from linux_native_fixture import Builder
+        builder = Builder(args.native_sdk_dir, root / "sdk")
+    for label, archive in archives.items():
+        if args.native_sdk_dir:
+            builds = builder.install(archive, root / "installed" / label)
+            args.native_builds[archive] = builds
+            release = builds["server"][2]
+        else:
+            release = version(archive)
+        inputs[label] = {"version": release, "sha256": digest(archive)}
+    if args.baseline:
+        require(inputs["baseline"]["version"] != inputs["candidate"]["version"], "Upgrade needs two distinct Lootr versions")
     modes = [("fresh", None)]
     if args.baseline:
         modes.append(("upgrade", args.baseline))
@@ -421,7 +487,9 @@ def main():
             if cache.is_dir():
                 shutil.rmtree(cache)
     result = {"host": REV, "packages": inputs, "passed": [name for name, _ in modes],
-              "players": 2, "authentication": "offline-loopback", "radius_checked": args.radius}
+              "players": 2, "authentication": "offline-loopback",
+              "package_type": "native" if args.native_sdk_dir else "wasm",
+              "radius_checked": args.radius}
     (root / "result.json").write_text(json.dumps(result, indent=2) + "\n")
     print(root / "result.json", flush=True)
 

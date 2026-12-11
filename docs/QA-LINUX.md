@@ -53,8 +53,9 @@ On failure, the per-process logs and disposable worlds remain for diagnosis.
 For a candidate containing `/lootr force-radius`, add `--radius` to run the
 negative-coordinate and diagonal fixture as well. It refuses the command
 for a non-operator and rejects invalid or unloaded scopes before checking
-the boundary between radius one and radius two. After a full process
-restart it verifies the original seeds, absence of claims or dropped
+the boundary between radius one and radius two. A separate distant case
+selects only the already-resident part of a radius-two square and checks
+that the host does not load new chunks. After a full process restart it verifies the original seeds, absence of claims or dropped
 items on the queued holders, and refusal when conversion is disabled.
 
 ## What passes
@@ -69,9 +70,45 @@ neither claim refills. The signed seed, ordinary vanilla barrel and its one
 diamond must survive, with no item entities at the test site.
 
 A successful `result.json` records the host revision, input package versions
-and SHA-256 hashes, and the cases that passed. This checks local installed
-Wasm packages. For downloaded release assets, use the separate
+and SHA-256 hashes, the package mode, and the cases that passed. For downloaded release assets, use the separate
 [published asset verifier](../README.md#verify-assets-after-publication).
 This runner does not validate Windows loader behavior, authenticated LAN,
 rendering, or sound. It is not a replacement for their platform-specific
 fixtures.
+
+## Native package mode
+
+The same smoke test can make a disposable Linux installation from an API-only
+native Lootr source archive. It uses the pinned host's SDK entry template and
+dynamic loader. It leaves the source archive unchanged, places the extracted
+package beside the fixed game executable, and builds a checked shared library
+from a separate source copy for each client/server target. No Wasm copy of
+Lootr is installed in this mode. Only compile native archives you trust.
+
+In addition to the prepared resources and pinned Rust toolchain, put these
+four archives from the [pinned Horizon SDK release](../reference/horizon-sdk/README.md)
+in one folder. Leave them compressed.
+
+- `runtime-x86_64-unknown-linux-gnu.tar.xz`
+- `runtime-x86_64-unknown-linux-gnu-server.tar.xz`
+- `api-x86_64-unknown-linux-gnu.tar.xz`
+- `api-x86_64-unknown-linux-gnu-server.tar.xz`
+
+The tool checks all four archive hashes against the repository-pinned SDK
+index and checks the exact compiler identity before loading any fixture.
+
+```sh
+python tools/check_linux_gameplay.py \
+  --native-sdk-dir /path/to/pinned-sdk-archives \
+  --resources /path/to/prepared/26.3 \
+  --rust-lib "$(rustc +1.99.1 --print target-libdir)" \
+  --candidate dist/lootr-0.4.5.hmod \
+  --baseline /path/to/lootr-0.4.4.hmod
+```
+
+The baseline can be the downloaded [v0.4.4 release archive](https://github.com/allenplay7/lootr-horizon/releases/tag/v0.4.4)
+after verifying it against its published SHA-256. Omit it for just the
+fresh-world and restart checks. Add `--radius` for a candidate with the
+radius-recheck command. `result.json` records the exact input hashes
+and distinguishes native from Wasm runs. It verifies the Linux native loader,
+not the Windows Launcher, authenticated LAN, or graphical and audio behavior.

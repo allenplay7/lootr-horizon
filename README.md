@@ -117,6 +117,7 @@ The package command writes `dist/lootr-0.4.5.hmod` and its SHA-256. Pass `--cli 
 The [Linux headless fixture](docs/QA-LINUX.md) installs Lootr on a real
 Horizon dedicated server and drives two local clients. It checks a fresh world,
 private claims across restart, and a save upgrade when given an older package.
+It supports both Wasm and API-only Linux native source archives.
 
 ### Verify assets after publication
 

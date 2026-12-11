@@ -508,6 +508,26 @@ mod tests {
     }
 
     #[test]
+    fn duplicate_coordinates_consume_one_slot_but_other_dimensions_are_distinct() {
+        let queue = Recheck::default();
+        assert_eq!(
+            queue.queue_operator_batch("overworld", (0..24).map(|x| [x, -1])),
+            Ok(24)
+        );
+        assert_eq!(
+            queue.queue_operator_batch("nether", std::iter::repeat_n([0, -1], 32)),
+            Ok(1)
+        );
+        assert_eq!(
+            queue.queue_operator("overworld", [0, -1]),
+            QueueResult::AlreadyQueued
+        );
+        assert_eq!(queue.queue_operator("nether", [1, -1]), QueueResult::Full);
+        assert_eq!(queue.take("nether", false), [[0, -1]]);
+        assert_eq!(queue.queue_operator("nether", [1, -1]), QueueResult::Added);
+    }
+
+    #[test]
     fn overlapping_batches_coalesce_and_refusal_does_not_upgrade_loads() {
         let q = Recheck::default();
         assert_eq!(

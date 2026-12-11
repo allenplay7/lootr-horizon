@@ -73,3 +73,12 @@ slots. With automatic conversion disabled, only its operator request runs.
 
 The Rust queue tests cover shared capacity, all-or-nothing batch admission,
 overlapping requests, the per-tick budget, and unload cancellation.
+
+The [headless runner](QA-LINUX.md) can also exercise `--radius` with either
+native or Wasm packages. In a distant square, it uses one independent
+vanilla ticket to load a holder at a corner. Fewer than 25 chunks must be
+queued, the corner holder must convert, and the authority's Overworld
+resident-chunk count must stay unchanged. The runner uses the count from
+`server-status` because the vanilla `execute if loaded` predicate only
+establishes readiness at the holder. After restart the corner holder's
+signed seed and lack of private claims or drops must still agree.

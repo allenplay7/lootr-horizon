@@ -171,6 +171,8 @@ public final class JavaLootrFixture implements FabricGameTest {
             case "underwater_ruin_small" -> new String[]{"stone_axe", "golden_helmet", "fishing_rod"};
             case "village/village_weaponsmith" -> new String[]{"apple", "iron_boots", "iron_chestplate",
                 "iron_helmet", "iron_leggings", "oak_sapling", "obsidian"};
+            case "village/village_fisher" -> new String[]{"emerald", "cod", "salmon", "water_bucket",
+                "water_bucket", "water_bucket", "barrel", "wheat_seeds", "coal"};
             default -> throw new IllegalArgumentException("unknown fixture loot table");
         };
         ((class_8934)blockEntity).method_54867(class_5321.method_29179(class_7924.field_50079,
@@ -378,6 +380,13 @@ public final class JavaLootrFixture implements FabricGameTest {
                         default -> 1;
                     };
                 }
+                if (table.equals("village/village_fisher")) {
+                    count = switch (extras[i]) {
+                        // The loot table's three unstackable buckets occupy three slots.
+                        case "emerald", "water_bucket" -> 1;
+                        default -> 3;
+                    };
+                }
                 var sample = extras[i].equals("potion")
                     ? class_1844.method_57400(item, class_1847.field_8994)
                     : new class_1799(item, count);
@@ -533,6 +542,7 @@ public final class JavaLootrFixture implements FabricGameTest {
                 }
                 var stackCap = (table.equals("ancient_city") && !extras[i].equals("potion") && !ancientEquipment)
                     || (table.equals("trial_chambers/entrance") && !extras[i].equals("wooden_axe"))
+                    || (table.equals("village/village_fisher") && !extras[i].equals("water_bucket"))
                     || extras[i].equals("tipped_arrow")
                     || (boundCompass && extras[i].equals("compass")) ? 64 : count;
                 if (sample.method_7960() || sample.method_7914() != stackCap

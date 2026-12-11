@@ -94,7 +94,7 @@ team identities into individual accounts.
 Staging accepts supported plain items from the 1.21.1 `simple_dungeon`,
 `abandoned_mineshaft`, `desert_pyramid`, `buried_treasure`,
 `shipwreck_supply`, `shipwreck_map`, `underwater_ruin_big`, `underwater_ruin_small`,
-`village/village_weaponsmith`, `pillager_outpost`, `nether_bridge`,
+`village/village_weaponsmith`, `village/village_fisher`, `pillager_outpost`, `nether_bridge`,
 `stronghold_library`, `stronghold_corridor`, `trial_chambers/entrance`,
 `trial_chambers/corridor`, and the
 checked `ancient_city`, `end_city_treasure`, `ruined_portal`, and `bastion_other`
@@ -692,7 +692,7 @@ Use [the pinned Linux runtime and package inputs](QA-LINUX.md) to check the
 export in a disposable copy with two headless clients. For a Wasm package:
 
 ```sh
-python tools/check_linux_trial_entrance_migration.py \
+python tools/check_linux_java_migration.py \
   --fixture /path/to/trial-entrance-export \
   --runtime-dir /path/to/pinned-horizon-runtimes \
   --resources /path/to/prepared/26.3 \
@@ -707,6 +707,22 @@ claims following a full host restart. It also checks the signed seed, two
 iron ingots in the ordinary chest, and absence of loose items. This tests a
 Java-generated save upgrade and offline multiplayer isolation, not Windows,
 authenticated LAN, or Trial Chambers world generation in Horizon.
+
+#### Check ordinary village fisher loot
+
+Use the same export and replay commands with `--fixture-table village/village_fisher`
+and a new output directory. Java Lootr writes the seven types from the Java 1.21.1
+vanilla table into the stocked owner's claim. The fixture uses three units for
+the counted entries, one emerald, and three **separate** water buckets because
+each bucket's maximum stack size is one.
+
+Plain raw cod, raw salmon, empty barrel items, water buckets and wheat seeds
+are portable. A barrel item with stored contents is not accepted, and neither
+is an overstacked bucket. Empty barrel items are distinct from barrel block
+entities, whose claims are migrated separately. The Linux replay checks exact
+counts and the three individual bucket stacks, private claims, the adjacent
+ordinary chest and no duplicate payout after restart. This verifies the saved
+item payload, not village generation or fishing behavior.
 
 #### Check a vanilla ominous bottle
 

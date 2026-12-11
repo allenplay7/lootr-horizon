@@ -268,7 +268,8 @@ if __name__ == "__main__":
                                  "end_city_treasure", "ruined_portal", "bastion_other",
                                  "buried_treasure", "shipwreck_supply", "shipwreck_map", "pillager_outpost",
                                  "underwater_ruin_big", "underwater_ruin_small",
-                                 "village/village_weaponsmith", "nether_bridge", "stronghold_library",
+                                 "village/village_weaponsmith", "village/village_fisher",
+                                 "nether_bridge", "stronghold_library",
                                  "stronghold_corridor", "trial_chambers/entrance", "trial_chambers/corridor", "trial_chambers/supply"),
                         default="simple_dungeon", help="pending loot table and saved stack fixture")
     parser.add_argument("--fixture-armor-trims", action="store_true",

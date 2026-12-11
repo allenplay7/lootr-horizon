@@ -4390,6 +4390,43 @@ fn fortress_loot_keeps_vanilla_counts_and_refuses_unverified_gear_components() {
     }
 }
 
+const FISHER_SAMPLE: &[(&str, i32)] = &[
+    ("minecraft:emerald", 1),
+    ("minecraft:cod", 3),
+    ("minecraft:salmon", 3),
+    ("minecraft:water_bucket", 1),
+    ("minecraft:water_bucket", 1),
+    ("minecraft:water_bucket", 1),
+    ("minecraft:barrel", 3),
+    ("minecraft:wheat_seeds", 3),
+    ("minecraft:coal", 3),
+];
+
+#[test]
+fn fisher_accepts_plain_loot_and_refuses_stored_contents_or_oversized_buckets() {
+    for &(id, count) in FISHER_SAMPLE {
+        let plain = plain_stack(id, count);
+        assert_eq!(stage::portable_stack(&plain), Ok(plain));
+    }
+    assert!(stage::portable_stack(&plain_stack("minecraft:water_bucket", 2)).is_err());
+    assert!(stage::portable_stack(&plain_stack("minecraft:cod", 65)).is_err());
+    let stocked_barrel = Tag::compound([
+        ("id", text("minecraft:barrel")),
+        ("count", Tag::Int(1)),
+        (
+            "components",
+            Tag::compound([(
+                "minecraft:container",
+                Tag::List(vec![Tag::compound([
+                    ("slot", Tag::Int(0)),
+                    ("item", plain_stack("minecraft:diamond", 1)),
+                ])]),
+            )]),
+        ),
+    ]);
+    assert!(stage::portable_stack(&stocked_barrel).is_err());
+}
+
 const WEAPONSMITH_SAMPLE: &[(&str, i32)] = &[
     ("minecraft:apple", 64),
     ("minecraft:iron_boots", 1),
@@ -5958,6 +5995,7 @@ fn upstream_java_gametest_then_lootr_overlay() {
             "minecraft:chests/village/village_weaponsmith",
             WEAPONSMITH_SAMPLE,
         ),
+        Ok("village/village_fisher") => ("minecraft:chests/village/village_fisher", FISHER_SAMPLE),
         _ => panic!("fixture generator must set a supported loot table"),
     };
     let with_treasure_map = std::env::var("LOOTR_FIXTURE_TREASURE_MAP").as_deref() == Ok("yes");

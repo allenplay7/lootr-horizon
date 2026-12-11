@@ -80,18 +80,19 @@ class JavaMigrationFixtureTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "diamond_chestplate changed"):
                 migration.check_end_city_gear(f"[{diamond}, {iron}]", trimmed=False)
 
-    def test_end_city_private_menu_ignores_player_slots_but_requires_every_holder_slot(self):
-        slots = [{"slot": i, "item": None} for i in range(300, 327)]
-        outside = {"slot": 8, "item": "minecraft:diamond", "count": 5}
-        screen = {"screen": "container", "slots": [outside, *slots]}
-        self.assertTrue(migration.end_city_menu_matches(screen, Counter()))
-        slots[0].update(item="minecraft:iron_sword", count=1)
-        self.assertFalse(migration.end_city_menu_matches(screen, Counter()))
+    def test_end_city_private_menu_checks_occupied_holder_slots_without_player_slots(self):
+        outside = {"slot": 8, "stack": {"item": "minecraft:diamond", "count": 5}}
+        inside = {"slot": 300, "stack": {"item": "minecraft:iron_sword", "count": 1}}
+        menu = {"screen": "inventory", "carried": None, "slots": [outside]}
+        self.assertTrue(migration.end_city_menu_matches(menu, Counter()))
+        menu["slots"].append(inside)
+        self.assertFalse(migration.end_city_menu_matches(menu, Counter()))
         stocked = Counter({"minecraft:iron_sword": 1})
-        self.assertTrue(migration.end_city_menu_matches(screen, stocked))
+        self.assertTrue(migration.end_city_menu_matches(menu, stocked))
         self.assertFalse(migration.end_city_menu_matches(
-            {**screen, "slots": [*screen["slots"][:-1], slots[-2]]}, stocked))
-        self.assertFalse(migration.end_city_menu_matches({**screen, "screen": "playing"}, stocked))
+            {**menu, "slots": [outside, inside, inside]}, Counter({"minecraft:iron_sword": 2})))
+        self.assertFalse(migration.end_city_menu_matches({**menu, "screen": "other"}, stocked))
+        self.assertFalse(migration.end_city_menu_matches({**menu, "carried": inside["stack"]}, stocked))
 
     def test_refuses_wrong_export_tag_table_or_offline_identity(self):
         manifest = {

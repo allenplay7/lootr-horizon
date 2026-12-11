@@ -291,16 +291,19 @@ def check_state(server, manifest, *, unopened, used=False):
         "Unexpected loose items at the migrated holder")
 
 
-def end_city_menu_matches(screen, expected):
-    if screen.get("screen") != "container":
+def end_city_menu_matches(menu, expected):
+    # The headless menu inspector returns only occupied slots.
+    if menu.get("screen") != "inventory" or menu.get("carried") is not None:
         return False
-    slots = [slot for slot in screen.get("slots", []) if 300 <= slot["slot"] < 327]
-    if {slot["slot"] for slot in slots} != set(range(300, 327)) or len(slots) != 27:
+    slots = [slot for slot in menu["slots"] if 300 <= slot["slot"] < 327]
+    if len({slot["slot"] for slot in slots}) != len(slots):
         return False
     contents = Counter()
     for slot in slots:
-        if slot["item"] is not None:
-            contents[slot["item"]] += slot["count"]
+        stack = slot["stack"]
+        if stack["count"] <= 0:
+            return False
+        contents[stack["item"]] += stack["count"]
     return contents == expected
 
 
@@ -342,7 +345,7 @@ def open_both(server, players, manifest, *, withdraw, stocked=False):
         game.wait(open_menu, f"{name} opens their migrated private claim")
         if manifest["loot_table"] == END_CITY:
             expected = EXPECTED[END_CITY] if name == STOCKED and stocked else Counter()
-            game.wait(lambda: end_city_menu_matches(client.ask("screen"), expected),
+            game.wait(lambda: end_city_menu_matches(client.ask("menu"), expected),
                       f"{name} sees only the expected private End City stacks")
         if withdraw:
             game.withdraw(players[name])

@@ -21,10 +21,17 @@ The state check does not prove rendered pixels. In a graphical client, aim both 
 ### Linux dedicated server and two headless clients
 
 Follow the [prepared runtime and package instructions](QA-LINUX.md) and add
-`--barrel-viewers`. Run with both the candidate and v0.4.4 Wasm baseline
-to check an old facing-only saved barrel as well as a fresh one. The fixture
-asserts replicated occupancy on both clients, keeps the barrel open when
-the first viewer closes, verifies closure on the last viewer's disconnect
-and after a full restart, and checks the opaque holder token did not change.
-It also checks the original seed, each owner's inventory, and the unchanged
-ordinary barrel. This inspects replicated block state, not rendered pixels.
+`--barrel-viewers`. Use `--native-sdk-dir` with the native source archives
+or `--runtime-dir` with Wasm archives. Pass the candidate and the matching
+v0.4.4 baseline to check the old facing-only palette as well as a fresh world.
+
+The fixture asserts replicated occupancy on both clients and keeps the
+private barrel open when the first viewer closes it. That player opens and
+closes the ordinary barrel while the other's private window stays open.
+Both clients must see each barrel's independent open state. The last
+private viewer disconnects and the barrel must close. The fixture checks
+closure after restart, the unchanged opaque holder token across occupancy
+changes, signed seed, each owner's inventory and the ordinary diamond.
+
+This inspects replicated block state, not rendered pixels. Use a graphical
+client for the front and player-specific side comparison above.

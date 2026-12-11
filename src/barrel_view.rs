@@ -15,8 +15,11 @@ fn changed(open: &str, viewed: bool) -> Option<&'static str> {
     }
 }
 
-fn desired(host: &dyn ServerHost, menus: &MenuSessions, barrel: Container) -> Option<&'static str> {
-    let open = barrel.level.block_property(host, barrel.pos, "open")?;
+fn has_live_viewer(
+    menus: &MenuSessions,
+    barrel: Container,
+    window_exists: impl Fn(u128, i32) -> bool,
+) -> bool {
     let viewers: Vec<_> = menus
         .lock()
         .unwrap()
@@ -24,11 +27,18 @@ fn desired(host: &dyn ServerHost, menus: &MenuSessions, barrel: Container) -> Op
         .filter(|(_, session)| session.redstone_live && session.container == barrel)
         .map(|(&uuid, session)| (uuid, session.window))
         .collect();
+    viewers
+        .into_iter()
+        .any(|(uuid, window)| window_exists(uuid, window))
+}
+
+fn desired(host: &dyn ServerHost, menus: &MenuSessions, barrel: Container) -> Option<&'static str> {
+    let open = barrel.level.block_property(host, barrel.pos, "open")?;
     changed(
         &open,
-        viewers
-            .into_iter()
-            .any(|(uuid, window)| host.menu(uuid, window).is_some()),
+        has_live_viewer(menus, barrel, |uuid, window| {
+            host.menu(uuid, window).is_some()
+        }),
     )
 }
 
@@ -98,6 +108,67 @@ mod tests {
         assert_eq!(changed("true", false), Some("false")); // last closes or loaded stale
         assert_eq!(changed("false", false), None);
         assert_eq!(changed("unknown", true), None);
+    }
+
+    #[test]
+    fn only_a_live_window_for_the_exact_holder_counts() {
+        use super::{Container, has_live_viewer};
+        use crate::{
+            Session,
+            api::{
+                prelude::BlockEntitiesHost,
+                testing::{FakeHost, FakeLevel},
+            },
+        };
+        use std::{
+            collections::HashMap,
+            sync::{Arc, Mutex},
+        };
+        let pos = [4, 100, 0];
+        let mut world = FakeHost::new();
+        world.level.block_entity(pos);
+        let level = world.level.level();
+        let barrel = Container {
+            level,
+            pos,
+            entity: world.block_entity(level, pos).unwrap(),
+        };
+        let mut nether = FakeHost::new();
+        nether.level = FakeLevel::new("minecraft:the_nether");
+        nether.level.block_entity(pos);
+        let other_level = nether.level.level();
+        let other = Container {
+            level: other_level,
+            pos,
+            entity: nether.block_entity(other_level, pos).unwrap(),
+        };
+        let active = Session {
+            window: 5,
+            generation: 0,
+            container: barrel,
+            redstone_live: true,
+        };
+        let menus = Arc::new(Mutex::new(HashMap::from([
+            (1, active),
+            (
+                2,
+                Session {
+                    redstone_live: false,
+                    ..active
+                },
+            ),
+            (
+                3,
+                Session {
+                    container: other,
+                    ..active
+                },
+            ),
+        ])));
+        assert!(!has_live_viewer(&menus, barrel, |uuid, win| {
+            (uuid == 1 && win == 9) || ([2, 3].contains(&uuid) && win == 5)
+        }));
+        assert!(has_live_viewer(&menus, barrel, |uuid, win| uuid == 1 && win == 5));
     }
 
     #[test]

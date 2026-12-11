@@ -82,9 +82,12 @@ class Control:
             self.close()
             raise
 
-    def ask(self, command):
+    def request(self, command):
         self.socket.sendall((command + "\n").encode())
-        result = json.loads(self.reader.readline())
+        return json.loads(self.reader.readline())
+
+    def ask(self, command):
+        result = self.request(command)
         # Avoid printing the local control token on an authentication failure.
         label = command.split()[0] if command.startswith("auth ") else command
         require(result.get("ok") is not False and not result.get("error"), f"Control command failed: {label}")
@@ -176,10 +179,11 @@ def open_claim(server, players, name):
     def arrived():
         value = client.ask("state")
         pos = (value.get("player") or {}).get("position") or (0, 0, 0)
-        return value.get("screen") == "playing" and abs(pos[0] - 4.5) < .4 and abs(pos[2] - 2.5) < .4
+        return (value.get("screen") == "playing" and value.get("gamemode") == "survival"
+                and abs(pos[0] - 4.5) < .4 and abs(pos[2] - 2.5) < .4)
 
     wait(arrived, f"{name} near test container")
-    wait(lambda: client.ask(f"look-at block {SITE}").get("ok"), f"{name} aims at barrel")
+    wait(lambda: client.request(f"look-at block {SITE}").get("ok"), f"{name} aims at barrel")
     script_step(players[name], {2: ["mouse right click"]}, 8)
     wait(lambda: client.ask("state").get("screen") == "container", f"{name} sees its private menu")
 

@@ -3836,6 +3836,73 @@ fn refuses_nonportable_rocket_profiles() {
     assert!(stage::portable_stack(&bad).is_err());
 }
 
+fn firework_star(count: i32, explosion: Tag) -> Tag {
+    Tag::compound([
+        ("id", text("minecraft:firework_star")),
+        ("count", Tag::Int(count)),
+        (
+            "components",
+            Tag::compound([("minecraft:firework_explosion", explosion)]),
+        ),
+    ])
+}
+
+fn fixture_firework_star_explosion() -> Tag {
+    Tag::compound([
+        ("shape", text("star")),
+        ("colors", Tag::IntArray(vec![11743532, 2437522])),
+        ("fade_colors", Tag::IntArray(vec![15790320])),
+        ("has_trail", Tag::Byte(1)),
+        ("has_twinkle", Tag::Byte(1)),
+    ])
+}
+
+#[test]
+fn firework_stars_preserve_the_exact_single_explosion_component() {
+    for count in [1, 2, 64] {
+        let star = firework_star(count, fixture_firework_star_explosion());
+        assert_eq!(stage::portable_stack(&star), Ok(star));
+    }
+}
+
+#[test]
+fn firework_stars_refuse_invalid_shapes_counts_and_extra_components() {
+    let explosion = fixture_firework_star_explosion();
+    for item in [
+        plain_stack("minecraft:firework_star", 1),
+        firework_star(0, explosion.clone()),
+        firework_star(65, explosion.clone()),
+        firework_star(1, Tag::List(vec![explosion.clone()])),
+    ] {
+        assert!(stage::portable_stack(&item).is_err(), "{item:?}");
+    }
+    let mut extra = firework_star(1, explosion.clone());
+    let Some(Tag::Compound(parts)) = extra.get_mut("components") else {
+        unreachable!();
+    };
+    parts.insert(
+        "!minecraft:firework_explosion".into(),
+        Tag::Compound(Compound::new()),
+    );
+    assert!(stage::portable_stack(&extra).is_err());
+    for (key, value) in [
+        ("shape", text("mod:custom")),
+        ("colors", Tag::IntArray(vec![])),
+        ("fade_colors", Tag::IntArray(vec![0x0100_0000])),
+        ("has_trail", Tag::Byte(0)),
+        ("has_twinkle", Tag::Int(1)),
+        ("unrecognized", Tag::Byte(1)),
+    ] {
+        let mut malformed = explosion.clone();
+        let Tag::Compound(fields) = &mut malformed else {
+            unreachable!()
+        };
+        fields.insert(key.into(), value);
+        let item = firework_star(1, malformed);
+        assert!(stage::portable_stack(&item).is_err(), "{item:?}");
+    }
+}
+
 fn banner_layer(pattern: &str, color: &str) -> Tag {
     Tag::compound([("pattern", text(pattern)), ("color", text(color))])
 }
@@ -6354,6 +6421,7 @@ fn upstream_java_gametest_then_lootr_overlay() {
     let with_signed_book = std::env::var("LOOTR_FIXTURE_SIGNED_BOOK").as_deref() == Ok("yes");
     let with_patterned_banner =
         std::env::var("LOOTR_FIXTURE_PATTERNED_BANNER").as_deref() == Ok("yes");
+    let with_firework_star = std::env::var("LOOTR_FIXTURE_FIREWORK_STAR").as_deref() == Ok("yes");
     let with_firework_rocket =
         std::env::var("LOOTR_FIXTURE_FIREWORK_ROCKET").as_deref() == Ok("yes");
     let with_patterned_shield =
@@ -6373,10 +6441,17 @@ fn upstream_java_gametest_then_lootr_overlay() {
             + usize::from(with_signed_book)
             + usize::from(with_patterned_banner)
             + usize::from(with_firework_rocket)
+            + usize::from(with_firework_star)
             + usize::from(with_patterned_shield)
     );
     if with_patterned_shield {
         assert_eq!(items.get(&"21".into()), Some(&patterned_shield(1, 37)));
+    }
+    if with_firework_star {
+        assert_eq!(
+            items.get(&"5".into()),
+            Some(&firework_star(2, fixture_firework_star_explosion()))
+        );
     }
     if with_firework_rocket {
         assert_eq!(

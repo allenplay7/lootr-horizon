@@ -170,6 +170,8 @@ const ENCHANTED_BOOK: &str = "minecraft:enchanted_book";
 const WRITTEN_BOOK: &str = "minecraft:written_book";
 const WRITTEN_BOOK_CONTENT: &str = "minecraft:written_book_content";
 const FIREWORK_ROCKET: &str = "minecraft:firework_rocket";
+const FIREWORK_STAR: &str = "minecraft:firework_star";
+const FIREWORK_EXPLOSION: &str = "minecraft:firework_explosion";
 const FIREWORKS: &str = "minecraft:fireworks";
 const SHIELD: &str = "minecraft:shield";
 const DYED_COLOR: &str = "minecraft:dyed_color";
@@ -751,7 +753,7 @@ pub(super) fn portable_stack(item: &Tag) -> Result<Tag> {
         1
     } else if id == WRITTEN_BOOK || is_colored_banner(&id) {
         16
-    } else if matches!(id.as_str(), TIPPED_ARROW | FIREWORK_ROCKET) {
+    } else if matches!(id.as_str(), TIPPED_ARROW | FIREWORK_ROCKET | FIREWORK_STAR) {
         64
     } else {
         portable_stack_limit(&id).ok_or("item needs host data-fixing or registry resolution")?
@@ -779,6 +781,7 @@ pub(super) fn portable_stack(item: &Tag) -> Result<Tag> {
         }
         GOAT_HORN => migrate_horn(patch)?,
         FIREWORK_ROCKET => migrate_firework_rocket(patch)?,
+        FIREWORK_STAR => migrate_firework_star(patch)?,
         CROSSBOW => migrate_crossbow(patch)?,
         COMPASS => migrate_compass(patch, count)?,
         _ if is_shulker_box(&id) => migrate_shulker_box(patch)?,
@@ -1034,33 +1037,49 @@ fn migrate_firework_rocket(patch: Compound) -> Result<Compound> {
     if !(1..=8 - *flight as usize).contains(&explosions.len()) {
         return Err(unsupported.into());
     }
+    if !explosions.iter().all(is_portable_firework_explosion) {
+        return Err(unsupported.into());
+    }
+    Ok(patch)
+}
+
+fn migrate_firework_star(patch: Compound) -> Result<Compound> {
+    if patch.len() != 1
+        || !patch
+            .get(&FIREWORK_EXPLOSION.into())
+            .is_some_and(is_portable_firework_explosion)
+    {
+        return Err("unsupported Java firework star".into());
+    }
+    Ok(patch)
+}
+
+fn is_portable_firework_explosion(explosion: &Tag) -> bool {
+    let Tag::Compound(fields) = explosion else {
+        return false;
+    };
     let colors = |tag: Option<&Tag>| {
         matches!(tag, Some(Tag::IntArray(rgb)) if (1..=8).contains(&rgb.len())
             && rgb.iter().all(|value| (0..=0x00ff_ffff).contains(value)))
     };
-    for explosion in explosions {
-        let Tag::Compound(fields) = explosion else {
-            return Err(unsupported.into());
-        };
-        if !matches!(
-            string(explosion, "shape")?.as_str(),
+    string(explosion, "shape").is_ok_and(|shape| {
+        matches!(
+            shape.as_str(),
             "small_ball" | "large_ball" | "star" | "creeper" | "burst"
-        ) || !colors(explosion.get("colors"))
-            || explosion.get("fade_colors").is_some() && !colors(explosion.get("fade_colors"))
-            || ["has_trail", "has_twinkle"]
-                .into_iter()
-                .any(|key| !matches!(explosion.get(key), None | Some(Tag::Byte(1))))
-            || fields.keys().any(|key| {
-                !matches!(
-                    key.to_string_lossy().as_str(),
-                    "shape" | "colors" | "fade_colors" | "has_trail" | "has_twinkle"
-                )
-            })
-        {
-            return Err(unsupported.into());
-        }
-    }
-    Ok(patch)
+        )
+    }) && colors(explosion.get("colors"))
+        && explosion
+            .get("fade_colors")
+            .is_none_or(|fade| colors(Some(fade)))
+        && ["has_trail", "has_twinkle"]
+            .into_iter()
+            .all(|key| matches!(explosion.get(key), None | Some(Tag::Byte(1))))
+        && fields.keys().all(|key| {
+            matches!(
+                key.to_string_lossy().as_str(),
+                "shape" | "colors" | "fade_colors" | "has_trail" | "has_twinkle"
+            )
+        })
 }
 
 fn migrate_banner(patch: Compound) -> Result<Compound> {

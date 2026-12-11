@@ -680,8 +680,8 @@ second is a different shape and color with twinkle. Migration preserves the
 duration, counts, and exact order of both stars and their colors. This
 profile is limited to ordinary rocket stacks of up to 64, Flight 1–3,
 named vanilla shapes and crafting-grid bounds for stars and colors. It
-refuses firework stars as standalone items, custom patches, and command-only
-rocket shapes or durations outside the profile.
+refuses custom patches and command-only rocket shapes or durations outside
+the profile.
 
 Open the migrated barrel as both fixture owners. After only the stocked
 owner withdraws the rockets, restart and launch one from a clear vanilla
@@ -690,6 +690,24 @@ entity's `FireworksItem` while it is in flight, and verify one rocket with
 the original stars remains in the owner's saved inventory after a restart.
 Neither private claim should pay again. The neighboring ordinary chest
 should still hold both iron ingots.
+
+#### Check a standalone firework star
+
+Use `--fixture-table stronghold_library --fixture-container barrel --fixture-firework-star`.
+Upstream Java Lootr saves two identical stars in the stocked owner's slot 5.
+The pinned DataFixer comparison checks exact counts, the star shape, ordered
+red and green colors, the white fade color, and both trail and twinkle flags.
+The exporter accepts up to 64 stars with one vanilla explosion component
+within the same color and shape bounds as a rocket's stars. It refuses bare
+stars, unknown components, non-vanilla shapes, and invalid color or flag
+encodings instead of stripping them.
+
+In a disposable exported world, withdraw the two stars with the stocked
+owner and check the depleted owner gets none. Restart the host process and
+open the barrel again as both owners. Verify that the stocked owner still
+has exactly two stars with unchanged components, neither claim refills,
+there are no dropped items, and the neighboring vanilla chest keeps its two
+iron ingots. This checks saved items and migration, not firework crafting.
 
 #### Check an ordinary patterned banner
 

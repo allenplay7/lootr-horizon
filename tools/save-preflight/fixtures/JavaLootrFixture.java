@@ -179,6 +179,10 @@ public final class JavaLootrFixture implements FabricGameTest {
                 "furnace", "snowball", "potato", "bread", "beetroot_seeds", "emerald", "coal"};
             case "village/village_shepherd" -> new String[]{"shears", "white_wool", "black_wool",
                 "gray_wool", "brown_wool", "light_gray_wool", "emerald", "wheat"};
+            case "village/village_mason" -> new String[]{"flower_pot", "clay_ball", "stone",
+                "stone_bricks", "bread", "yellow_dye", "smooth_stone", "emerald"};
+            case "village/village_butcher" -> new String[]{"emerald", "porkchop", "wheat", "beef",
+                "mutton", "coal"};
             case "woodland_mansion" -> new String[]{"chainmail_chestplate",
                 "vex_armor_trim_smithing_template", "lead", "enchanted_golden_apple",
                 "music_disc_13", "music_disc_cat", "name_tag", "diamond_hoe", "diamond_chestplate",
@@ -414,6 +418,16 @@ public final class JavaLootrFixture implements FabricGameTest {
                         default -> 1;
                     };
                 }
+                if (table.equals("village/village_mason")) {
+                    count = switch (extras[i]) {
+                        case "clay_ball" -> 3;
+                        case "bread" -> 4;
+                        default -> 1;
+                    };
+                }
+                if (table.equals("village/village_butcher")) {
+                    count = extras[i].equals("emerald") ? 1 : 3;
+                }
                 if (table.equals("trial_chambers/intersection_barrel")) {
                     count = switch (extras[i]) {
                         case "diamond" -> 3;
@@ -603,6 +617,9 @@ public final class JavaLootrFixture implements FabricGameTest {
                         }
                         sample.method_7974(97);
                     }
+                }
+                if (table.equals("village/village_mason") || table.equals("village/village_butcher")) {
+                    stackCap = 64;
                 }
                 if (table.equals("trial_chambers/intersection_barrel")) {
                     stackCap = switch (extras[i]) {

@@ -4525,6 +4525,51 @@ fn mansion_chainmail_preserves_wear_protection_and_vex_without_custom_patches() 
     assert!(stage::portable_stack(&plain_stack(MANSION_SAMPLE[1].0, 65)).is_err());
 }
 
+const MASON_SAMPLE: &[(&str, i32)] = &[
+    ("minecraft:flower_pot", 1),
+    ("minecraft:clay_ball", 3),
+    ("minecraft:stone", 1),
+    ("minecraft:stone_bricks", 1),
+    ("minecraft:bread", 4),
+    ("minecraft:yellow_dye", 1),
+    ("minecraft:smooth_stone", 1),
+    ("minecraft:emerald", 1),
+];
+
+const BUTCHER_SAMPLE: &[(&str, i32)] = &[
+    ("minecraft:emerald", 1),
+    ("minecraft:porkchop", 3),
+    ("minecraft:wheat", 3),
+    ("minecraft:beef", 3),
+    ("minecraft:mutton", 3),
+    ("minecraft:coal", 3),
+];
+
+#[test]
+fn village_workshops_preserve_plain_goods_and_refuse_unverified_payloads() {
+    for &(id, count) in MASON_SAMPLE.iter().chain(BUTCHER_SAMPLE) {
+        let plain = plain_stack(id, count);
+        assert_eq!(stage::portable_stack(&plain), Ok(plain));
+        assert!(stage::portable_stack(&plain_stack(id, 65)).is_err());
+    }
+    for (id, key) in [
+        ("minecraft:flower_pot", "minecraft:block_entity_data"),
+        ("minecraft:stone_bricks", "minecraft:block_state"),
+        ("minecraft:porkchop", "minecraft:food"),
+        ("minecraft:beef", "minecraft:consumable"),
+    ] {
+        let stack = Tag::compound([
+            ("id", text(id)),
+            ("count", Tag::Int(1)),
+            (
+                "components",
+                Tag::compound([(key, Tag::Compound(Compound::new()))]),
+            ),
+        ]);
+        assert!(stage::portable_stack(&stack).is_err());
+    }
+}
+
 const SHEPHERD_SAMPLE: &[(&str, i32)] = &[
     ("minecraft:shears", 1),
     ("minecraft:white_wool", 8),
@@ -6225,6 +6270,10 @@ fn upstream_java_gametest_then_lootr_overlay() {
             WEAPONSMITH_SAMPLE,
         ),
         Ok("village/village_fisher") => ("minecraft:chests/village/village_fisher", FISHER_SAMPLE),
+        Ok("village/village_mason") => ("minecraft:chests/village/village_mason", MASON_SAMPLE),
+        Ok("village/village_butcher") => {
+            ("minecraft:chests/village/village_butcher", BUTCHER_SAMPLE)
+        }
         Ok("village/village_shepherd") => {
             ("minecraft:chests/village/village_shepherd", SHEPHERD_SAMPLE)
         }

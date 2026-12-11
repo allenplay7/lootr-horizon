@@ -96,6 +96,7 @@ Staging accepts supported plain items from the 1.21.1 `simple_dungeon`,
 `shipwreck_supply`, `shipwreck_map`, `underwater_ruin_big`, `underwater_ruin_small`,
 `village/village_weaponsmith`, `village/village_fisher`, `village/village_snowy_house`,
 `village/village_shepherd`,
+`village/village_mason`, `village/village_butcher`,
 `pillager_outpost`, `nether_bridge`,
 `stronghold_library`, `stronghold_corridor`, `trial_chambers/entrance`,
 `trial_chambers/corridor`, `trial_chambers/intersection_barrel`, and the checked
@@ -786,6 +787,21 @@ The stocked Survival client uses its migrated shears on an ordinary
 pumpkin. The replay checks the carved block, one point of wear and four
 vanilla pumpkin seeds. It then checks the saved pumpkin, wear and seed
 count after restart and reopens both exhausted claims.
+
+#### Check village mason and butcher loot
+
+Use the same export and replay commands with `--fixture-table village/village_mason`
+or `--fixture-table village/village_butcher`. Use a new output directory for
+each. The mason fixture saves all eight table items, including the empty
+flower pot, clay, stone, stone bricks, smooth stone and yellow dye. The
+butcher fixture saves all six table items, including three each of raw
+beef, mutton and porkchops. Each added plain item stacks up to 64.
+
+The mason replay places the migrated pot as a vanilla block in Survival,
+checks that the item is gone, and verifies that the block remains after
+restart. The butcher replay checks the original raw stacks without cooking
+or rerolling them. Both menus remain private. Unknown food, block-state
+and block-entity patches are refused rather than discarded.
 
 #### Check a vanilla ominous bottle
 

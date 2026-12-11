@@ -18,10 +18,13 @@ TRIAL_INTERSECTION_BARREL = "minecraft:chests/trial_chambers/intersection_barrel
 VILLAGE_FISHER = "minecraft:chests/village/village_fisher"
 VILLAGE_SNOWY_HOUSE = "minecraft:chests/village/village_snowy_house"
 VILLAGE_SHEPHERD = "minecraft:chests/village/village_shepherd"
+VILLAGE_MASON = "minecraft:chests/village/village_mason"
+VILLAGE_BUTCHER = "minecraft:chests/village/village_butcher"
 WOODLAND_MANSION = "minecraft:chests/woodland_mansion"
 WATER_BUCKET = "minecraft:water_bucket"
 SOUP, BOWL = "minecraft:beetroot_soup", "minecraft:bowl"
 SHEARS, SEEDS = "minecraft:shears", "minecraft:pumpkin_seeds"
+FLOWER_POT = "minecraft:flower_pot"
 COMMON_CLAIM = Counter({
     "minecraft:diamond_pickaxe": 1, "minecraft:bucket": 16, "minecraft:enchanted_book": 1,
 })
@@ -48,6 +51,15 @@ EXPECTED = {
         SHEARS: 1, "minecraft:white_wool": 8, "minecraft:black_wool": 3, "minecraft:gray_wool": 3,
         "minecraft:brown_wool": 3, "minecraft:light_gray_wool": 3, "minecraft:emerald": 1,
         "minecraft:wheat": 6,
+    }),
+    VILLAGE_MASON: COMMON_CLAIM + Counter({
+        FLOWER_POT: 1, "minecraft:clay_ball": 3, "minecraft:stone": 1, "minecraft:stone_bricks": 1,
+        "minecraft:bread": 4, "minecraft:yellow_dye": 1, "minecraft:smooth_stone": 1,
+        "minecraft:emerald": 1,
+    }),
+    VILLAGE_BUTCHER: COMMON_CLAIM + Counter({
+        "minecraft:emerald": 1, "minecraft:porkchop": 3, "minecraft:wheat": 3, "minecraft:beef": 3,
+        "minecraft:mutton": 3, "minecraft:coal": 3,
     }),
     WOODLAND_MANSION: COMMON_CLAIM + Counter({
         "minecraft:chainmail_chestplate": 1, "minecraft:vex_armor_trim_smithing_template": 1,

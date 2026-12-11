@@ -32,8 +32,8 @@ jobs:
         run: cargo +1.99.1 test --locked
       - name: Test the trapped-chest LAN fixture driver
         run: python3 -m unittest discover -s tools -p test_check_trapped_multiplayer.py
-      - name: Test the ambient packet receipt filter
-        run: python3 -m unittest discover -s tools -p test_check_linux_ambient.py
+      - name: Test Linux gameplay fixture inputs
+        run: python3 -m unittest discover -s tools -p "test_check_linux_*.py"
       - name: Check block asset references
         run: python3 -m unittest discover -s tools -p test_assets.py
       - name: Check WebAssembly

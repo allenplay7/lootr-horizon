@@ -13,6 +13,7 @@ import time
 import check_linux_gameplay as game
 
 SITE_COORDINATES = tuple(map(int, game.SITE.split()))
+DISTANT_VANILLA = "13 100 2"
 UNOPENED = "lootr:unopened"
 REFRESH = "lootr:refresh_hint"
 DECAY = "lootr:decay_hint"
@@ -108,7 +109,14 @@ def scenario(args, root, archive):
         game.console(server, f"gamemode spectator {a}")
         cue_window(server, root, phase, (None, UNOPENED))
         game.console(server, f"gamemode survival {a}")
-        game.console(server, f'tp {a} 13.5 100 2.5')
+        # A is now next to ordinary storage and outside the private barrel's
+        # range. That ordinary barrel must not acquire a Lootr hint or claim.
+        game.require("Changed" in game.console(server, f"setblock {DISTANT_VANILLA} minecraft:barrel"),
+                     "Could not place the distant ordinary barrel")
+        game.require("Replaced" in game.console(
+            server, f"item replace block {DISTANT_VANILLA} container.0 with {game.CONTROL_LOOT}"),
+            "Could not stock the distant ordinary barrel")
+        game.console(server, f"tp {a} 13.5 100 3.5")
         cue_window(server, root, phase, (None, UNOPENED))
         near(server, players)
         game.console(server, f'data merge block {game.SITE} {{lootr_generation:"fixture-invalid"}}')
@@ -144,43 +152,51 @@ def scenario(args, root, archive):
             game.withdraw(players[name])
             players[name][0].ask("close")
         game.check_state(server, second_spent=True)
+        game.require("Test passed" in game.console(server, f"execute if block {DISTANT_VANILLA} minecraft:barrel"),
+                     "The distant vanilla barrel was converted")
+        ordinary = game.console(server, f"data get block {DISTANT_VANILLA} Items")
+        game.require(ordinary.count(game.CONTROL_LOOT) == 1 and "count: 1" in ordinary,
+                     "The distant vanilla barrel inventory changed")
     print("PASS", phase, "ambient isolation, save integrity and restart", flush=True)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("candidate", "runtime-dir", "resources", "rust-lib", "capture-source"):
+    for name in ("candidate", "resources", "rust-lib", "capture-source"):
         parser.add_argument("--" + name, type=Path, required=True)
+    loader = parser.add_mutually_exclusive_group(required=True)
+    loader.add_argument("--runtime-dir", type=Path, help="Pinned runtime directories for Wasm")
+    loader.add_argument("--native-sdk-dir", type=Path, help="Pinned runtime and API SDK archives for native")
     parser.add_argument("--baseline", type=Path)
     parser.add_argument("--output-dir", type=Path, default=Path(tempfile.gettempdir()))
     args = parser.parse_args()
     for key, path in vars(args).items():
         if path is not None:
             setattr(args, key, path.resolve(strict=True))
-    game.runtime(args.runtime_dir, server=True)
-    game.runtime(args.runtime_dir, server=False)
+    if args.runtime_dir:
+        game.runtime(args.runtime_dir, server=True)
+        game.runtime(args.runtime_dir, server=False)
     git = ["git", "-C", args.capture_source]
     head = subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip()
     game.require(head == game.REV, "Packet capture must use the pinned Horizon source revision")
-    subprocess.run([*git, "diff", "--quiet", "HEAD", "--", "tools/net_capture.py"], check=True)
+    subprocess.run([*git, "diff", "--quiet", "HEAD", "--", "tools/net_capture.py",
+                    "crates/horizon-protocol/src/ids.rs"], check=True)
     args.start_capture = runpy.run_path(str(args.capture_source / "tools/net_capture.py"))["start_background"]
     modes = [("fresh", None)]
     if args.baseline:
-        game.require(game.version(args.baseline) != game.version(args.candidate),
-                     "Upgrade needs two distinct Lootr versions")
         modes.append(("upgrade", args.baseline))
     root = Path(tempfile.mkdtemp(prefix="lootr-ambient-", dir=args.output_dir))
     print(f"Disposable output: {root}", flush=True)
+    inputs = game.prepare_package_inputs(args, root)
     for name, archive in modes:
         scenario(args, root / name, archive)
         for profile in ("server", *game.PLAYERS):
             cache = root / name / profile / ".horizon-cache"
             if cache.is_dir():
                 shutil.rmtree(cache)
-    result = {"host": game.REV, "authentication": "offline-loopback",
-              "candidate_sha256": game.digest(args.candidate), "passed": [name for name, _ in modes]}
-    if args.baseline:
-        result["baseline_sha256"] = game.digest(args.baseline)
+    result = {"host": game.REV, "authentication": "offline-loopback", "players": 2,
+              "package_type": "native" if args.native_sdk_dir else "wasm",
+              "packages": inputs, "passed": [name for name, _ in modes]}
     (root / "result.json").write_text(json.dumps(result, indent=2) + "\n")
 
 

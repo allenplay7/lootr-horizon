@@ -221,6 +221,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn range_is_inclusive_at_the_holder_center_and_spherical_in_three_axes() {
+        let block = [-4, 100, -3];
+        let [x, y, z] = crate::center(block);
+        assert!(in_range([x + 8.0, y, z], block));
+        assert!(in_range([x, y - 8.0, z], block));
+        assert!(!in_range([x + 8.001, y, z], block));
+        assert!(!in_range([x + 5.0, y + 5.0, z + 5.0], block));
+    }
+
+    #[test]
     fn per_cue_preferences_keep_the_last_valid_reload() {
         let pos = [1, 64, -5];
         let payload = encode("minecraft:overworld", pos).unwrap();

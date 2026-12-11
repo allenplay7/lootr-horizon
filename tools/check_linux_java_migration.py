@@ -2,7 +2,7 @@
 import argparse
 from collections import Counter
 from functools import partial
-from itertools import permutations
+from itertools import permutations, product
 import json
 from pathlib import Path
 import re
@@ -25,12 +25,28 @@ VILLAGE_BUTCHER = "minecraft:chests/village/village_butcher"
 WOODLAND_MANSION = "minecraft:chests/woodland_mansion"
 BASTION_TREASURE = "minecraft:chests/bastion_treasure"
 BASTION_STABLE = "minecraft:chests/bastion_hoglin_stable"
-OVERWORLD, NETHER = "minecraft:overworld", "minecraft:the_nether"
+END_CITY = "minecraft:chests/end_city_treasure"
+OVERWORLD, NETHER, END = "minecraft:overworld", "minecraft:the_nether", "minecraft:the_end"
 WATER_BUCKET = "minecraft:water_bucket"
 CAKE = "minecraft:cake"
 SOUP, BOWL = "minecraft:beetroot_soup", "minecraft:bowl"
 SHEARS, SEEDS = "minecraft:shears", "minecraft:pumpkin_seeds"
 FLOWER_POT = "minecraft:flower_pot"
+# These are the exact saved values from the Java GameTest, not random table rolls.
+END_CITY_GEAR = (
+    ("sword", 1550, 239, ("sharpness", 4), ("looting", 3)),
+    ("helmet", 352, 154, ("aqua_affinity", 1), ("respiration", 3)),
+    ("chestplate", 517, 229, ("protection", 4), ("unbreaking", 3)),
+    ("leggings", 484, 214, ("fire_protection", 3), ("mending", 1)),
+    ("boots", 418, 184, ("feather_falling", 4), ("depth_strider", 3)),
+    ("shovel", 1550, 239, ("efficiency", 5), ("silk_touch", 1)),
+)
+END_CITY_TRIMS = {
+    "diamond_helmet": ("quartz", "spire", False),
+    "diamond_chestplate": ("diamond", "ward", True),
+    "iron_helmet": ("gold", "coast", True),
+    "iron_chestplate": ("emerald", "silence", False),
+}
 COMMON_CLAIM = Counter({
     "minecraft:diamond_pickaxe": 1, "minecraft:bucket": 16, "minecraft:enchanted_book": 1,
 })
@@ -93,6 +109,14 @@ EXPECTED = {
         "minecraft:golden_axe": 1, "minecraft:saddle": 1, "minecraft:golden_carrot": 17,
         "minecraft:cooked_porkchop": 5, "minecraft:gold_nugget": 8,
     }),
+    END_CITY: COMMON_CLAIM + Counter({
+        f"minecraft:{material}_{kind}": 1
+        for material in ("diamond", "iron") for kind, *_ in END_CITY_GEAR
+    }) + Counter({
+        "minecraft:spire_armor_trim_smithing_template": 64, "minecraft:beetroot_seeds": 64,
+        "minecraft:diamond_horse_armor": 1, "minecraft:iron_horse_armor": 1,
+        "minecraft:golden_horse_armor": 1,
+    }),
 }
 
 
@@ -130,11 +154,40 @@ def check_mansion_mail(snbt):
     check_exact_components(snbt, "minecraft:chainmail_chestplate", choices)
 
 
+def check_end_city_gear(snbt, *, trimmed):
+    for kind, diamond_damage, iron_damage, first, second in END_CITY_GEAR:
+        for material, damage in (("diamond", diamond_damage), ("iron", iron_damage)):
+            item = f"{material}_{kind}"
+            hidden = ["minecraft:enchantments"] if material == "diamond" else []
+            groups = [
+                [f'"minecraft:damage": {damage}'],
+                ['"minecraft:enchantments": {' + ", ".join(
+                    f'"minecraft:{key}": {level}' for key, level in order) + '}'
+                 for order in permutations((first, second))],
+            ]
+            if trimmed and item in END_CITY_TRIMS:
+                metal, pattern, hide_trim = END_CITY_TRIMS[item]
+                trim = (f'material: "minecraft:{metal}"', f'pattern: "minecraft:{pattern}"')
+                groups.append(['"minecraft:trim": {' + ", ".join(order) + '}'
+                               for order in permutations(trim)])
+                if hide_trim:
+                    hidden.append("minecraft:trim")
+            if hidden:
+                # The host may omit an explicit false default when encoding the component.
+                choices = []
+                for order in permutations(hidden):
+                    ids = "hidden_components: " + json.dumps(order)
+                    choices.extend((ids, "hide_tooltip: 0b, " + ids, ids + ", hide_tooltip: 0b"))
+                groups.append(['"minecraft:tooltip_display": {' + keys + '}' for keys in choices])
+            check_exact_components(snbt, f"minecraft:{item}", product(*groups))
+
+
 def read_fixture(folder):
     manifest = json.loads((folder / "fixture.json").read_text())
     table = manifest.get("loot_table")
     expected_kind = "chest" if table == TRIAL_INTERSECTION_CHEST else "barrel"
-    expected_dimension = NETHER if table in (BASTION_TREASURE, BASTION_STABLE) else OVERWORLD
+    expected_dimension = END if table == END_CITY else (
+        NETHER if table in (BASTION_TREASURE, BASTION_STABLE) else OVERWORLD)
     game.require(manifest.get("disposable_fixture") is True
                  and manifest.get("horizon_revision") == game.REV
                  and manifest.get("source") == "Minecraft Java 1.21.1 with Lootr Fabric 1.11.38.127"
@@ -142,6 +195,7 @@ def read_fixture(folder):
                  and manifest.get("dimension") == expected_dimension
                  and isinstance(manifest.get("loot_table"), str)
                  and manifest["loot_table"] in EXPECTED
+                 and (table != END_CITY or type(manifest.get("armor_trims")) is bool)
                  and manifest.get("offline_names") == list(OFFLINE_NAMES)
                  and manifest.get("owners") == {"depleted": str(offline_uuid(DEPLETED)),
                                                 "pickaxe": str(offline_uuid(STOCKED))},
@@ -218,11 +272,16 @@ def check_state(server, manifest, *, unopened, used=False):
         if name == STOCKED and table == BASTION_STABLE:
             check_exact_components(claim if unopened else inventory, "minecraft:golden_axe",
                                    [('"minecraft:enchantments": {"minecraft:efficiency": 4}',)])
+        if name == STOCKED and table == END_CITY:
+            check_end_city_gear(claim if unopened else inventory, trimmed=manifest["armor_trims"])
         if name == STOCKED and table == VILLAGE_SHEPHERD:
             check_exact_components(claim if unopened else inventory, SHEARS,
                                    [(f'"minecraft:damage": {98 if used else 97}',)])
     game.require(console(f"data get block {site} lootr_table_seed").endswith("-4000000000L"),
                  "Migrated signed seed changed")
+    if table == END_CITY:
+        game.require(console(f"data get block {site} lootr_table").endswith(f'"{table}"'),
+                     "Migrated End City table changed")
     vanilla_items = console(f"data get block {vanilla} Items")
     game.require(all_stacks(vanilla_items) == {"minecraft:iron_ingot": 2}
                  and "Test passed" in console(f"execute if block {vanilla} minecraft:chest"),
@@ -232,7 +291,23 @@ def check_state(server, manifest, *, unopened, used=False):
         "Unexpected loose items at the migrated holder")
 
 
-def withdraw_both(server, players, manifest):
+def end_city_menu_matches(menu, expected):
+    # The headless menu inspector returns only occupied slots.
+    if menu.get("screen") != "inventory" or menu.get("carried") is not None:
+        return False
+    slots = [slot for slot in menu["slots"] if 300 <= slot["slot"] < 327]
+    if len({slot["slot"] for slot in slots}) != len(slots):
+        return False
+    contents = Counter()
+    for slot in slots:
+        stack = slot["stack"]
+        if stack["count"] <= 0:
+            return False
+        contents[stack["item"]] += stack["count"]
+    return contents == expected
+
+
+def open_both(server, players, manifest, *, withdraw, stocked=False):
     dimension = manifest["dimension"]
     console = partial(fixture_console, server, dimension)
     x, y, z = pos = manifest["lootr_container"]
@@ -268,7 +343,12 @@ def withdraw_both(server, players, manifest):
             return False
 
         game.wait(open_menu, f"{name} opens their migrated private claim")
-        game.withdraw(players[name])
+        if manifest["loot_table"] == END_CITY:
+            expected = EXPECTED[END_CITY] if name == STOCKED and stocked else Counter()
+            game.wait(lambda: end_city_menu_matches(client.ask("menu"), expected),
+                      f"{name} sees only the expected private End City stacks")
+        if withdraw:
+            game.withdraw(players[name])
         client.ask("close")
         # Move out of the ray used by the other player.
         console(f"tp {name} {x-1.5} {y} {z+2.5}")
@@ -358,10 +438,16 @@ def main():
     table = manifest["loot_table"]
     consume = table == VILLAGE_SNOWY_HOUSE
     carve = table == VILLAGE_SHEPHERD
+    if table == END_CITY:
+        with game.phase(args, world, port, "view-only", args.candidate) as (server, players):
+            load_holders(server, manifest)
+            check_state(server, manifest, unopened=True)
+            open_both(server, players, manifest, withdraw=False, stocked=True)
+            check_state(server, manifest, unopened=True)
     with game.phase(args, world, port, "withdraw", args.candidate) as (server, players):
         load_holders(server, manifest)
         check_state(server, manifest, unopened=True)
-        withdraw_both(server, players, manifest)
+        open_both(server, players, manifest, withdraw=True, stocked=True)
         check_state(server, manifest, unopened=False)
         if consume:
             consume_snowy_house_soup(server, players[STOCKED])
@@ -372,7 +458,7 @@ def main():
     with game.phase(args, world, port, "restart", args.candidate) as (server, players):
         load_holders(server, manifest)
         check_state(server, manifest, unopened=False, used=consume or carve)
-        withdraw_both(server, players, manifest)
+        open_both(server, players, manifest, withdraw=True)
         if carve:
             try_shepherd_pumpkin(server, manifest, players, first=False)
         check_state(server, manifest, unopened=False, used=consume or carve)
@@ -389,6 +475,11 @@ def main():
     if carve:
         report["shears_damage_after_restart"] = 98
         report["pumpkin_seeds_after_restart"] = 4
+    if table == END_CITY:
+        report["view_only_restart"] = True
+        report["armor_trims_checked"] = len(END_CITY_TRIMS) if manifest["armor_trims"] else 0
+        report["exact_gear_stacks_checked"] = 2 * len(END_CITY_GEAR)
+        report["client_private_menu_counts_checked"] = True
     (root / "result.json").write_text(json.dumps(report, indent=2) + "\n")
     for profile in ("server", *OFFLINE_NAMES):
         cache = world / profile / ".horizon-cache"

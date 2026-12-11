@@ -167,8 +167,135 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
 ];
 
 const ENCHANTED_BOOK: &str = "minecraft:enchanted_book";
+const WRITTEN_BOOK: &str = "minecraft:written_book";
+const WRITTEN_BOOK_CONTENT: &str = "minecraft:written_book_content";
+const FIREWORK_ROCKET: &str = "minecraft:firework_rocket";
+const FIREWORK_STAR: &str = "minecraft:firework_star";
+const FIREWORK_EXPLOSION: &str = "minecraft:firework_explosion";
+const FIREWORKS: &str = "minecraft:fireworks";
+const SHIELD: &str = "minecraft:shield";
+const DYED_COLOR: &str = "minecraft:dyed_color";
+const BASE_COLOR: &str = "minecraft:base_color";
+const BANNER_PATTERNS: &str = "minecraft:banner_patterns";
+const DYE_COLORS: &[&str] = &[
+    "white",
+    "orange",
+    "magenta",
+    "light_blue",
+    "yellow",
+    "lime",
+    "pink",
+    "gray",
+    "light_gray",
+    "cyan",
+    "purple",
+    "blue",
+    "brown",
+    "green",
+    "red",
+    "black",
+];
+// Shared named entries in the vanilla 1.21.1 and pinned 26.3 banner_pattern
+// registries. A datapack identifier or inline holder is not a portable layer.
+const VANILLA_BANNER_PATTERNS: &[&str] = &[
+    "base",
+    "border",
+    "bricks",
+    "circle",
+    "creeper",
+    "cross",
+    "curly_border",
+    "diagonal_left",
+    "diagonal_right",
+    "diagonal_up_left",
+    "diagonal_up_right",
+    "flow",
+    "flower",
+    "globe",
+    "gradient",
+    "gradient_up",
+    "guster",
+    "half_horizontal",
+    "half_horizontal_bottom",
+    "half_vertical",
+    "half_vertical_right",
+    "mojang",
+    "piglin",
+    "rhombus",
+    "skull",
+    "small_stripes",
+    "square_bottom_left",
+    "square_bottom_right",
+    "square_top_left",
+    "square_top_right",
+    "straight_cross",
+    "stripe_bottom",
+    "stripe_center",
+    "stripe_downleft",
+    "stripe_downright",
+    "stripe_left",
+    "stripe_middle",
+    "stripe_right",
+    "stripe_top",
+    "triangle_bottom",
+    "triangle_top",
+    "triangles_bottom",
+    "triangles_top",
+];
 const POTION: &str = "minecraft:potion";
 const TIPPED_ARROW: &str = "minecraft:tipped_arrow";
+const SPLASH_POTION: &str = "minecraft:splash_potion";
+const LINGERING_POTION: &str = "minecraft:lingering_potion";
+// Named Java 1.21.1 potions also registered by the pinned Horizon 26.3 host.
+// Preserve the registry reference, never infer it from an effect or a color.
+pub(super) const VANILLA_POTIONS: &[&str] = &[
+    "awkward",
+    "fire_resistance",
+    "harming",
+    "healing",
+    "infested",
+    "invisibility",
+    "leaping",
+    "long_fire_resistance",
+    "long_invisibility",
+    "long_leaping",
+    "long_night_vision",
+    "long_poison",
+    "long_regeneration",
+    "long_slow_falling",
+    "long_slowness",
+    "long_strength",
+    "long_swiftness",
+    "long_turtle_master",
+    "long_water_breathing",
+    "long_weakness",
+    "luck",
+    "mundane",
+    "night_vision",
+    "oozing",
+    "poison",
+    "regeneration",
+    "slow_falling",
+    "slowness",
+    "strength",
+    "strong_harming",
+    "strong_healing",
+    "strong_leaping",
+    "strong_poison",
+    "strong_regeneration",
+    "strong_slowness",
+    "strong_strength",
+    "strong_swiftness",
+    "strong_turtle_master",
+    "swiftness",
+    "thick",
+    "turtle_master",
+    "water",
+    "water_breathing",
+    "weakness",
+    "weaving",
+    "wind_charged",
+];
 const POTION_CONTENTS: &str = "minecraft:potion_contents";
 const SUSPICIOUS_STEW: &str = "minecraft:suspicious_stew";
 const STEW_EFFECTS: &str = "minecraft:suspicious_stew_effects";
@@ -183,6 +310,12 @@ const STONE_AXE: &str = "minecraft:stone_axe";
 const STONE_PICKAXE: &str = "minecraft:stone_pickaxe";
 const FISHING_ROD: &str = "minecraft:fishing_rod";
 const CROSSBOW: &str = "minecraft:crossbow";
+const COMPASS: &str = "minecraft:compass";
+const SHULKER_BOX: &str = "minecraft:shulker_box";
+const CONTAINER_CONTENTS: &str = "minecraft:container";
+const LODESTONE_TRACKER: &str = "minecraft:lodestone_tracker";
+const CHARGED_PROJECTILES: &str = "minecraft:charged_projectiles";
+const INTANGIBLE_PROJECTILE: &str = "minecraft:intangible_projectile";
 const JAVA_CHAIN: &str = "minecraft:chain";
 const GOAT_HORN: &str = "minecraft:goat_horn";
 const INSTRUMENT: &str = "minecraft:instrument";
@@ -608,16 +741,22 @@ pub(super) fn portable_stack(item: &Tag) -> Result<Tag> {
     let count = int(item, "count")?;
     let limit = if matches!(
         id.as_str(),
-        ENCHANTED_BOOK | POTION | SUSPICIOUS_STEW | super::map_refs::ITEM
-    ) {
+        ENCHANTED_BOOK
+            | POTION
+            | SPLASH_POTION
+            | LINGERING_POTION
+            | SUSPICIOUS_STEW
+            | SHIELD
+            | super::map_refs::ITEM
+    ) || is_shulker_box(&id)
+    {
         1
-    } else if id == TIPPED_ARROW {
+    } else if id == WRITTEN_BOOK || is_colored_banner(&id) {
+        16
+    } else if matches!(id.as_str(), TIPPED_ARROW | FIREWORK_ROCKET | FIREWORK_STAR) {
         64
     } else {
-        PORTABLE_STACK_LIMITS
-            .iter()
-            .find_map(|&(name, limit)| (id == name).then_some(limit))
-            .ok_or("item needs host data-fixing or registry resolution")?
+        portable_stack_limit(&id).ok_or("item needs host data-fixing or registry resolution")?
     };
     if !(1..=limit).contains(&count) {
         return Err("item count exceeds the supported vanilla stack limit".into());
@@ -634,19 +773,27 @@ pub(super) fn portable_stack(item: &Tag) -> Result<Tag> {
     let name = patch.remove(&CUSTOM_NAME.into());
     let mut converted = match id.as_str() {
         ENCHANTED_BOOK => migrate_book_components(&patch)?,
+        WRITTEN_BOOK => migrate_written_book(patch)?,
         super::map_refs::ITEM => {
             let (item, patch) = super::map_refs::portable_patch(patch)?;
             stack.insert("id".into(), Tag::String(item.into()));
             patch
         }
         GOAT_HORN => migrate_horn(patch)?,
-        CROSSBOW => migrate_bastion_crossbow(&patch)?,
+        FIREWORK_ROCKET => migrate_firework_rocket(patch)?,
+        FIREWORK_STAR => migrate_firework_star(patch)?,
+        CROSSBOW => migrate_crossbow(patch)?,
+        COMPASS => migrate_compass(patch, count)?,
+        _ if is_shulker_box(&id) => migrate_shulker_box(patch)?,
+        SHIELD => migrate_shield(patch)?,
         JAVA_CHAIN if patch.is_empty() => {
             // The pinned DataFixer renames vanilla chain at data version 4541.
             stack.insert("id".into(), Tag::String("minecraft:iron_chain".into()));
             Compound::new()
         }
-        POTION | TIPPED_ARROW => migrate_standard_potion_contents(&id, patch)?,
+        POTION | TIPPED_ARROW | SPLASH_POTION | LINGERING_POTION => {
+            migrate_standard_potion_contents(patch)?
+        }
         SUSPICIOUS_STEW => migrate_shipwreck_stew(patch)?,
         DIAMOND_PICKAXE | DIAMOND_HOE | "minecraft:diamond_shovel" => {
             migrate_equipment_components(&patch, 1561, MINING_TOOL_ENCHANTMENT_LIMITS)?
@@ -683,12 +830,10 @@ pub(super) fn portable_stack(item: &Tag) -> Result<Tag> {
             converted
         }
         IRON_AXE | STONE_AXE | STONE_PICKAXE => migrate_trial_tool(&id, patch)?,
-        FISHING_ROD
-        | "minecraft:leather_boots"
-        | "minecraft:leather_chestplate"
-        | "minecraft:leather_helmet"
-        | "minecraft:leather_leggings" => migrate_single_loot_enchantment(&id, &patch)?,
+        FISHING_ROD => migrate_single_loot_enchantment(&id, &patch)?,
+        _ if leather_durability(&id).is_some() => migrate_leather_armor(&id, patch)?,
         _ if armor_profile(&id).is_some() => migrate_loot_armor(&id, patch)?,
+        _ if is_colored_banner(&id) => migrate_banner(patch)?,
         _ if patch.is_empty() => Compound::new(),
         _ => return Err("item components need host data-fixing".into()),
     };
@@ -758,6 +903,326 @@ fn migrate_loot_armor(id: &str, mut patch: Compound) -> Result<Compound> {
     Ok(converted)
 }
 
+fn raw_book_text(value: &Tag) -> Option<(&Tag, bool)> {
+    match value {
+        Tag::String(_) => Some((value, false)),
+        Tag::Compound(fields) if fields.len() == 1 => {
+            let raw = value.get("raw")?;
+            matches!(raw, Tag::String(_)).then_some((raw, true))
+        }
+        _ => None,
+    }
+}
+
+fn migrate_written_book(patch: Compound) -> Result<Compound> {
+    let unsupported = "unsupported Java signed book metadata or page";
+    let Some(book @ Tag::Compound(fields)) = patch.get(&WRITTEN_BOOK_CONTENT.into()) else {
+        return Err(unsupported.into());
+    };
+    let Some(Tag::List(pages)) = book.get("pages") else {
+        return Err(unsupported.into());
+    };
+    let (title, _) = book
+        .get("title")
+        .and_then(raw_book_text)
+        .ok_or(unsupported)?;
+    let Tag::String(title) = title else {
+        unreachable!();
+    };
+    let title = title.to_string().map_err(|_| unsupported)?;
+    let author = string(book, "author")?;
+    if patch.len() != 1
+        || fields.keys().any(|key| {
+            !matches!(
+                key.to_string_lossy().as_str(),
+                "title" | "author" | "generation" | "resolved" | "pages"
+            )
+        })
+        || !(1..=32).contains(&title.encode_utf16().count())
+        || title.chars().any(char::is_control)
+        || !(1..=16).contains(&author.len())
+        || !author
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'_')
+        || !matches!(book.get("generation"), None | Some(Tag::Int(0..=3)))
+        || book.get("resolved") != Some(&Tag::Byte(1))
+        || !(1..=100).contains(&pages.len())
+    {
+        return Err(unsupported.into());
+    }
+
+    let mut converted = fields.clone();
+    let pages = pages
+        .iter()
+        .map(|page| {
+            let (Tag::String(raw), wrapped) = raw_book_text(page).ok_or(unsupported)? else {
+                return Err(unsupported);
+            };
+            // This verified profile is the raw literal string written by a
+            // resolved Java book. Do not flatten styled or filtered text.
+            if raw.0.len() > 6 * 1024 + 2 {
+                return Err(unsupported);
+            }
+            let raw = raw.to_string().map_err(|_| unsupported)?;
+            let plain: String = serde_json::from_str(&raw).map_err(|_| unsupported)?;
+            if plain.encode_utf16().count() > 1024
+                || plain.chars().any(|c| c.is_control() && c != '\n')
+            {
+                return Err(unsupported);
+            }
+            let text = Tag::String(plain.as_str().into());
+            Ok(if wrapped {
+                Tag::compound([("raw", text)])
+            } else {
+                text
+            })
+        })
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    converted.insert("pages".into(), Tag::List(pages));
+    Ok(Compound::from([(
+        WRITTEN_BOOK_CONTENT.into(),
+        Tag::Compound(converted),
+    )]))
+}
+
+fn portable_stack_limit(id: &str) -> Option<i32> {
+    PORTABLE_STACK_LIMITS
+        .iter()
+        .find_map(|&(name, limit)| (id == name).then_some(limit))
+}
+
+fn is_colored_banner(id: &str) -> bool {
+    is_dyed_item(id, "_banner")
+}
+
+fn is_shulker_box(id: &str) -> bool {
+    id == SHULKER_BOX || is_dyed_item(id, "_shulker_box")
+}
+
+fn is_dyed_item(id: &str, suffix: &str) -> bool {
+    id.strip_prefix("minecraft:")
+        .and_then(|item| item.strip_suffix(suffix))
+        .is_some_and(|dye| DYE_COLORS.contains(&dye))
+}
+
+fn migrate_firework_rocket(patch: Compound) -> Result<Compound> {
+    if patch.is_empty() {
+        return Ok(patch);
+    }
+    let unsupported = "unsupported Java firework rocket";
+    let Some(fireworks @ Tag::Compound(fields)) = patch.get(&FIREWORKS.into()) else {
+        return Err(unsupported.into());
+    };
+    let Some(Tag::Byte(flight @ 1..=3)) = fireworks.get("flight_duration") else {
+        return Err(unsupported.into());
+    };
+    if patch.len() != 1
+        || fields.keys().any(|key| {
+            !matches!(
+                key.to_string_lossy().as_str(),
+                "flight_duration" | "explosions"
+            )
+        })
+    {
+        return Err(unsupported.into());
+    }
+    let Some(explosions) = fireworks.get("explosions") else {
+        return Ok(patch);
+    };
+    let Tag::List(explosions) = explosions else {
+        return Err(unsupported.into());
+    };
+    // The crafting grid holds one paper, one powder per flight level,
+    // and at most one star in each remaining slot.
+    if !(1..=8 - *flight as usize).contains(&explosions.len()) {
+        return Err(unsupported.into());
+    }
+    if !explosions.iter().all(is_portable_firework_explosion) {
+        return Err(unsupported.into());
+    }
+    Ok(patch)
+}
+
+fn migrate_firework_star(patch: Compound) -> Result<Compound> {
+    if patch.len() != 1
+        || !patch
+            .get(&FIREWORK_EXPLOSION.into())
+            .is_some_and(is_portable_firework_explosion)
+    {
+        return Err("unsupported Java firework star".into());
+    }
+    Ok(patch)
+}
+
+fn is_portable_firework_explosion(explosion: &Tag) -> bool {
+    let Tag::Compound(fields) = explosion else {
+        return false;
+    };
+    let colors = |tag: Option<&Tag>| {
+        matches!(tag, Some(Tag::IntArray(rgb)) if (1..=8).contains(&rgb.len())
+            && rgb.iter().all(|value| (0..=0x00ff_ffff).contains(value)))
+    };
+    string(explosion, "shape").is_ok_and(|shape| {
+        matches!(
+            shape.as_str(),
+            "small_ball" | "large_ball" | "star" | "creeper" | "burst"
+        )
+    }) && colors(explosion.get("colors"))
+        && explosion
+            .get("fade_colors")
+            .is_none_or(|fade| colors(Some(fade)))
+        && ["has_trail", "has_twinkle"]
+            .into_iter()
+            .all(|key| matches!(explosion.get(key), None | Some(Tag::Byte(1))))
+        && fields.keys().all(|key| {
+            matches!(
+                key.to_string_lossy().as_str(),
+                "shape" | "colors" | "fade_colors" | "has_trail" | "has_twinkle"
+            )
+        })
+}
+
+fn migrate_banner(patch: Compound) -> Result<Compound> {
+    if patch.is_empty() {
+        return Ok(patch);
+    }
+    let layers = patch
+        .get(&BANNER_PATTERNS.into())
+        .ok_or("unsupported Java banner patterns")?;
+    if patch.len() != 1 {
+        return Err("unsupported Java banner patterns".into());
+    }
+    validate_banner_patterns(layers)?;
+    Ok(patch)
+}
+
+fn migrate_shield(patch: Compound) -> Result<Compound> {
+    let unsupported = "unsupported Java shield decoration or damage";
+    let base = patch.get(&BASE_COLOR.into());
+    if !matches!(base, None | Some(Tag::String(_)))
+        || base.is_some_and(|tag| match tag {
+            Tag::String(dye) => !dye
+                .to_string()
+                .is_ok_and(|s| DYE_COLORS.contains(&s.as_str())),
+            _ => true,
+        })
+        || !matches!(
+            patch.get(&"minecraft:damage".into()),
+            None | Some(Tag::Int(0..=335))
+        )
+        || patch.keys().any(|key| {
+            !matches!(
+                key.to_string_lossy().as_str(),
+                BASE_COLOR | BANNER_PATTERNS | "minecraft:damage"
+            )
+        })
+    {
+        return Err(unsupported.into());
+    }
+    if let Some(layers) = patch.get(&BANNER_PATTERNS.into()) {
+        if base.is_none() {
+            return Err(unsupported.into());
+        }
+        validate_banner_patterns(layers)?;
+    }
+    Ok(patch)
+}
+
+fn validate_banner_patterns(layers: &Tag) -> Result<()> {
+    let unsupported = "unsupported Java banner patterns";
+    let Tag::List(layers) = layers else {
+        return Err(unsupported.into());
+    };
+    // The ordinary loom profile allows at most six layers. In particular
+    // this does not accept the special eight-layer ominous banner.
+    if !(1..=6).contains(&layers.len()) {
+        return Err(unsupported.into());
+    }
+    for layer in layers {
+        let Tag::Compound(fields) = layer else {
+            return Err(unsupported.into());
+        };
+        if fields.len() != 2
+            || !string(layer, "pattern")?
+                .strip_prefix("minecraft:")
+                .is_some_and(|pattern| VANILLA_BANNER_PATTERNS.contains(&pattern))
+            || !DYE_COLORS.contains(&string(layer, "color")?.as_str())
+        {
+            return Err(unsupported.into());
+        }
+    }
+    // Validate without normalizing the order or removing repeated patterns.
+    Ok(())
+}
+
+fn migrate_shulker_box(patch: Compound) -> Result<Compound> {
+    if patch.is_empty() {
+        return Ok(patch);
+    }
+    let unsupported = "unsupported Java packed shulker box";
+    let Some(Tag::List(contents)) = patch.get(&CONTAINER_CONTENTS.into()) else {
+        return Err(unsupported.into());
+    };
+    if patch.len() != 1 || !(1..=27).contains(&contents.len()) {
+        return Err(unsupported.into());
+    }
+    let mut occupied = [false; 27];
+    for pair in contents {
+        let Tag::Compound(fields) = pair else {
+            return Err(unsupported.into());
+        };
+        let Some(item @ Tag::Compound(item_fields)) = pair.get("item") else {
+            return Err(unsupported.into());
+        };
+        let slot = usize::try_from(int(pair, "slot")?).map_err(|_| unsupported)?;
+        let id = string(item, "id")?;
+        let count = int(item, "count")?;
+        // This is a leaf-only inventory. No components, nested boxes, or
+        // source IDs that require a rename are allowed inside the box.
+        if fields.len() != 2
+            || item_fields.len() != 2
+            || id == JAVA_CHAIN
+            || !portable_stack_limit(&id).is_some_and(|max| (1..=max).contains(&count))
+        {
+            return Err(unsupported.into());
+        }
+        let cell = occupied.get_mut(slot).ok_or(unsupported)?;
+        if std::mem::replace(cell, true) {
+            return Err("Java packed shulker box repeats an inventory slot".into());
+        }
+    }
+    Ok(patch)
+}
+
+fn migrate_compass(patch: Compound, count: i32) -> Result<Compound> {
+    if patch.is_empty() {
+        return Ok(patch);
+    }
+    let unsupported = "unsupported Java lodestone compass tracker";
+    let Some(tracker @ Tag::Compound(fields)) = patch.get(&LODESTONE_TRACKER.into()) else {
+        return Err(unsupported.into());
+    };
+    let Some(target @ Tag::Compound(target_fields)) = tracker.get("target") else {
+        return Err(unsupported.into());
+    };
+    if count != 1
+        || patch.len() != 1
+        || fields
+            .keys()
+            .any(|key| !matches!(key.to_string_lossy().as_str(), "target" | "tracked"))
+        || !matches!(tracker.get("tracked"), None | Some(Tag::Byte(1)))
+        || target_fields.len() != 2
+        || !matches!(
+            string(target, "dimension").as_deref(),
+            Ok("minecraft:overworld" | "minecraft:the_nether" | "minecraft:the_end")
+        )
+        || !matches!(target.get("pos"), Some(Tag::IntArray(pos)) if pos.len() == 3)
+    {
+        return Err(unsupported.into());
+    }
+    Ok(patch)
+}
+
 fn migrate_armor_trim(mut trim: Tag) -> Result<(Tag, bool)> {
     let Tag::Compound(fields) = &mut trim else {
         return Err("unsupported Java armor trim".into());
@@ -810,7 +1275,7 @@ fn migrate_horn(patch: Compound) -> Result<Compound> {
     }
 }
 
-fn migrate_standard_potion_contents(item: &str, patch: Compound) -> Result<Compound> {
+fn migrate_standard_potion_contents(patch: Compound) -> Result<Compound> {
     let unsupported = "unsupported Java potion contents";
     let Some(Tag::Compound(contents)) = patch.get(&POTION_CONTENTS.into()) else {
         return Err(unsupported.into());
@@ -818,16 +1283,10 @@ fn migrate_standard_potion_contents(item: &str, patch: Compound) -> Result<Compo
     let Some(Tag::String(potion)) = contents.get(&"potion".into()) else {
         return Err(unsupported.into());
     };
-    let supported = matches!(
-        (item, potion.to_string().as_deref()),
-        (
-            POTION,
-            Ok("minecraft:water_breathing"
-                | "minecraft:regeneration"
-                | "minecraft:strong_regeneration"
-                | "minecraft:strength")
-        ) | (TIPPED_ARROW, Ok("minecraft:poison" | "minecraft:slowness"))
-    );
+    let potion = potion.to_string().map_err(|_| unsupported)?;
+    let supported = potion
+        .strip_prefix("minecraft:")
+        .is_some_and(|name| VANILLA_POTIONS.contains(&name));
     if patch.len() != 1 || contents.len() != 1 || !supported {
         return Err(unsupported.into());
     }
@@ -932,6 +1391,69 @@ fn migrate_single_loot_enchantment(id: &str, patch: &Compound) -> Result<Compoun
     migrate_enchantments(applied, APPLIED_ENCHANTMENTS, &[(enchantment, max)])
 }
 
+fn leather_durability(id: &str) -> Option<i32> {
+    Some(match id {
+        "minecraft:leather_boots" => 65,
+        "minecraft:leather_chestplate" => 80,
+        "minecraft:leather_helmet" => 55,
+        "minecraft:leather_leggings" => 75,
+        _ => return None,
+    })
+}
+
+fn migrate_leather_armor(id: &str, mut patch: Compound) -> Result<Compound> {
+    let unsupported = "unsupported Java leather armor dye or damage";
+    let durability = leather_durability(id).ok_or(unsupported)?;
+    let damage = patch.remove(&"minecraft:damage".into());
+    if damage
+        .as_ref()
+        .is_some_and(|tag| !matches!(tag, Tag::Int(n) if (0..durability).contains(n)))
+    {
+        return Err(unsupported.into());
+    }
+    let dye = patch.remove(&DYED_COLOR.into());
+    // Keep the existing single compatible enchantment profile.
+    let mut converted = migrate_single_loot_enchantment(id, &patch)?;
+    if let Some(damage) = damage {
+        converted.insert("minecraft:damage".into(), damage);
+    }
+    if let Some(dye) = dye {
+        let (rgb, hidden) = match dye {
+            Tag::Int(rgb) => (rgb, false),
+            Tag::Compound(mut fields) => {
+                let hidden = match fields.remove(&"show_in_tooltip".into()) {
+                    None | Some(Tag::Byte(1)) => false,
+                    Some(Tag::Byte(0)) => true,
+                    _ => return Err(unsupported.into()),
+                };
+                let Some(Tag::Int(rgb)) = fields.remove(&"rgb".into()) else {
+                    return Err(unsupported.into());
+                };
+                if !fields.is_empty() {
+                    return Err(unsupported.into());
+                }
+                (rgb, hidden)
+            }
+            _ => return Err(unsupported.into()),
+        };
+        if !(0..=0x00ff_ffff).contains(&rgb) {
+            return Err(unsupported.into());
+        }
+        converted.insert(DYED_COLOR.into(), Tag::Int(rgb));
+        if hidden {
+            // The pinned DataFixer's two-entry Java HashSet puts
+            // enchantments before dyed_color when both are hidden.
+            let display = if converted.contains_key(&TOOLTIP_DISPLAY.into()) {
+                tooltip_display(&[APPLIED_ENCHANTMENTS, DYED_COLOR])
+            } else {
+                tooltip_display(&[DYED_COLOR])
+            };
+            converted.insert(TOOLTIP_DISPLAY.into(), display);
+        }
+    }
+    Ok(converted)
+}
+
 fn migrate_trial_tool(id: &str, mut patch: Compound) -> Result<Compound> {
     let damage = patch.remove(&"minecraft:damage".into());
     let durability = if id == IRON_AXE { 250 } else { 131 };
@@ -976,16 +1498,59 @@ fn migrate_equipment_components(
     Ok(converted)
 }
 
-fn migrate_bastion_crossbow(patch: &Compound) -> Result<Compound> {
-    // Loot crossbows can have wear and at most one random compatible
-    // enchantment. Charged projectile inventories remain unsupported.
-    let converted = migrate_equipment_components(patch, 465, CROSSBOW_LOOT_ENCHANTMENT_LIMITS)?;
+fn migrate_crossbow(mut patch: Compound) -> Result<Compound> {
+    let projectiles = patch.remove(&CHARGED_PROJECTILES.into());
+    let mut converted =
+        migrate_equipment_components(&patch, 465, CROSSBOW_LOOT_ENCHANTMENT_LIMITS)?;
     if let Some(Tag::Compound(levels)) = converted.get(&APPLIED_ENCHANTMENTS.into())
         && levels.len() != 1
     {
-        return Err("Java bastion crossbow has more than one enchantment".into());
+        return Err("Java crossbow has more than one supported loot enchantment".into());
+    }
+    if let Some(projectiles) = projectiles {
+        let multishot = converted
+            .get(&APPLIED_ENCHANTMENTS.into())
+            .and_then(|levels| levels.get("minecraft:multishot"))
+            .is_some();
+        let valid = match (&projectiles, multishot) {
+            (Tag::List(list), false) => {
+                matches!(list.as_slice(), [arrow] if plain_charged_arrow(arrow, false))
+            }
+            // Survival Multishot consumes one arrow. The two copies must
+            // retain the exact vanilla unit marker so they cannot be reclaimed.
+            (Tag::List(list), true) => matches!(list.as_slice(), [paid, left, right]
+                if plain_charged_arrow(paid, false)
+                    && plain_charged_arrow(left, true)
+                    && plain_charged_arrow(right, true)),
+            _ => false,
+        };
+        if !valid {
+            return Err("unsupported Java crossbow charge or projectile pickup flags".into());
+        }
+        converted.insert(CHARGED_PROJECTILES.into(), projectiles);
     }
     Ok(converted)
+}
+
+fn plain_charged_arrow(arrow: &Tag, intangible: bool) -> bool {
+    let Tag::Compound(fields) = arrow else {
+        return false;
+    };
+    string(arrow, "id").is_ok_and(|id| id == "minecraft:arrow")
+        && matches!(arrow.get("count"), None | Some(Tag::Int(1)))
+        && fields.keys().all(|key| {
+            matches!(
+                key.to_string_lossy().as_str(),
+                "id" | "count" | "components"
+            )
+        })
+        && match arrow.get("components") {
+            None => !intangible,
+            Some(Tag::Compound(components)) if intangible && components.len() == 1 => {
+                matches!(components.get(&INTANGIBLE_PROJECTILE.into()), Some(Tag::Compound(flag)) if flag.is_empty())
+            }
+            _ => false,
+        }
 }
 
 fn migrate_enchantments(source: &Tag, component: &str, limits: &[(&str, i32)]) -> Result<Compound> {

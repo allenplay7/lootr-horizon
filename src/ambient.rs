@@ -291,6 +291,35 @@ mod tests {
     }
 
     #[test]
+    fn equidistant_holders_choose_the_same_visible_cue_regardless_of_tick_order() {
+        let left = [-1, 64, 0];
+        let right = [1, 64, 0];
+        let at = [0.5, 64.5, 0.5];
+        let policy = lifecycle::Settings::parse("ambient_unopened_particles=true")
+            .unwrap()
+            .ambient_policy();
+        let mut candidates = [(right, Compound::new()), (left, Compound::new())];
+        assert_eq!(
+            choose(&candidates, 11, at, policy),
+            Some((left, Cue::Unopened))
+        );
+        candidates.reverse();
+        assert_eq!(
+            choose(&candidates, 11, at, policy),
+            Some((left, Cue::Unopened))
+        );
+        storage::set_inventory(&FakeHost::new(), &mut candidates[0].1, 11, &[]).unwrap();
+        assert_eq!(
+            choose(&candidates, 11, at, policy),
+            Some((right, Cue::Unopened))
+        );
+        assert_eq!(
+            choose(&candidates, 12, at, policy),
+            Some((left, Cue::Unopened))
+        );
+    }
+
+    #[test]
     fn timer_hints_respect_viewer_claims_earliest_deadlines_and_disabled_timers() {
         let host = FakeHost::new();
         let mut data = Compound::new();

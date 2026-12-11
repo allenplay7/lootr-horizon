@@ -113,6 +113,12 @@ python tools/package.py
 
 The package command writes `dist/lootr-0.4.5.hmod` and its SHA-256. Pass `--cli PATH` to use an existing build of the pinned CLI. The script validates the actual archive and checks the extracted source for native and WebAssembly builds.
 
+### Run gameplay checks without Windows
+
+The [Linux headless fixture](docs/QA-LINUX.md) installs Lootr on a real
+Horizon dedicated server and drives two local clients. It checks a fresh world,
+private claims across restart, and a save upgrade when given an older package.
+
 ### Verify assets after publication
 
 Record the checksums from the verified build **before** uploading. From the

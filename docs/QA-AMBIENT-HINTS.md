@@ -60,3 +60,27 @@ The implementation staggers candidates over four groups and processes only
 loaded holders, with a bounded candidate set per viewer. Rust tests cover
 private and malformed claims, saved generation, timer selection, payload
 shape, client preferences and the independent per-viewer budgets.
+
+## Replay the packet checks without Windows
+
+Set up the [pinned Linux smoke runner](QA-LINUX.md). Reuse its runtime,
+resources, Rust library and candidate/baseline Wasm arguments with
+`tools/check_linux_ambient.py` instead of `tools/check_linux_gameplay.py`.
+Add `--capture-source /path/to/pinned/horizon/source` for the upstream
+loopback capture script. The runner rejects a different or locally edited
+capture script and creates new test worlds and player profiles.
+
+The replay verifies distinct private cues for the spent and unclaimed
+viewers, silence outside the radius and in Spectator, and suppression of
+refresh when the saved generation is malformed. It restarts with the
+malformed value still in the save, repairs only that value, and checks
+refresh and earlier-decay precedence. Every cue must contain exactly the
+fixture coordinates and dimension. Neither the saved deadline nor either
+player's one-item payout may change, and the ordinary barrel must keep its
+diamond across both process restarts. With the v0.4.4 baseline argument the
+same checks also run after a stopped-save upgrade. Read `result.json` for
+the successful cases and the exact Wasm hashes.
+
+This is packet receipt on offline loopback. Rendered particles, local
+mute settings in the graphical client and Windows native installation
+still need their own checks.

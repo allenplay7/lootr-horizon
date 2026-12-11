@@ -1,0 +1,381 @@
+"""Exercise a Lootr Wasm package on the pinned Linux host and two headless clients."""
+import argparse
+from contextlib import ExitStack, contextmanager
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import socket
+import subprocess
+import tempfile
+import time
+import tomllib
+from zipfile import ZipFile
+
+from sdk import REV, ROOT
+
+PLAYERS = ("LootrA", "LootrB")
+SITE = "4 100 0"
+VANILLA = "8 100 0"
+SEED = -1234567890123
+LOOT = "minecraft:emerald"
+CONTROL_LOOT = "minecraft:diamond"
+TARGET = "x86_64-unknown-linux-gnu"
+
+
+def require(condition, explanation):
+    if not condition:
+        raise RuntimeError(explanation)
+
+
+def digest(path):
+    with path.open("rb") as data:
+        return hashlib.file_digest(data, "sha256").hexdigest()
+
+
+def version(archive):
+    with ZipFile(archive) as package:
+        with package.open("mod.wasm") as payload:
+            require(payload.read(8) == b"\0asm\1\0\0\0", f"Invalid Wasm package: {archive}")
+        manifest = tomllib.loads(package.read("horizon-mod.toml").decode())
+    require(manifest["id"] == "lootr", f"Not a Lootr package: {archive}")
+    return manifest["version"]
+
+
+def runtime(directory, server):
+    directory = directory / (TARGET + ("-server" if server else ""))
+    prebuilt = json.loads((directory / "horizon-prebuilt.json").read_text())
+    require(prebuilt.get("commit") == REV and prebuilt.get("target") == TARGET
+            and prebuilt.get("side") == ("server" if server else "client"),
+            f"Wrong Horizon build: {directory}. Expected Linux {REV}")
+    require((directory / "bin/horizon-client").is_file(), f"Missing executable: {directory}")
+    return directory
+
+
+def wait(test, description, timeout=20):
+    expiry = time.monotonic() + timeout
+    problem = ""
+    while time.monotonic() < expiry:
+        try:
+            if result := test():
+                return result
+        except (OSError, ValueError) as err:
+            problem = str(err)
+        time.sleep(0.2)
+    raise RuntimeError(f"Timed out waiting for {description} {problem}".rstrip())
+
+
+class Control:
+    def __init__(self, endpoint):
+        info = json.loads(endpoint.read_text())
+        if info["transport"] == "unix":
+            self.socket = socket.socket(socket.AF_UNIX)
+            self.socket.settimeout(20)
+            self.socket.connect(info["path"])
+        else:
+            self.socket = socket.create_connection(("127.0.0.1", info["port"]), timeout=20)
+        self.reader = self.socket.makefile("rb")
+        try:
+            self.ask("auth " + info["token"])
+        except BaseException:
+            self.close()
+            raise
+
+    def request(self, command):
+        self.socket.sendall((command + "\n").encode())
+        return json.loads(self.reader.readline())
+
+    def ask(self, command):
+        result = self.request(command)
+        # Avoid printing the local control token on an authentication failure.
+        label = command.split()[0] if command.startswith("auth ") else command
+        require(result.get("ok") is not False and not result.get("error"), f"Control command failed: {label}")
+        return result
+
+    def close(self):
+        self.reader.close()
+        self.socket.close()
+
+
+def console(server, command):
+    return " ".join(server.ask("console " + command)["output"])
+
+
+@contextmanager
+def launch(args, home, label, archive, *, port=None, name=None):
+    client = name is not None
+    distribution = runtime(args.runtime_dir, server=not client)
+    (home / "horizon-mods").mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(archive, home / "horizon-mods/lootr.hmod")
+    (home / "horizon-mods.txt").write_text("mod.lootr:true\n")
+    if client:
+        (home / "options.txt").write_text("wasm.compile_timeout_secs:120\n")
+    endpoint = home / "control.json"
+    endpoint.unlink(missing_ok=True)
+    # Keep every runtime write in this new disposable profile.
+    env = os.environ | {
+        "HORIZON_HOME": str(home), "XDG_CONFIG_HOME": str(home / "xdg-config"),
+        "XDG_DATA_HOME": str(home / "xdg-data"), "HORIZON_NO_AUDIO": "1",
+        "LD_LIBRARY_PATH": f"{distribution / 'deps'}:{args.rust_lib}",
+    }
+    command = [distribution / "bin/horizon-client", "--resources", args.resources,
+               "--control-socket", endpoint]
+    if client:
+        command += ["--headless", "--game-dir", home, "--home", home,
+                    "--server", f"127.0.0.1:{port}", "--name", name]
+        env["HORIZON_TICK_SCRIPT"] = str(home / "input.json")
+    else:
+        command += ["--dedicated", "--nogui"]
+    path = home / f"{label}.log"
+    with path.open("w") as log:
+        proc = subprocess.Popen(command, cwd=home, env=env, stdin=subprocess.DEVNULL,
+                                stdout=log, stderr=subprocess.STDOUT)
+        ctl = None
+        try:
+            def ready():
+                require(proc.poll() is None, f"{label} exited {proc.returncode}. See {path}")
+                return Control(endpoint) if endpoint.is_file() else None
+
+            ctl = wait(ready, f"{label} control endpoint. See {path}", 210)
+            if not client:
+                wait(lambda: "Done (" in path.read_text(errors="replace"), f"{label} startup. See {path}", 210)
+            yield ctl
+        finally:
+            if proc.poll() is None:
+                if ctl is not None:
+                    try:
+                        ctl.ask("disconnect" if client else "console stop")
+                    except (OSError, RuntimeError, ValueError):
+                        pass
+                if client or ctl is None:
+                    proc.terminate()
+                try:
+                    proc.wait(timeout=24)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+                    if not client:
+                        raise RuntimeError(f"Server did not stop cleanly. See {path}")
+            if ctl is not None:
+                ctl.close()
+
+
+def script_step(pair, steps, ticks):
+    _, home = pair
+    script = home / "input.json"
+    receipt = str(time.monotonic_ns())
+    script.write_text(json.dumps({"name": receipt, "ticks": ticks, "steps": steps}))
+    script.with_suffix(".go").touch()
+    wait(lambda: script.with_suffix(".done").read_text().strip() == receipt, f"client input in {home}")
+
+
+def open_claim(server, players, name):
+    other = next(p for p in PLAYERS if p != name)
+    console(server, f"tp {name} 4.5 100 1.6 180 40")
+    console(server, f"tp {other} 11.5 100 4.5")
+    client, _ = players[name]
+
+    def arrived():
+        value = client.ask("state")
+        pos = (value.get("player") or {}).get("position") or (0, 0, 0)
+        return (value.get("screen") == "playing" and value.get("gamemode") == "survival"
+                and abs(pos[0] - 4.5) < .4 and abs(pos[2] - 1.6) < .4)
+
+    wait(arrived, f"{name} near test container")
+    wait(lambda: client.request(f"block {SITE}").get("block") in
+         {"minecraft:barrel", "lootr:lootr_barrel"}, f"{name} received the barrel")
+
+    def open_menu():
+        if client.ask("state").get("screen") == "container":
+            return True
+        result = client.request(f"interact {SITE}")
+        if result.get("screen") == "container":
+            return True
+        # Server and client may not both have processed the latest teleport yet.
+        time.sleep(0.6)
+        return False
+
+    wait(open_menu, f"{name} sees its private menu")
+    require(claim(server, name) is not None, f"{name} did not receive a private menu")
+
+
+def withdraw(pair):
+    script_step(pair, {i + 2: [f"click-slot {300 + i} shift"] for i in range(27)}, 40)
+
+
+def claim(server, name):
+    identity = bytearray(hashlib.md5(f"OfflinePlayer:{name}".encode(), usedforsecurity=False).digest())
+    identity[6] = identity[6] & 15 | 48
+    identity[8] = identity[8] & 63 | 128
+    line = console(server, f"data get block {SITE} lootr_player_{identity.hex()}")
+    return line.split("block data: ", 1)[1] if "block data: " in line else None
+
+
+def setup(server):
+    require("lootr_qa" in console(server, "datapack list enabled"), "Loot table datapack not loaded")
+    for i, player in enumerate(PLAYERS):
+        console(server, f"gamemode creative {player}")
+        console(server, f"tp {player} {4.5 + i} 105 2.5")
+    time.sleep(1)
+    console(server, "fill -4 99 -5 14 99 8 minecraft:stone")
+    console(server, "fill -4 100 -5 14 105 8 minecraft:air")
+    for i, player in enumerate(PLAYERS):
+        console(server, f"tp {player} {4.5 + i} 100 2.5")
+        console(server, f"gamemode survival {player}")
+    result = console(server, f'setblock {SITE} minecraft:barrel[facing=east]'
+                             f'{{LootTable:"lootr_qa:chests/sample",LootTableSeed:{SEED}L}}')
+    require("Changed" in result, result)
+    console(server, f"setblock {VANILLA} minecraft:barrel[facing=east]")
+    result = console(server, f"item replace block {VANILLA} container.0 with {CONTROL_LOOT}")
+    require("Replaced" in result, result)
+
+
+def check_state(server, second_spent):
+    a, b = PLAYERS
+    require(claim(server, a) == "{}", "First claim should be exhausted")
+    claim_b = claim(server, b)
+    require(claim_b == "{}" if second_spent else
+            claim_b is not None and claim_b.count(LOOT) == 1 and "count: 1" in claim_b,
+            f"Second claim was not isolated: {claim_b}")
+    for name in PLAYERS:
+        inventory = console(server, f"data get entity {name} Inventory")
+        got_loot = name == a or second_spent
+        require((inventory.count(LOOT) == 1 and "count: 1" in inventory and CONTROL_LOOT not in inventory)
+                if got_loot else inventory.endswith("[]"), f"Wrong inventory for {name}: {inventory}")
+    require(console(server, f"data get block {SITE} lootr_table_seed").endswith(f"{SEED}L"), "Seed changed")
+    require("Test passed" in console(server, f"execute if block {SITE} lootr:lootr_barrel"), "Barrel not converted")
+    require("Test passed" in console(server, f"execute if block {VANILLA} minecraft:barrel"), "Vanilla barrel converted")
+    ordinary = console(server, f"data get block {VANILLA} Items")
+    require(ordinary.count(CONTROL_LOOT) == 1 and "count: 1" in ordinary, f"Vanilla inventory changed: {ordinary}")
+    require("Test failed" in console(server, f"execute positioned {SITE} if entity @e[type=minecraft:item,distance=..15]"),
+            "Unexpected dropped items")
+
+
+@contextmanager
+def phase(args, root, port, label, archive, *, start_capture=None):
+    with ExitStack() as stack:
+        server = stack.enter_context(launch(args, root / "server", label, archive))
+        require({"id": "lootr", "version": version(archive)} in server.ask("server-mods")["mods"],
+                f"{archive.name} failed to load")
+        players = {}
+        for name in PLAYERS:
+            home = root / name
+            client_port = port
+            if start_capture:
+                home.mkdir(parents=True, exist_ok=True)
+                with socket.socket() as sock:
+                    sock.bind(("127.0.0.1", 0))
+                    client_port = sock.getsockname()[1]
+                stop = start_capture(client_port, f"127.0.0.1:{port}", home / f"{label}-packets.jsonl")
+                stack.callback(stop.set)
+            ctl = stack.enter_context(launch(args, home, label, archive, port=client_port, name=name))
+            def joined():
+                state = ctl.ask("state")
+                return state.get("screen") == "playing" and state.get("player")
+
+            wait(joined, f"{name} joins {label}", 150)
+            players[name] = ctl, home
+        print(label, "installed and two players joined", flush=True)
+        yield server, players
+        console(server, "save-all flush")
+
+
+def initialize_world(root):
+    server_home = root / "server"
+    shutil.copytree(ROOT / "tests/fixtures/custom-loot-pack", server_home / "Fixture/datapacks/lootr_qa")
+    (server_home / "eula.txt").write_text("eula=true\n")
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    (server_home / "server.properties").write_text(
+        f"server-ip=127.0.0.1\nserver-port={port}\nonline-mode=false\nwhite-list=false\n"
+        "view-distance=2\nsimulation-distance=2\nspawn-protection=0\npause-when-empty-seconds=-1\n"
+        "level-name=Fixture\nlevel-seed=42\nspawn-monsters=false\nwasm.compile_timeout_secs=120\n"
+    )
+    (server_home / "config").mkdir()
+    return port
+
+
+def scenario(args, root, old=None):
+    port = initialize_world(root)
+    server_home = root / "server"
+    config = server_home / "config/lootr-server.conf"
+    if not old:
+        config.write_text("convert_on_chunk_load=false\n")
+    a, b = PLAYERS
+    with phase(args, root, port, "baseline" if old else "fresh", old or args.candidate) as (server, players):
+        setup(server)
+        open_claim(server, players, a)
+        require(claim(server, b) is None, "First open created a claim for the other player")
+        withdraw(players[a])
+        players[a][0].ask("close")
+        open_claim(server, players, b)
+        players[b][0].ask("close")
+        check_state(server, second_spent=False)
+    if old:
+        # v0.4.4 treats this newer setting as invalid and disables conversion.
+        config.write_text("convert_on_chunk_load=false\n")
+    with phase(args, root, port, "upgrade" if old else "first-restart", args.candidate) as (server, players):
+        check_state(server, second_spent=False)
+        for name in PLAYERS:
+            open_claim(server, players, name)
+            withdraw(players[name])
+            players[name][0].ask("close")
+        check_state(server, second_spent=True)
+    with phase(args, root, port, "final-restart", args.candidate) as (server, players):
+        for name in PLAYERS:
+            open_claim(server, players, name)
+            withdraw(players[name])
+            players[name][0].ask("close")
+        check_state(server, second_spent=True)
+    print("PASS", "save upgrade" if old else "fresh world", "and process restart", flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--candidate", type=Path, required=True)
+    parser.add_argument("--baseline", type=Path, help="Previous Lootr Wasm package for a separate stopped-save upgrade")
+    parser.add_argument("--runtime-dir", type=Path, required=True, help="Pinned full client and server SDK runtime directories")
+    parser.add_argument("--resources", type=Path, required=True, help="Prepared Minecraft 26.3 resources")
+    parser.add_argument("--rust-lib", type=Path, required=True, help="Pinned Rust runtime directory from rustc --print target-libdir")
+    parser.add_argument("--only", choices=("fresh", "upgrade"), help="Run just one case")
+    parser.add_argument("--output-dir", type=Path, default=Path(tempfile.gettempdir()),
+                        help="Existing parent for a new disposable fixture directory")
+    args = parser.parse_args()
+    for key, path in vars(args).items():
+        if isinstance(path, Path):
+            setattr(args, key, path.resolve(strict=True))
+    if args.only == "upgrade" and not args.baseline:
+        parser.error("--only upgrade requires --baseline")
+    runtime(args.runtime_dir, server=True)
+    runtime(args.runtime_dir, server=False)
+    require((args.resources / "data").is_dir(), "Missing prepared resources")
+    require(args.output_dir.is_dir(), "Output parent must be a directory")
+    root = Path(tempfile.mkdtemp(prefix="lootr-linux-", dir=args.output_dir))
+    inputs = {"candidate": {"version": version(args.candidate), "sha256": digest(args.candidate)}}
+    if args.baseline:
+        inputs["baseline"] = {"version": version(args.baseline), "sha256": digest(args.baseline)}
+        require(inputs["baseline"]["version"] != inputs["candidate"]["version"], "Upgrade needs two distinct Lootr versions")
+    print(f"Disposable output: {root}", flush=True)
+    modes = [("fresh", None)]
+    if args.baseline:
+        modes.append(("upgrade", args.baseline))
+    if args.only:
+        modes = [(name, old) for name, old in modes if name == args.only]
+    for name, old in modes:
+        folder = root / name
+        scenario(args, folder, old)
+        # Retain the test world/logs, not hundreds of MB of regenerable runtime cache.
+        for profile in ["server", *PLAYERS]:
+            cache = folder / profile / ".horizon-cache"
+            if cache.is_dir():
+                shutil.rmtree(cache)
+    result = {"host": REV, "packages": inputs, "passed": [name for name, _ in modes],
+              "players": 2, "authentication": "offline-loopback"}
+    (root / "result.json").write_text(json.dumps(result, indent=2) + "\n")
+    print(root / "result.json", flush=True)
+
+
+if __name__ == "__main__":
+    main()

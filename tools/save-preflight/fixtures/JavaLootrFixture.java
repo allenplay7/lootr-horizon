@@ -6,6 +6,7 @@ import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
 import net.minecraft.class_1694;
 import net.minecraft.class_1275;
 import net.minecraft.class_1294;
+import net.minecraft.class_1767;
 import net.minecraft.class_1799;
 import net.minecraft.class_1802;
 import net.minecraft.class_1806;
@@ -24,6 +25,8 @@ import net.minecraft.class_2595;
 import net.minecraft.class_2741;
 import net.minecraft.class_2960;
 import net.minecraft.class_3218;
+import net.minecraft.class_3902;
+import net.minecraft.class_4208;
 import net.minecraft.class_4516;
 import net.minecraft.class_5321;
 import net.minecraft.class_6302;
@@ -33,8 +36,18 @@ import net.minecraft.class_7924;
 import net.minecraft.class_7923;
 import net.minecraft.class_8053;
 import net.minecraft.class_8934;
+import net.minecraft.class_9278;
+import net.minecraft.class_9262;
+import net.minecraft.class_9288;
+import net.minecraft.class_9282;
+import net.minecraft.class_9283;
+import net.minecraft.class_9284;
+import it.unimi.dsi.fastutil.ints.IntList;
 import net.minecraft.class_9298;
+import net.minecraft.class_9291;
 import net.minecraft.class_9304;
+import net.minecraft.class_9302;
+import net.minecraft.class_9307;
 import net.minecraft.class_9334;
 import noobanidus.mods.lootr.common.api.LootrAPI;
 import noobanidus.mods.lootr.common.api.data.NewTickingData;
@@ -105,6 +118,11 @@ public final class JavaLootrFixture implements FabricGameTest {
         var blockEntity = world.method_8321(saved);
         var holder = (ILootrBlockEntity)blockEntity;
         var table = System.getProperty("lootr.fixture.table", "simple_dungeon");
+        boolean boundCompass = Boolean.getBoolean("lootr.fixture.lodestone_compass");
+        var lodestone = saved.method_10069((saved.method_10263() & 15) > 10 ? -5 : 5, 0, 0);
+        if (boundCompass && !world.method_8501(lodestone, class_2246.field_23261.method_9564())) {
+            throw new IllegalStateException("could not place the disposable vanilla lodestone");
+        }
         var extras = switch (table) {
             case "simple_dungeon" -> new String[0];
             case "ancient_city" -> new String[]{"amethyst_shard", "candle", "disc_fragment_5",
@@ -206,6 +224,111 @@ public final class JavaLootrFixture implements FabricGameTest {
             enchantments.method_57547(bookEnchant, 3);
             class_1890.method_57530(book, enchantments.method_57549().method_58449(false));
             inventory.method_5447(9, book);
+            if (Boolean.getBoolean("lootr.fixture.drink_and_arrows")) {
+                var drink = class_1844.method_57400(class_7923.field_41178.method_10223(
+                    class_2960.method_60654("minecraft:potion")), class_1847.field_9001);
+                var arrows = class_1844.method_57400(class_7923.field_41178.method_10223(
+                    class_2960.method_60654("minecraft:tipped_arrow")), class_1847.field_8970);
+                if (drink.method_7914() != 1 || arrows.method_7914() != 64) {
+                    throw new IllegalStateException("unexpected potion or arrow stack limit");
+                }
+                arrows.method_7939(3);
+                inventory.method_5447(17, drink);
+                inventory.method_5447(18, arrows);
+            }
+            if (Boolean.getBoolean("lootr.fixture.throwable_potions")) {
+                var splash = class_1844.method_57400(class_7923.field_41178.method_10223(
+                    class_2960.method_60654("minecraft:splash_potion")), class_1847.field_8970);
+                var lingering = class_1844.method_57400(class_7923.field_41178.method_10223(
+                    class_2960.method_60654("minecraft:lingering_potion")), class_1847.field_8974);
+                if (splash.method_7914() != 1 || lingering.method_7914() != 1) {
+                    throw new IllegalStateException("unexpected throwable potion stack limit");
+                }
+                inventory.method_5447(17, splash);
+                inventory.method_5447(18, lingering);
+            }
+            if (Boolean.getBoolean("lootr.fixture.dyed_leather")) {
+                var armor = new class_1799(class_7923.field_41178.method_10223(
+                    class_2960.method_60654("minecraft:leather_chestplate")), 1);
+                if (armor.method_7914() != 1 || armor.method_7936() != 80) {
+                    throw new IllegalStateException("unexpected leather chestplate limits");
+                }
+                armor.method_7974(37);
+                armor.method_57379(class_9334.field_49644, new class_9282(0x336699, false));
+                var protection = world.method_30349().method_46762(class_7924.field_41265)
+                    .method_46747(class_5321.method_29179(class_7924.field_41265,
+                        class_2960.method_60654("minecraft:protection")));
+                var armorEnchants = new class_9304.class_9305(class_9304.field_49385);
+                armorEnchants.method_57547(protection, 2);
+                class_1890.method_57530(armor, armorEnchants.method_57549().method_58449(false));
+                inventory.method_5447(19, armor);
+            }
+            if (Boolean.getBoolean("lootr.fixture.patterned_shield")) {
+                var shield = new class_1799(class_7923.field_41178.method_10223(
+                    class_2960.method_60654("minecraft:shield")), 1);
+                if (shield.method_7914() != 1 || shield.method_7936() != 336) {
+                    throw new IllegalStateException("unexpected shield stack or durability limit");
+                }
+                shield.method_7974(37);
+                shield.method_57379(class_9334.field_49620, class_1767.field_7966);
+                shield.method_57379(class_9334.field_49619, patternedLayers(world));
+                inventory.method_5447(21, shield);
+            }
+            if (Boolean.getBoolean("lootr.fixture.firework_star")) {
+                var star = new class_1799(class_7923.field_41178.method_10223(
+                    class_2960.method_60654("minecraft:firework_star")), 2);
+                if (star.method_7914() != 64) {
+                    throw new IllegalStateException("unexpected firework star stack limit");
+                }
+                star.method_57379(class_9334.field_49615,
+                    new class_9283(class_9283.class_1782.field_7973,
+                        IntList.of(11743532, 2437522), IntList.of(15790320), true, true));
+                inventory.method_5447(5, star);
+            }
+            if (Boolean.getBoolean("lootr.fixture.firework_rocket")) {
+                var rocket = new class_1799(class_7923.field_41178.method_10223(
+                    class_2960.method_60654("minecraft:firework_rocket")), 2);
+                var defaultRocket = rocket.method_57824(class_9334.field_49616);
+                if (rocket.method_7914() != 64 || defaultRocket == null
+                    || defaultRocket.comp_2391() != 1 || !defaultRocket.comp_2392().isEmpty()) {
+                    throw new IllegalStateException("unexpected rocket defaults");
+                }
+                rocket.method_57379(class_9334.field_49616, new class_9284(2, List.of(
+                    new class_9283(class_9283.class_1782.field_7973,
+                        IntList.of(11743532, 2437522), IntList.of(15790320), true, false),
+                    new class_9283(class_9283.class_1782.field_7970,
+                        IntList.of(14602026), IntList.of(), false, true))));
+                inventory.method_5447(22, rocket);
+            }
+            if (Boolean.getBoolean("lootr.fixture.patterned_banner")) {
+                var banner = new class_1799(class_7923.field_41178.method_10223(
+                    class_2960.method_60654("minecraft:blue_banner")), 1);
+                if (banner.method_7914() != 16) {
+                    throw new IllegalStateException("unexpected banner stack limit");
+                }
+                banner.method_57379(class_9334.field_49619, patternedLayers(world));
+                inventory.method_5447(23, banner);
+            }
+            if (Boolean.getBoolean("lootr.fixture.signed_book")) {
+                var signed = new class_1799(class_7923.field_41178.method_10223(
+                    class_2960.method_60654("minecraft:written_book")), 1);
+                if (signed.method_7914() != 16) {
+                    throw new IllegalStateException("unexpected signed book stack limit");
+                }
+                signed.method_57379(class_9334.field_49606, new class_9302(
+                    class_9262.method_57137("Field Notes Δ"), "LootrFixture",
+                    1, List.of(
+                        class_9262.method_57137(class_2561.method_43470("Route \"A\"\n南 → north")),
+                        class_9262.method_57137(class_2561.method_43470("Counted 16 — finished."))
+                    ), true));
+                inventory.method_5447(24, signed);
+            }
+            if (Boolean.getBoolean("lootr.fixture.packed_shulker")) {
+                inventory.method_5447(25, packedShulker("minecraft:shulker_box"));
+            }
+            if (Boolean.getBoolean("lootr.fixture.dyed_shulker")) {
+                inventory.method_5447(20, packedShulker("minecraft:light_blue_shulker_box"));
+            }
             var treasureMap = Boolean.getBoolean("lootr.fixture.treasure_map");
             if (treasureMap || Boolean.getBoolean("lootr.fixture.filled_map")) {
                 var map = class_1806.method_8005(world, 96, -160, (byte) 1, true, treasureMap);
@@ -242,11 +365,16 @@ public final class JavaLootrFixture implements FabricGameTest {
                          "music_disc_pigstep" -> 1;
                     case "tipped_arrow" -> 8;
                     case "ender_pearl", "bamboo_hanging_sign" -> 16;
+                    case "compass" -> boundCompass ? 1 : 64;
                     default -> 64;
                 };
                 var sample = extras[i].equals("potion")
                     ? class_1844.method_57400(item, class_1847.field_8994)
                     : new class_1799(item, count);
+                if (boundCompass && extras[i].equals("compass")) {
+                    sample.method_57379(class_9334.field_49614, new class_9291(
+                        java.util.Optional.of(class_4208.method_19443(world.method_27983(), lodestone)), true));
+                }
                 if (table.equals("bastion_other")) {
                     if (sample.method_7914() != count) {
                         throw new IllegalStateException("unexpected Bastion stack limit for " + id);
@@ -257,11 +385,28 @@ public final class JavaLootrFixture implements FabricGameTest {
                         }
                         sample.method_7974(173);
                         var registry = world.method_30349().method_46762(class_7924.field_41265);
-                        var piercing = registry.method_46747(class_5321.method_29179(
-                            class_7924.field_41265, class_2960.method_60654("minecraft:piercing")));
+                        boolean multishot = Boolean.getBoolean("lootr.fixture.multishot_crossbow");
+                        var enchantment = registry.method_46747(class_5321.method_29179(
+                            class_7924.field_41265, class_2960.method_60654(
+                                multishot ? "minecraft:multishot" : "minecraft:piercing")));
                         var applied = new class_9304.class_9305(class_9304.field_49385);
-                        applied.method_57547(piercing, 4);
+                        applied.method_57547(enchantment, multishot ? 1 : 4);
                         class_1890.method_57530(sample, applied.method_57549().method_58449(false));
+                        if (multishot || Boolean.getBoolean("lootr.fixture.loaded_crossbow")) {
+                            var arrow = class_7923.field_41178.method_10223(
+                                class_2960.method_60654("minecraft:arrow"));
+                            var paid = new class_1799(arrow, 1);
+                            if (multishot) {
+                                var left = new class_1799(arrow, 1);
+                                var right = new class_1799(arrow, 1);
+                                left.method_57379(class_9334.field_49642, class_3902.field_17274);
+                                right.method_57379(class_9334.field_49642, class_3902.field_17274);
+                                sample.method_57379(class_9334.field_49649,
+                                    class_9278.method_57441(List.of(paid, left, right)));
+                            } else {
+                                sample.method_57379(class_9334.field_49649, class_9278.method_57439(paid));
+                            }
+                        }
                     }
                 }
                 if (table.equals("trial_chambers/supply")) {
@@ -377,7 +522,8 @@ public final class JavaLootrFixture implements FabricGameTest {
                     class_1890.method_57530(sample, applied.method_57549().method_58449(i % 2 != 0));
                 }
                 var stackCap = (table.equals("ancient_city") && !extras[i].equals("potion") && !ancientEquipment)
-                    || extras[i].equals("tipped_arrow") ? 64 : count;
+                    || extras[i].equals("tipped_arrow")
+                    || (boundCompass && extras[i].equals("compass")) ? 64 : count;
                 if (sample.method_7960() || sample.method_7914() != stackCap
                     || sample.method_7947() != count) {
                     throw new IllegalStateException("unexpected source item or stack cap: " + id);
@@ -517,4 +663,35 @@ public final class JavaLootrFixture implements FabricGameTest {
         if (withUnclaimedEntity) test.method_36003(20, complete);
         else complete.run();
     }
+    private static class_9307 patternedLayers(class_3218 world) {
+        var patterns = world.method_30349().method_46762(class_7924.field_41252);
+        var stripe = patterns.method_46747(class_5321.method_29179(
+            class_7924.field_41252, class_2960.method_60654("minecraft:stripe_middle")));
+        var guster = patterns.method_46747(class_5321.method_29179(
+            class_7924.field_41252, class_2960.method_60654("minecraft:guster")));
+        return new class_9307.class_3750()
+            .method_16376(stripe, class_1767.field_7952)
+            .method_16376(guster, class_1767.field_7964)
+            .method_16376(stripe, class_1767.field_7966)
+            .method_57573();
+    }
+
+    private static class_1799 packedShulker(String boxId) {
+        var packed = new class_1799(class_7923.field_41178.method_10223(
+            class_2960.method_60654(boxId)), 1);
+        var payload = new java.util.ArrayList<>(java.util.Collections.nCopies(27,
+            class_1799.field_8037));
+        payload.set(0, new class_1799(class_7923.field_41178.method_10223(
+            class_2960.method_60654("minecraft:emerald")), 13));
+        payload.set(8, new class_1799(class_7923.field_41178.method_10223(
+            class_2960.method_60654("minecraft:ender_pearl")), 16));
+        payload.set(26, new class_1799(class_7923.field_41178.method_10223(
+            class_2960.method_60654("minecraft:apple")), 1));
+        packed.method_57379(class_9334.field_49622, class_9288.method_57493(payload));
+        if (packed.method_7914() != 1) {
+            throw new IllegalStateException("unexpected shulker stack limit");
+        }
+        return packed;
+    }
+
 }

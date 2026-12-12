@@ -23,3 +23,35 @@ fixture location readable by the runner account. Graphical or
 authenticated LAN coverage needs an interactive session and separate
 test profiles. See the
 [disposable two-client procedure](QA-TRAPPED-MULTIPLAYER.md).
+
+
+## Disposable installed gameplay
+
+Use the runner's service-account checkout, not a machine user's
+desktop checkout. Prepare resources with the nightly's
+`horizon-prepare.exe` and its matching Minecraft client assets in a
+runner-readable fixture directory outside the repository. The resource
+directory must contain `horizon-prepare.json`, `horizon-resources.json`
+and `data/`. It is input only. Use checked, trusted candidate and
+baseline packages with their own SHA-256 values and a disposable output
+directory. The native route compiles the archive's Rust code.
+
+Run the native upgrade and the Wasm upgrade separately. The published
+v0.4.4 package was native only, so start both upgrades from that
+published package. A locally built v0.4.4 Wasm fixture for the Linux SDK
+is not a substitute for Windows. The Windows Nightly refused its
+`std::process::abort` import before Lootr could open the world.
+
+```powershell
+python tools/check_windows_gameplay.py --native --candidate ./lootr-0.4.5.hmod --baseline ./lootr-0.4.4.hmod --resources $env:LOOTR_QA_RESOURCES --output-dir $env:RUNNER_TEMP
+python tools/check_windows_gameplay.py --baseline-native --candidate ./lootr-0.4.5-wasm.hmod --baseline ./lootr-0.4.4.hmod --resources $env:LOOTR_QA_RESOURCES --output-dir $env:RUNNER_TEMP
+```
+
+The fixture installs into isolated directories. It starts the pinned host
+and two offline loopback Survival players with separate identities. It
+checks independent Lootr claims, the preserved seed and vanilla control
+barrel, and the absence of duplicate items across stops and restarts. The
+fresh and upgrade saves are created under the output directory. A
+successful run records the pin, mode, input hashes, and scenarios in
+`result.json`. This is dedicated-server gameplay evidence, not an
+authenticated LAN, graphical launcher or trapped-chest result.

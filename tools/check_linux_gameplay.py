@@ -105,12 +105,16 @@ def console(server, command):
 @contextmanager
 def launch(args, home, label, archive, *, port=None, name=None):
     client = name is not None
-    if native_builds := getattr(args, "native_builds", {}):
-        executable, deps, _ = native_builds[archive]["client" if client else "server"]
+    windows_runtime = getattr(args, "windows_runtime", None)
+    if builds := getattr(args, "native_builds", {}).get(archive):
+        executable, deps, _ = builds["client" if client else "server"]
         home.mkdir(parents=True, exist_ok=True)
     else:
-        distribution = runtime(args.runtime_dir, server=not client)
-        executable, deps = distribution / "bin/horizon-client", distribution / "deps"
+        if windows_runtime:
+            executable, deps = windows_runtime / "horizon-client.exe", windows_runtime
+        else:
+            distribution = runtime(args.runtime_dir, server=not client)
+            executable, deps = distribution / "bin/horizon-client", distribution / "deps"
         (home / "horizon-mods").mkdir(parents=True, exist_ok=True)
         shutil.copyfile(archive, home / "horizon-mods/lootr.hmod")
     (home / "horizon-mods.txt").write_text("mod.lootr:true\n")
@@ -122,8 +126,14 @@ def launch(args, home, label, archive, *, port=None, name=None):
     env = os.environ | {
         "HORIZON_HOME": str(home), "XDG_CONFIG_HOME": str(home / "xdg-config"),
         "XDG_DATA_HOME": str(home / "xdg-data"), "HORIZON_NO_AUDIO": "1",
-        "LD_LIBRARY_PATH": f"{deps}:{args.rust_lib}",
     }
+    if windows_runtime:
+        env.update({
+            "APPDATA": str(home / "appdata"), "LOCALAPPDATA": str(home / "localappdata"),
+            "PATH": os.pathsep.join((str(deps), env["PATH"])),
+        })
+    else:
+        env["LD_LIBRARY_PATH"] = f"{deps}:{args.rust_lib}"
     command = [executable, "--resources", args.resources,
                "--control-socket", endpoint]
     if client:
@@ -261,8 +271,8 @@ def check_state(server, second_spent):
 def phase(args, root, port, label, archive):
     with ExitStack() as stack:
         server = stack.enter_context(launch(args, root / "server", label, archive))
-        native_builds = getattr(args, "native_builds", {})
-        installed = native_builds[archive]["server"][2] if native_builds else version(archive)
+        builds = getattr(args, "native_builds", {}).get(archive)
+        installed = builds["server"][2] if builds else version(archive)
         # The control socket can briefly still be routed to the client
         # startup dispatcher after the dedicated server logs "Done".
         inventory = wait(lambda: (reply if "mods" in (reply := server.request("server-mods")) else None),

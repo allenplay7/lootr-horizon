@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-          ref: 889bf632f25f2d1ac427bb2dd64cbd1b7c1b6e8a
+          ref: d4320827d9a65b7e233b2a06b2d84f2e1c519874
           path: gameplay
       - name: Stage checked native package and pinned two-file decoder
         shell: cmd

@@ -11,7 +11,7 @@ import check_linux_gameplay as game
 from windows_native_fixture import Builder
 from sdk import REV
 
-HOLDER = "LootrFixtureOpener"
+HOLDER = "LootrC"  # The wire profile name is limited to 16 characters.
 POSITIONS = {"front": (7.25, 100, 0.5), "side": (4.5, 100, 3.25)}
 HEADER = b"\x89PNG\r\n\x1a\n"
 

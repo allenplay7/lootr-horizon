@@ -4,7 +4,7 @@ on:
     branches: [qa/flowberry-lootr]
     paths:
       - .github/workflows/flowberry-claim-locked.yml
-      - tools/run_flowberry_claim_tests.py
+      - tools/run_flowberry_claim_locked.py
 permissions:
   contents: read
 concurrency:
@@ -26,4 +26,4 @@ jobs:
           path: gameplay
       - name: Run Rust and Python tests with the pinned Windows tools
         shell: cmd
-        run: python qa-transfer/tools/run_flowberry_claim_tests.py gameplay
+        run: python qa-transfer/tools/run_flowberry_claim_locked.py gameplay

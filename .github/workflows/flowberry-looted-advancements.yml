@@ -5,6 +5,7 @@ on:
     paths:
       - .github/workflows/flowberry-looted-advancements.yml
       - tools/build_flowberry_milestones.py
+      - tools/install_flowberry_rust.py
 permissions:
   contents: read
 concurrency:
@@ -24,10 +25,9 @@ jobs:
           persist-credentials: false
           ref: 283cbcde940737316575234d1ee3513e55cabdc0
           path: gameplay
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
-        with:
-          toolchain: 1.99.1
-          targets: wasm32-unknown-unknown
+      - name: Install the pinned Rust toolchain without WSL
+        shell: cmd
+        run: python qa-transfer/tools/install_flowberry_rust.py
       - name: Build the pinned Horizon packaging CLI
         shell: cmd
         run: >-

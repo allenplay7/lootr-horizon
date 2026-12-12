@@ -1,11 +1,11 @@
 """Build native and Wasm Lootr milestone candidates on Flowberry Windows."""
 import os
+import hashlib
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import sys
-import tempfile
+import tomllib
 import zipfile
 
 
@@ -17,20 +17,15 @@ cli = shutil.which("cargo-horizon-mod")
 if not cli:
     raise RuntimeError("The pinned cargo-horizon-mod is not installed on Flowberry")
 
-version = "0.4.7-rc.1"
+manifest = tomllib.loads((source / "horizon-mod.toml").read_text())
+crate = tomllib.loads((source / "Cargo.toml").read_text())
+version = manifest["version"]
+if crate["package"]["version"] != version:
+    raise ValueError("Cargo and Horizon manifest versions differ")
 output = Path(os.environ["RUNNER_TEMP"]) / "lootr-milestone-candidates"
 if output.exists():
     shutil.rmtree(output)
 output.mkdir()
-
-
-def replace_version(path):
-    text = path.read_text()
-    changed, count = re.subn(r'(?m)^version = "0\.4\.6"$', f'version = "{version}"', text, count=1)
-    if count != 1:
-        raise ValueError(f"Expected one Lootr version in {path}")
-    path.write_text(changed)
-
 
 for mode, wasm in (("native", False), ("wasm", True)):
     stage = output / mode
@@ -39,19 +34,11 @@ for mode, wasm in (("native", False), ("wasm", True)):
         shutil.copytree(source / name, stage / name)
     for name in ("Cargo.toml", "Cargo.lock", "horizon-mod.toml", "LICENSE", "LICENSE-Lootr", "NOTICE.md"):
         shutil.copyfile(source / name, stage / name)
-    replace_version(stage / "Cargo.toml")
-    replace_version(stage / "horizon-mod.toml")
     if wasm:
         manifest = stage / "horizon-mod.toml"
         manifest.write_text(manifest.read_text().partition("[native]")[0].rstrip() + "\n")
         with (stage / "Cargo.toml").open("a", encoding="utf-8") as metadata:
             metadata.write(f'\n[package.metadata.horizon]\nsdk = "{REV}"\n')
-    lock = stage / "Cargo.lock"
-    lock_text = lock.read_text()
-    old = 'name = "lootr-horizon"\nversion = "0.4.6"'
-    if lock_text.count(old) != 1:
-        raise ValueError("Expected one Lootr package entry in Cargo.lock")
-    lock.write_text(lock_text.replace(old, f'name = "lootr-horizon"\nversion = "{version}"'))
     package_sdk(stage)
     command = [cli, "build"] + (["--wasm"] if wasm else [])
     subprocess.run(command, cwd=stage, check=True)
@@ -65,5 +52,8 @@ for mode, wasm in (("native", False), ("wasm", True)):
         if compiled != wasm:
             raise ValueError(f"Wrong package kind for {mode}")
     name = f"lootr-{version}{'-wasm' if wasm else ''}.hmod"
-    shutil.copyfile(archive, output / name)
-    print(name, REV, flush=True)
+    candidate = output / name
+    shutil.copyfile(archive, candidate)
+    digest = hashlib.sha256(candidate.read_bytes()).hexdigest()
+    candidate.with_suffix(".hmod.sha256").write_text(f"{digest}  {name}\n", encoding="ascii")
+    print(name, REV, digest, flush=True)

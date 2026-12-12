@@ -9,11 +9,13 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 mod advancements;
+mod ambient;
 mod appearance;
 mod appearance_light;
 mod area_reset;
 mod barrel_view;
 mod chunk_conversion;
+mod claim_feedback;
 mod claim_view;
 mod container_sounds;
 #[cfg(test)]
@@ -191,6 +193,7 @@ fn close_menus_at(
 }
 
 struct TimerPart {
+    ambient: Arc<ambient::Queue>,
     settings: Arc<Mutex<Settings>>,
     menus: MenuSessions,
     appearance: Arc<appearance::Appearance>,
@@ -237,6 +240,20 @@ impl api::BlockEntityPart for TimerPart {
         let settings = self.settings.lock().unwrap().clone();
         let power_changed = settings.sync_comparator_power(&mut event.entity.nbt);
         let visit = settings.visit(host, &mut event.entity.nbt, now, None);
+        if !matches!(visit, Visit::Decayed)
+            && settings.ambient_policy().enabled()
+            && let Some(entity) = host.block_entity_identity(level, event.pos)
+        {
+            self.ambient.offer(
+                host,
+                Container {
+                    entity,
+                    level,
+                    pos: event.pos,
+                },
+                now,
+            );
+        }
         let appearance_changed = !matches!(visit, Visit::Decayed)
             && self
                 .appearance
@@ -272,6 +289,8 @@ impl api::BlockEntityPart for TimerPart {
 
 #[derive(Default)]
 struct Lootr {
+    ambient: Arc<ambient::Queue>,
+    client_cues: Arc<claim_feedback::ClientCueSettings>,
     menus: MenuSessions,
     claim_views: claim_view::Views,
     opening_awards: Mutex<HashMap<(LevelRef, u128), (Container, i32)>>,
@@ -452,6 +471,7 @@ impl Hooks for Lootr {
 
     fn register(&self, registrar: &mut dyn Registrar, _: &RegistrationContext) {
         self.appearance.register(registrar);
+        claim_feedback::register(registrar, Arc::clone(&self.client_cues));
         let kind = registrar
             .block_entity_type("lootr:personal_loot")
             .blocks(&[CHEST, TRAPPED_CHEST, BARREL, SHULKER])
@@ -460,6 +480,7 @@ impl Hooks for Lootr {
             .block_entity_part(
                 &kind,
                 TimerPart {
+                    ambient: Arc::clone(&self.ambient),
                     settings: Arc::clone(&self.settings),
                     menus: Arc::clone(&self.menus),
                     appearance: Arc::clone(&self.appearance),
@@ -489,6 +510,7 @@ impl Hooks for Lootr {
     }
 
     fn register_configs(&self, _: HostSide<'_>, event: &mut api::RegisterConfigsEvent<'_>) {
+        event.configs.push(claim_feedback::config());
         event.configs.push(
             api::Config::new("lootr", api::ConfigKind::Server, lifecycle::DEFAULT_CONFIG)
                 .file(lifecycle::CONFIG_FILE),
@@ -983,14 +1005,30 @@ impl Hooks for Lootr {
     }
 
     fn config_loading(&self, host: HostSide<'_>, event: &mut api::ConfigLoadingEvent<'_>) {
-        if matches!(host, HostSide::Server(_)) {
-            self.apply_config(event.config, true);
+        match host {
+            HostSide::Server(_)
+                if event.config.kind == api::ConfigKind::Server
+                    && event.config.mod_id == "lootr"
+                    && event.config.file == lifecycle::CONFIG_FILE =>
+            {
+                self.apply_config(event.config, true)
+            }
+            HostSide::Client(_) => self.client_cues.apply(event.config, true),
+            _ => {}
         }
     }
 
     fn config_reloading(&self, host: HostSide<'_>, event: &mut api::ConfigReloadingEvent<'_>) {
-        if matches!(host, HostSide::Server(_)) {
-            self.apply_config(event.config, false);
+        match host {
+            HostSide::Server(_)
+                if event.config.kind == api::ConfigKind::Server
+                    && event.config.mod_id == "lootr"
+                    && event.config.file == lifecycle::CONFIG_FILE =>
+            {
+                self.apply_config(event.config, false)
+            }
+            HostSide::Client(_) => self.client_cues.apply(event.config, false),
+            _ => {}
         }
     }
 
@@ -1135,6 +1173,8 @@ impl Hooks for Lootr {
         self.container_sounds.flush(host, level, viewed);
         let views_enabled = self.settings.lock().unwrap().allow_claim_views();
         self.claim_views.tick(host, level, views_enabled);
+        let policy = self.settings.lock().unwrap().ambient_policy();
+        self.ambient.flush(host, level, tick, policy);
     }
 
     fn menu_clicked(&self, host: &mut dyn ServerHost, event: &mut MenuClickedEvent) {
@@ -1255,6 +1295,7 @@ impl Hooks for Lootr {
         self.appearance.level_unload(event.dimension);
         self.barrel_view.level_unload(event.dimension);
         self.container_sounds.level_unload(event.dimension);
+        self.ambient.unload(event.dimension);
         self.menus
             .lock()
             .unwrap()

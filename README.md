@@ -33,6 +33,8 @@ Published v0.4.3 has a drop-table bug on its November 18 Horizon build. Breaking
 
 Ordinary storage and containers whose loot has already generated keep their vanilla behavior. New conversions preserve a saved vanilla loot seed when present, but the host cannot use that seed or the opener's luck. It rolls the active data-pack table using the table's random sequence or the world's RNG. Existing player claims are not rerolled. [Open issues](https://github.com/allenplay7/lootr-horizon/issues) track Java save migration, entity and brushable loot, and integrations.
 
+Nearby unopened and timer hints are off unless a server opts in. They appear only on the intended Horizon client and can be muted by cue type. [Configuration and disposable checks](docs/QA-AMBIENT-HINTS.md).
+
 Converted blocks expose zero shared item slots to hoppers and other automation. Personal loot is available only through its owner's menu. See the [feature and integration matrix](docs/PARITY.md) for tested behavior and remaining gaps.
 
 The native package uses the supplied Treasurework unclaimed or claimed design for each viewer independently, including barrels. A saved personal claim counts as claimed even when it is empty; resetting or refreshing that claim restores its unclaimed appearance. The private appearance channel sends only the receiving player's claimed positions, bound to an opaque holder token. Shared block-entity updates contain that token and no claimant UUIDs, loot tables or private items. The original [Treasurework resource pack](resourcepacks/Lootr-Treasurework-Horizon-26.3.zip) is available separately. Its art is retained byte-for-byte, and block item models provide inventory and overlay icons.

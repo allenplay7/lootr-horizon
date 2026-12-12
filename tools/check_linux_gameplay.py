@@ -45,12 +45,16 @@ def require(condition, explanation):
 def configure_sound_probe(args):
     if not args.sound_probe:
         return
-    for relative, expected in CAPTURE_INPUTS.items():
-        path = args.sound_probe / relative
-        require(path.is_file() and digest(path) == expected,
-                f"The sound probe needs unchanged {relative} from Horizon {REV}")
-    args.start_capture = runpy.run_path(str(args.sound_probe / "tools/net_capture.py"))["start_background"]
+    args.start_capture = load_capture_decoder(args.sound_probe)
     args.sound_ids = load_sound_ids(args.resources)
+
+
+def load_capture_decoder(source):
+    for relative, expected in CAPTURE_INPUTS.items():
+        path = source / relative
+        require(path.is_file() and digest(path) == expected,
+                f"The packet probe needs unchanged {relative} from Horizon {REV}")
+    return runpy.run_path(str(source / "tools/net_capture.py"))["start_background"]
 
 
 def digest(path):
@@ -823,7 +827,7 @@ def prepare_package_inputs(args, root):
     for label, archive in archives.items():
         if args.native_sdk_dir:
             builds = builder.install(archive, root / "installed" / label,
-                                     claim_gestures=args.claim_gestures and label == "candidate")
+                                     claim_gestures=getattr(args, "claim_gestures", False) and label == "candidate")
             args.native_builds[archive] = builds
             release = builds["server"][2]
         else:

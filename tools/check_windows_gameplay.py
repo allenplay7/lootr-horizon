@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from zipfile import ZipFile
 
 import check_linux_gameplay as gameplay
+import check_linux_ambient as ambient
 from check_windows_runtime import fetch
 from sdk import REV
 
@@ -69,11 +70,16 @@ def run(cfg):
                                claim_view=cfg.claim_view, claim_gestures=cfg.claim_gestures,
                                barrel_viewers=cfg.barrel_viewers, sound_probe=cfg.sound_probe)
         gameplay.configure_sound_probe(args)
+        scenario = gameplay.scenario
+        if cfg.ambient_probe:
+            args.start_capture = gameplay.load_capture_decoder(cfg.ambient_probe)
+            args.offscreen_players = gameplay.PLAYERS
+            scenario = ambient.scenario
         packages = prepare_packages(cfg, args, output)
-        gameplay.scenario(args, output / "fresh")
+        scenario(args, output / "fresh")
         passed = ["fresh"]
         if cfg.baseline:
-            gameplay.scenario(args, output / "upgrade", cfg.baseline)
+            scenario(args, output / "upgrade", cfg.baseline)
             passed.append("upgrade")
     except Exception:
         for log in sorted(output.glob("*/*/*.log")):
@@ -87,6 +93,7 @@ def run(cfg):
                "players": 2, "authentication": "offline-loopback", "passed": passed, "radius_checked": cfg.radius,
                "claim_view_checked": cfg.claim_view, "claim_gestures_checked": cfg.claim_gestures,
                "barrel_viewers_checked": cfg.barrel_viewers,
+               "private_ambient_particles_checked": bool(cfg.ambient_probe),
                "container_sound_receipts_checked": bool(cfg.sound_probe), "packages": packages}
     (output / "result.json").write_text(json.dumps(receipt, indent=2) + "\n")
     print(json.dumps(receipt), flush=True)
@@ -111,7 +118,11 @@ if __name__ == "__main__":
                         help="verify public barrel occupancy with two independent players")
     parser.add_argument("--sound-probe", type=Path,
                         help="directory with the pinned Horizon sound capture inputs")
+    parser.add_argument("--ambient-probe", type=Path,
+                        help="use the pinned packet decoder and graphical clients to test private particles")
     options = parser.parse_args()
+    if options.ambient_probe and any((options.sound_probe, options.radius, options.claim_view, options.barrel_viewers)):
+        parser.error("check ambient particles in separate disposable worlds from other optional fixtures")
     if options.barrel_viewers and options.claim_view:
         parser.error("check barrel viewers and claim views in separate disposable worlds")
     if options.claim_gestures and (not options.claim_view or not options.native):

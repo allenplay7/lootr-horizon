@@ -1,0 +1,63 @@
+name: Replay Java Lootr migration exports on Flowberry Windows
+on:
+  push:
+    branches: [qa/flowberry-lootr]
+    paths:
+      - .github/workflows/flowberry-java-migration.yml
+      - tools/stage_flowberry_java_migration.py
+permissions:
+  contents: read
+concurrency:
+  group: lootr-flowberry-windows
+  cancel-in-progress: false
+jobs:
+  java-save-replay:
+    runs-on: [self-hosted, windows, flowberry-windows]
+    timeout-minutes: 19
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        fixture: [jungle, end-city]
+        package:
+          - {name: native, flag: --native, file: lootr-0.4.6.hmod, bytes: '144117', sha256: 'e4a2fe8fce1566fd81bc0a99fc3abde9fe1a03cbc8bcaa3d00a46bc27b8dc600'}
+          - {name: wasm, flag: '', file: lootr-0.4.6-wasm.hmod, bytes: '3334386', sha256: '2f13a2178f817cb9c18112631610ae756c857a0fe911a0dd74bd2bdbb27ca04e'}
+    env:
+      LOOTR_JAVA_STAGE: ${{ runner.temp }}\lootr-java-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.fixture }}-${{ matrix.package.name }}
+      LOOTR_JAVA_FIXTURE: ${{ matrix.fixture }}
+      LOOTR_JAVA_PACKAGE: ${{ matrix.package.file }}
+      LOOTR_JAVA_PACKAGE_SIZE: ${{ matrix.package.bytes }}
+      LOOTR_JAVA_PACKAGE_SHA: ${{ matrix.package.sha256 }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          path: qa-transfer
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: a29037e73dabae37cddf716c5141bf097d9e8fa1
+          path: gameplay
+      - name: Verify and stage the generated Java GameTest export
+        shell: cmd
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python qa-transfer/tools/stage_flowberry_java_migration.py
+      - name: Download and verify the published v0.4.6 package
+        shell: cmd
+        working-directory: gameplay
+        run: >-
+          python -c "from pathlib import Path; import os,sys; sys.path.insert(0,'tools'); from check_windows_runtime import fetch;
+          env=os.environ; name=env['LOOTR_JAVA_PACKAGE'];
+          fetch('https://github.com/allenplay7/lootr-horizon/releases/download/v0.4.6/'+name,
+          Path(env['LOOTR_JAVA_STAGE'])/name,
+          int(env['LOOTR_JAVA_PACKAGE_SIZE']),env['LOOTR_JAVA_PACKAGE_SHA'])"
+      - name: Replay two Java owner claims and a vanilla control across Windows restarts
+        shell: cmd
+        working-directory: gameplay
+        run: >-
+          python tools/check_windows_gameplay.py ${{ matrix.package.flag }}
+          --candidate "%LOOTR_JAVA_STAGE%\%LOOTR_JAVA_PACKAGE%"
+          --java-migration-fixture "%LOOTR_JAVA_STAGE%\export"
+          --resources "%GITHUB_WORKSPACE%\..\lootr-fixtures\nightly-2026-12-06-11cd443-resources"
+          --output-dir "%RUNNER_TEMP%"

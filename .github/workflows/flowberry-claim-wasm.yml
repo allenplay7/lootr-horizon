@@ -1,0 +1,65 @@
+name: Verify Lootr claim views on Flowberry Windows Wasm
+on:
+  push:
+    branches: [qa/flowberry-lootr]
+    paths:
+      - .github/workflows/flowberry-claim-wasm.yml
+      - tools/stage_flowberry_claim_wasm.py
+      - tools/run_flowberry_claim_tests.py
+permissions:
+  contents: read
+concurrency:
+  group: lootr-flowberry-windows
+  cancel-in-progress: false
+jobs:
+  windows-wasm:
+    runs-on: [self-hosted, windows, flowberry-windows]
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          path: qa-transfer
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: 3e033ab5e1c1ae02e259c95253a070a702c5cb14
+          path: gameplay
+      - name: Retrieve and check the pinned WebAssembly archive
+        shell: cmd
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python qa-transfer/tools/stage_flowberry_claim_wasm.py
+      - name: Check the exact previously published package
+        shell: cmd
+        working-directory: gameplay
+        run: >-
+          python -c "from pathlib import Path; import os,sys; sys.path.insert(0,'tools'); from check_windows_runtime import fetch;
+          fetch('https://github.com/allenplay7/lootr-horizon/releases/download/v0.4.4/lootr-0.4.4.hmod',
+          Path(os.environ['RUNNER_TEMP'])/'verified-lootr-candidate'/'lootr-0.4.4.hmod',
+          78020, '07fcb290928a3b1b1f6d41d9bcdf214afebf0185808c4c66518b78bfb949d0a0')"
+      - name: Verify claim privacy and radius rechecks on new and upgraded saves
+        shell: cmd
+        working-directory: gameplay
+        run: >-
+          python tools/check_windows_gameplay.py --baseline-native --claim-view --radius
+          --candidate "%RUNNER_TEMP%\verified-lootr-candidate\lootr-claim-view-wasm-fixture.hmod"
+          --baseline "%RUNNER_TEMP%\verified-lootr-candidate\lootr-0.4.4.hmod"
+          --resources "%GITHUB_WORKSPACE%\..\lootr-fixtures\nightly-2026-12-06-11cd443-resources"
+          --output-dir "%RUNNER_TEMP%"
+  windows-locked-tests:
+    runs-on: [self-hosted, windows, flowberry-windows]
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          path: qa-transfer
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: 3e033ab5e1c1ae02e259c95253a070a702c5cb14
+          path: gameplay
+      - name: Run Rust and Python tests with the pinned Windows tools
+        shell: cmd
+        run: python qa-transfer/tools/run_flowberry_claim_tests.py gameplay

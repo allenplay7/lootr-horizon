@@ -42,8 +42,10 @@ def extract_package(archive, destination, index):
     with ZipFile(archive) as package:
         names = set()
         for item in package.infolist():
-            raw = item.filename.rstrip("/")
-            if (not raw or any(part in {"", ".", ".."} for part in raw.split("/"))
+            # ZipInfo.filename is normalized on Windows and truncated at NUL.
+            # Validate the original central-directory name before extracting.
+            raw = item.orig_filename.rstrip("/")
+            if (item.filename != item.orig_filename or not raw or any(part in {"", ".", ".."} for part in raw.split("/"))
                     or "\\" in raw or ":" in raw or raw in names):
                 raise ValueError(f"Invalid package member: {item.filename!r}")
             names.add(raw)

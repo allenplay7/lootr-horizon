@@ -31,6 +31,8 @@ subprocess.run([
 cargo_bin = Path.home() / ".cargo/bin"
 subprocess.run([cargo_bin / "rustup.exe", "target", "add", "wasm32-unknown-unknown",
                 "--toolchain", "1.99.1"], check=True)
+subprocess.run([cargo_bin / "rustup.exe", "component", "add", "rust-src",
+                "--toolchain", "1.99.1"], check=True)
 subprocess.run([cargo_bin / "rustc.exe", "+1.99.1", "-vV"], check=True)
 
 mingw_url = ("https://github.com/brechtsanders/winlibs_mingw/releases/download/"

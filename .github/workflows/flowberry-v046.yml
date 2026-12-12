@@ -1,0 +1,56 @@
+name: Verify Lootr v0.4.6 release gameplay on Flowberry
+on:
+  push:
+    branches: [qa/flowberry-lootr]
+    paths:
+      - .github/workflows/flowberry-v046.yml
+      - tools/stage_flowberry_v046.py
+permissions:
+  contents: read
+concurrency:
+  group: lootr-flowberry-windows
+  cancel-in-progress: false
+jobs:
+  windows-gameplay:
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        package:
+          - {mode: --native, archive: lootr-0.4.6.hmod}
+          - {mode: --baseline-native, archive: lootr-0.4.6-wasm.hmod}
+    runs-on: [self-hosted, windows, flowberry-windows]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          path: qa-transfer
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: 0d8aa2ab75428a42667c150249f81d77d09e1fbd
+          path: gameplay
+      - name: Stage the exact verified archive
+        shell: cmd
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LOOTR_STAGE_ASSET: ${{ matrix.package.archive }}
+        run: python qa-transfer/tools/stage_flowberry_v046.py
+      - name: Re-download and verify the published v0.4.5 baseline
+        shell: cmd
+        working-directory: gameplay
+        run: >-
+          python -c "from pathlib import Path; import os,sys; sys.path.insert(0,'tools'); from check_windows_runtime import fetch;
+          fetch('https://github.com/allenplay7/lootr-horizon/releases/download/v0.4.5/lootr-0.4.5.hmod',
+          Path(os.environ['RUNNER_TEMP'])/'verified-lootr-v046'/'lootr-0.4.5.hmod',
+          122578, '12e4638559b4e293a5c8e006cf3a8c4ed2528e8a5af5e6c2dc2f7e9bbc92bef6')"
+      - name: Check private loot, ordinary storage, no duplicates, and full restart
+        shell: cmd
+        working-directory: gameplay
+        run: >-
+          python tools/check_windows_gameplay.py ${{ matrix.package.mode }} --radius --barrel-viewers
+          --candidate "%RUNNER_TEMP%\verified-lootr-v046\${{ matrix.package.archive }}"
+          --baseline "%RUNNER_TEMP%\verified-lootr-v046\lootr-0.4.5.hmod"
+          --resources "%GITHUB_WORKSPACE%\..\lootr-fixtures\nightly-2026-12-06-11cd443-resources"
+          --output-dir "%RUNNER_TEMP%"

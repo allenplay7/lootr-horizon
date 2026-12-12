@@ -1,0 +1,48 @@
+name: Verify Lootr read-only claim views on Windows
+on:
+  push:
+    branches: [qa/flowberry-lootr]
+    paths:
+      - .github/workflows/flowberry-claim-view.yml
+      - tools/stage_flowberry_claim_view.py
+permissions:
+  contents: read
+concurrency:
+  group: lootr-flowberry-windows
+  cancel-in-progress: false
+jobs:
+  windows-native-claim-view:
+    runs-on: [self-hosted, windows, flowberry-windows]
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          path: qa-transfer
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: fb7b090708e5162aa2160ec4d085d83c6d444016
+          path: gameplay
+      - name: Retrieve and verify the operator draft package
+        shell: cmd
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python qa-transfer/tools/stage_flowberry_claim_view.py
+      - name: Check the exact prior published package
+        shell: cmd
+        working-directory: gameplay
+        run: >-
+          python -c "from pathlib import Path; import os,sys; sys.path.insert(0,'tools'); from check_windows_runtime import fetch;
+          fetch('https://github.com/allenplay7/lootr-horizon/releases/download/v0.4.4/lootr-0.4.4.hmod',
+          Path(os.environ['RUNNER_TEMP'])/'verified-lootr-candidate'/'lootr-0.4.4.hmod',
+          78020, '07fcb290928a3b1b1f6d41d9bcdf214afebf0185808c4c66518b78bfb949d0a0')"
+      - name: Verify opt-in, revocation, inventory isolation and save upgrades
+        shell: cmd
+        working-directory: gameplay
+        run: >-
+          python tools/check_windows_gameplay.py --native --claim-view
+          --candidate "%RUNNER_TEMP%\verified-lootr-candidate\lootr-view-fixture.hmod"
+          --baseline "%RUNNER_TEMP%\verified-lootr-candidate\lootr-0.4.4.hmod"
+          --resources "%GITHUB_WORKSPACE%\..\lootr-fixtures\nightly-2026-12-06-11cd443-resources"
+          --output-dir "%RUNNER_TEMP%"

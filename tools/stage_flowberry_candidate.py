@@ -8,6 +8,26 @@ ASSETS = {
         "blobs": [
             "b1d3ed1fb61fe168f3e0725bec72884e1d69c3a1"
         ]
+    },
+    "lootr-0.4.5-wasm.hmod": {
+        "sha256": "6d27da11ed82a171fb9ca01bc55759fdb7afefb71fd70119bc188e86e19028f0",
+        "blobs": [
+            "2fe3b69802ba435dddaf0a4adaae876197b61244",
+            "a89159cb99bfb38caf39d286876ad326cb788a07",
+            "b4c2ce6e89d958005f6061dc099e4299bad93664",
+            "3fc6eee5f17ce96ff3992ef6440c7aca0385890b",
+            "9d2a19b0e464f6b7d1f9fc27aa258c8e36f19130",
+            "76a05be9fd4e2b0d78f6919d6954aee74ced782f",
+            "5974490a812849d2600209a2c20bc67ad20941c2",
+            "3d247ba639e1d459e8a4fd8583a8f4901f06f5c0",
+            "44cb5f3de67e295bf59af4962d65f7796cca0981",
+            "7295223db5ec4e2e22a9e939db2b57632951dc20",
+            "9e15924e545337bf895186caaa443e242e2951bf",
+            "bf6c3fb3850681f0856f2b05e33e565d7687bb7a",
+            "6c35d445477cdb5bc7437ccc0bc5aac89c2df7de",
+            "9bba6ee3e56f78cc0e80cb132366328dadd3157e",
+            "925b570d8fda197bbbb89b0ba3429b3000cc4ffe"
+        ]
     }
 }
 

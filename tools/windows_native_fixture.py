@@ -44,8 +44,12 @@ class Builder:
             with tarfile.open(archive, "r:gz") as package:
                 package.extractall(root, filter="data")
             extracted = root / dist
+            component_dirs = [path for path in extracted.iterdir()
+                              if path.is_dir() and (path.name == component or path.name == f"{component}-{TARGET}")]
+            if len(component_dirs) != 1:
+                raise ValueError(f"Unexpected Rust component layout in {archive.name}")
             for subdir in ("bin", "lib"):
-                files = extracted / component / subdir
+                files = component_dirs[0] / subdir
                 if files.is_dir():
                     shutil.copytree(files, sysroot / subdir, dirs_exist_ok=True)
             shutil.rmtree(extracted)

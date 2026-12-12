@@ -32,6 +32,28 @@ def install_distribution(root):
     return directory
 
 
+def prepare_packages(cfg, args, output):
+    packages = {}
+    archives = {"candidate": cfg.candidate}
+    if cfg.baseline:
+        archives["baseline"] = cfg.baseline
+    if cfg.native or cfg.baseline_native:
+        from windows_native_fixture import Builder
+        builder = Builder(output / "sdk")
+    for name, archive in archives.items():
+        native = cfg.native or (name == "baseline" and cfg.baseline_native)
+        if native:
+            args.native_builds[archive] = builder.install(archive, output / name)
+            version = args.native_builds[archive]["server"][2]
+        else:
+            version = gameplay.version(archive)
+        packages[name] = {"sha256": gameplay.digest(archive), "version": version,
+                          "type": "native" if native else "wasm"}
+    if cfg.baseline and packages["candidate"]["version"] == packages["baseline"]["version"]:
+        raise ValueError("An upgrade requires two different archive versions")
+    return packages
+
+
 def run(cfg):
     for marker in ("horizon-prepare.json", "horizon-resources.json", "data"):
         if not (cfg.resources / marker).exists():
@@ -43,22 +65,7 @@ def run(cfg):
         distribution = output if cfg.native else install_distribution(output)
         args = SimpleNamespace(windows_runtime=distribution, candidate=cfg.candidate,
                                resources=cfg.resources, native_builds={})
-        packages = {}
-        archives = {"candidate": cfg.candidate}
-        if cfg.baseline:
-            archives["baseline"] = cfg.baseline
-        if cfg.native:
-            from windows_native_fixture import Builder
-            builder = Builder(output / "sdk")
-        for name, archive in archives.items():
-            if cfg.native:
-                args.native_builds[archive] = builder.install(archive, output / name)
-                version = args.native_builds[archive]["server"][2]
-            else:
-                version = gameplay.version(archive)
-            packages[name] = {"sha256": gameplay.digest(archive), "version": version}
-        if cfg.baseline and packages["candidate"]["version"] == packages["baseline"]["version"]:
-            raise ValueError("An upgrade requires two different archive versions")
+        packages = prepare_packages(cfg, args, output)
         gameplay.scenario(args, output / "fresh")
         passed = ["fresh"]
         if cfg.baseline:
@@ -85,8 +92,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ("candidate", "baseline", "resources", "output-dir"):
         parser.add_argument("--" + key, type=Path, required=key != "baseline")
-    parser.add_argument("--native", action="store_true")
+    parser.add_argument("--native", action="store_true", help="install both archives as native")
+    parser.add_argument("--baseline-native", action="store_true",
+                        help="install the prior native release before upgrading to Wasm")
     options = parser.parse_args()
+    if options.baseline_native and (options.baseline is None or options.native):
+        parser.error("--baseline-native requires --baseline and a Wasm candidate")
     for key, path in vars(options).items():
         if isinstance(path, Path):
             setattr(options, key, path.resolve(strict=True))

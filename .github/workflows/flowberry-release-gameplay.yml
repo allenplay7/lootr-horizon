@@ -14,7 +14,14 @@ concurrency:
   group: lootr-flowberry-windows
   cancel-in-progress: false
 jobs:
-  windows-native:
+  windows-gameplay:
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        package:
+          - {mode: --native, archive: lootr-0.4.5.hmod}
+          - {mode: --baseline-native, archive: lootr-0.4.5-wasm.hmod}
     runs-on: [self-hosted, windows, flowberry-windows]
     timeout-minutes: 25
     steps:
@@ -33,11 +40,11 @@ jobs:
           fetch('https://github.com/allenplay7/lootr-horizon/releases/download/v0.4.4/lootr-0.4.4.hmod',
           Path(os.environ['RUNNER_TEMP'])/'verified-lootr-candidate'/'lootr-0.4.4.hmod',
           78020, '07fcb290928a3b1b1f6d41d9bcdf214afebf0185808c4c66518b78bfb949d0a0')"
-      - name: Run the Windows native fixture with two loopback players
+      - name: Run the Windows fixture with two loopback players
         shell: cmd
         run: >-
-          python tools/check_windows_gameplay.py --native
-          --candidate "%RUNNER_TEMP%\verified-lootr-candidate\lootr-0.4.5.hmod"
+          python tools/check_windows_gameplay.py ${{ matrix.package.mode }}
+          --candidate "%RUNNER_TEMP%\verified-lootr-candidate\${{ matrix.package.archive }}"
           --baseline "%RUNNER_TEMP%\verified-lootr-candidate\lootr-0.4.4.hmod"
           --resources "%GITHUB_WORKSPACE%\..\lootr-fixtures\nightly-2026-12-06-11cd443-resources"
           --output-dir "%RUNNER_TEMP%"

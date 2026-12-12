@@ -6,6 +6,19 @@ and fixture documents own the test evidence. An unchecked item can be
 partly implemented. Do not check it off until its acceptance evidence is
 linked and any relevant PRs are resolved.
 
+## Current checked prerelease
+
+[v0.4.5](https://github.com/allenplay7/lootr-horizon/releases/tag/v0.4.5)
+targets Horizon Nightly 2026-12-06 · `11cd4438f756aa5ed1fb90802dfde0cf7a9e38be`
+with Minecraft 26.3 and mod API 0.2. The released native and Wasm packages
+passed [Flowberry Windows dedicated gameplay](https://github.com/allenplay7/lootr-horizon/actions/runs/48913813602)
+with two independent players, fresh and upgraded disposable worlds, and
+restarts. The upgrade started with the published native v0.4.4 package.
+[Release-source CI](https://github.com/allenplay7/lootr-horizon/actions/runs/48911170542)
+was green, and [the published packages and checksum files were re-downloaded and verified](https://github.com/allenplay7/lootr-horizon/actions/runs/48914699789).
+These results do not satisfy authenticated integrated LAN or close any
+remaining parity items.
+
 ## Gameplay and compatibility
 
 - [ ] [#2 Vehicles](https://github.com/allenplay7/lootr-horizon/issues/2) — Give two players independent loot in supported chest and hopper minecarts and chest boats. Verify durable, actor-bound claims, an ordinary vehicle control, and removal without a second payout. The [vehicle probe](QA-VEHICLE-PROBE.md) records the pending pre-unpack and storage requirements.

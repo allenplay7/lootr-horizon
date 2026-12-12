@@ -128,6 +128,7 @@ def launch(args, home, label, archive, *, port=None, name=None):
         "HORIZON_HOME": str(home), "XDG_CONFIG_HOME": str(home / "xdg-config"),
         "XDG_DATA_HOME": str(home / "xdg-data"), "HORIZON_NO_AUDIO": "1",
     }
+    env.pop("LOOTR_FIXTURE_GESTURE", None)
     if windows_runtime:
         env.update({
             "APPDATA": str(home / "appdata"), "LOCALAPPDATA": str(home / "localappdata"),
@@ -141,6 +142,8 @@ def launch(args, home, label, archive, *, port=None, name=None):
         command += ["--headless", "--game-dir", home, "--home", home,
                     "--server", f"127.0.0.1:{port}", "--name", name]
         env["HORIZON_TICK_SCRIPT"] = str(home / "input.json")
+        if getattr(args, "claim_gestures", False) and archive == args.candidate and name == PLAYERS[0]:
+            env["LOOTR_FIXTURE_GESTURE"] = str(home / "gesture.request")
     else:
         command += ["--dedicated", "--nogui"]
     path = home / f"{label}.log"
@@ -220,11 +223,15 @@ def withdraw(pair):
     script_step(pair, {i + 2: [f"click-slot {300 + i} shift"] for i in range(27)}, 40)
 
 
-def claim(server, name):
+def claim_key(name):
     identity = bytearray(hashlib.md5(f"OfflinePlayer:{name}".encode(), usedforsecurity=False).digest())
     identity[6] = identity[6] & 15 | 48
     identity[8] = identity[8] & 63 | 128
-    line = console(server, f"data get block {SITE} lootr_player_{identity.hex()}")
+    return f"lootr_player_{identity.hex()}"
+
+
+def claim(server, name):
+    line = console(server, f"data get block {SITE} {claim_key(name)}")
     return line.split("block data: ", 1)[1] if "block data: " in line else None
 
 
@@ -359,6 +366,116 @@ def exercise_radius(server, players):
     print("Radius one and two selected the expected loaded holders without rolling loot", flush=True)
 
 
+def client_message(client, snippet):
+    return snippet.casefold() in json.dumps(client.ask("messages 30")).casefold()
+
+
+def snapshot_command(owner):
+    identity = claim_key(owner).removeprefix("lootr_player_")
+    return f"lootr view-claim {SITE} {identity}"
+
+
+def exercise_claim_view(server, players, *, claim_gestures=False):
+    a, b = PLAYERS
+    inspector, owner = players[a][0], players[b][0]
+    original_a, original_b = claim(server, a), claim(server, b)
+    require(original_a == "{}" and original_b and LOOT in original_b,
+            "Expected distinct spent and stocked claims")
+    command = snapshot_command(b)
+    require("require an in-game operator" in console(server, command),
+            "Console was not refused")
+    owner.ask(f"command {snapshot_command(a)}")
+    wait(lambda: client_message(owner, "unknown"), "non-operator claim view refusal")
+    require(owner.ask("state")["screen"] == "playing", "Non-operator got a menu")
+    console(server, f"op {a}")
+    console(server, f"tp {a} 14.5 100 4.5")
+    inspector.ask(f"command {command}")
+    wait(lambda: client_message(inspector, "Approach the converted Lootr container"),
+         "out-of-reach operator refusal")
+    require(inspector.ask("state")["screen"] == "playing", "Distant operator got a menu")
+    open_claim(server, players, b)
+    console(server, f"tp {a} 6.4 100 .5")
+    time.sleep(0.4)
+
+    def snapshot(audit):
+        inspector.ask(f"command {command}")
+        wait(lambda: inspector.ask("state")["screen"] == "container", audit)
+        menu = inspector.ask("menu")
+        stocked = [entry for entry in menu["slots"] if 300 <= entry["slot"] < 327]
+        require(len(stocked) == 1 and stocked[0]["stack"]["item"] == LOOT
+                and stocked[0]["stack"]["count"] == 1 and menu.get("carried") is None,
+                f"Incorrect snapshot contents: {stocked}")
+        return stocked[0]["slot"]
+
+    slot = snapshot("in-reach operator reads B's saved claim")
+    for suffix in ("", " right", " shift"):
+        script_step(players[a], {2: [f"click-slot {slot}{suffix}"]}, 10)
+        menu = inspector.ask("menu")
+        require(menu.get("carried") is None and any(
+            row["slot"] == slot and row["stack"]["item"] == LOOT and row["stack"]["count"] == 1
+            for row in menu["slots"]
+        ), f"Read-only click changed the cursor or snapshot: {suffix}")
+        require(claim(server, a) == original_a and claim(server, b) == original_b,
+                "Read-only click changed a saved claim")
+        check_state(server, second_spent=False)
+
+    if claim_gestures:
+        def gesture(mode, slot):
+            request = players[a][1] / "gesture.request"
+            result = request.with_suffix(".result")
+            result.unlink(missing_ok=True)
+            pending = request.with_suffix(".pending")
+            pending.write_text(f"{mode} {slot - 300}\n", encoding="ascii")
+            pending.rename(request)
+            wait(result.is_file, f"native client submitted {mode}")
+            require(result.read_text() == "sent", f"Native client refused {mode}")
+            script_step(players[a], {}, 10)
+            menu = inspector.ask("menu")
+            require(menu.get("carried") is None and any(
+                row["slot"] == slot and row["stack"]["item"] == LOOT and row["stack"]["count"] == 1
+                for row in menu["slots"]
+            ), f"{mode} changed the cursor or snapshot")
+            require(claim(server, a) == original_a and claim(server, b) == original_b,
+                    f"{mode} changed a saved claim")
+            check_state(server, second_spent=False)
+
+        for mode in ("swap-hotbar", "swap-offhand", "throw-one", "throw-stack", "drag", "pickup-all"):
+            gesture(mode, slot)
+        inspector.ask("close")
+        console(server, f"gamemode creative {a}")
+        wait(lambda: inspector.ask("state")["gamemode"] == "creative", "inspector creative mode")
+        gesture("clone", snapshot("creative inspector reopens snapshot"))
+        console(server, f"gamemode survival {a}")
+        wait(lambda: inspector.ask("state")["gamemode"] == "survival", "inspector survival mode")
+        print("Native snapshot swap, throw, drag, pickup-all and creative clone passed", flush=True)
+
+    # A normal player movement/teleport must invalidate an already open snapshot,
+    # even with the same operation permission and unchanged saved claim.
+    console(server, f"tp {a} 14.5 100 4.5")
+    wait(lambda: inspector.ask("state")["screen"] == "playing", "leaving reach closes inspector snapshot")
+    require(owner.ask("state")["screen"] == "container", "Leaving reach closed the owner's menu")
+    require(claim(server, a) == original_a and claim(server, b) == original_b,
+            "Leaving reach changed a saved claim")
+    console(server, f"tp {a} 6.4 100 .5")
+    snapshot("returning to reach allows a new read-only snapshot")
+
+    console(server, f"deop {a}")
+    wait(lambda: inspector.ask("state")["screen"] == "playing", "revocation closes inspector snapshot")
+    require(owner.ask("state")["screen"] == "container", "Revocation closed the owner's menu")
+    inspector.ask(f"command {command}")
+    wait(lambda: client_message(inspector, "unknown"), "former operator cannot reopen snapshot")
+    require(inspector.ask("state")["screen"] == "playing", "Former operator reopened the snapshot")
+    require(claim(server, b) == original_b, "Denied reopen changed the owner's saved claim")
+    console(server, f"op {a}")
+    snapshot("re-authorized operator reopens B's saved claim")
+    withdraw(players[b])
+    wait(lambda: inspector.ask("state")["screen"] == "playing", "owner withdrawal invalidates snapshot")
+    require(owner.ask("state")["screen"] == "container", "Owner withdrawal closed their own menu")
+    owner.ask("close")
+    check_state(server, second_spent=True)
+    print("Claim snapshot opt-in, permission, reach, read-only clicks and invalidation passed", flush=True)
+
+
 @contextmanager
 def phase(args, root, port, label, archive):
     with ExitStack() as stack:
@@ -418,22 +535,35 @@ def scenario(args, root, old=None):
         open_claim(server, players, b)
         players[b][0].ask("close")
         check_state(server, second_spent=False)
+        if args.claim_view and not old:
+            console(server, f"op {a}")
+            players[a][0].ask(f"command {snapshot_command(b)}")
+            wait(lambda: client_message(players[a][0], "claim views are disabled"), "default opt-out")
+            require(players[a][0].ask("state")["screen"] == "playing",
+                    "Default settings opened a private snapshot")
+            console(server, f"deop {a}")
     if old:
         # v0.4.4 treats this newer setting as invalid and disables conversion.
         config.write_text("convert_on_chunk_load=false\n")
+    if args.claim_view:
+        config.write_text("convert_on_chunk_load=false\nallow_claim_views=true\n")
     with phase(args, root, port, "upgrade" if old else "first-restart", args.candidate) as (server, players):
         check_state(server, second_spent=False)
         if args.radius:
             exercise_radius(server, players)
             exercise_sparse_radius(server)
             check_state(server, second_spent=False)
-        for name in PLAYERS:
-            open_claim(server, players, name)
-            withdraw(players[name])
-            players[name][0].ask("close")
-        check_state(server, second_spent=True)
+        if args.claim_view:
+            exercise_claim_view(server, players, claim_gestures=getattr(args, "claim_gestures", False))
+        else:
+            for name in PLAYERS:
+                open_claim(server, players, name)
+                withdraw(players[name])
+                players[name][0].ask("close")
+            check_state(server, second_spent=True)
     if args.radius:
-        config.write_text("convert_on_chunk_load=false\ndisable_conversion=true\n")
+        config.write_text("convert_on_chunk_load=false\ndisable_conversion=true\n"
+                          + ("allow_claim_views=true\n" if args.claim_view else ""))
     with phase(args, root, port, "final-restart", args.candidate) as (server, players):
         if args.radius:
             wait(lambda: "Test passed" in console(server, f"execute if loaded {SPARSE_CHEST[0]}"),
@@ -460,7 +590,8 @@ def prepare_package_inputs(args, root):
         builder = Builder(args.native_sdk_dir, root / "sdk")
     for label, archive in archives.items():
         if args.native_sdk_dir:
-            builds = builder.install(archive, root / "installed" / label)
+            builds = builder.install(archive, root / "installed" / label,
+                                     claim_gestures=args.claim_gestures and label == "candidate")
             args.native_builds[archive] = builds
             release = builds["server"][2]
         else:
@@ -481,6 +612,9 @@ def main():
     parser.add_argument("--resources", type=Path, required=True, help="Prepared Minecraft 26.3 resources")
     parser.add_argument("--rust-lib", type=Path, required=True, help="Pinned Rust runtime directory from rustc --print target-libdir")
     parser.add_argument("--radius", action="store_true", help="Also exercise the force-radius operator command")
+    parser.add_argument("--claim-view", action="store_true", help="Check the opt-in operator claim snapshot")
+    parser.add_argument("--claim-gestures", action="store_true",
+                        help="attach a native test-only client for advanced snapshot gestures")
     parser.add_argument("--only", choices=("fresh", "upgrade"), help="Run just one case")
     parser.add_argument("--output-dir", type=Path, default=Path(tempfile.gettempdir()),
                         help="Existing parent for a new disposable fixture directory")
@@ -488,6 +622,8 @@ def main():
     for key, path in vars(args).items():
         if isinstance(path, Path):
             setattr(args, key, path.resolve(strict=True))
+    if args.claim_gestures and (not args.claim_view or not args.native_sdk_dir):
+        parser.error("--claim-gestures requires --claim-view and --native-sdk-dir")
     if args.only == "upgrade" and not args.baseline:
         parser.error("--only upgrade requires --baseline")
     if args.runtime_dir:
@@ -514,7 +650,8 @@ def main():
     result = {"host": REV, "packages": inputs, "passed": [name for name, _ in modes],
               "players": 2, "authentication": "offline-loopback",
               "package_type": "native" if args.native_sdk_dir else "wasm",
-              "radius_checked": args.radius}
+              "radius_checked": args.radius,
+              "claim_view_checked": args.claim_view, "claim_gestures_checked": args.claim_gestures}
     (root / "result.json").write_text(json.dumps(result, indent=2) + "\n")
     print(root / "result.json", flush=True)
 

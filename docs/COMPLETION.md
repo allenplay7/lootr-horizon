@@ -42,7 +42,7 @@ open with the exact missing behavior and the change that would unblock it.
 - [ ] [#52 Private ambient feedback](https://github.com/allenplay7/lootr-horizon/pull/52)
 - [ ] [#58 Positional container sounds](https://github.com/allenplay7/lootr-horizon/pull/58)
 - [x] [#59 Bounded chunk rechecks](https://github.com/allenplay7/lootr-horizon/pull/59) — merged after the [Flowberry Windows fixture](https://github.com/allenplay7/lootr-horizon/actions/runs/48915849163) and Linux replay passed. Not in v0.4.5. The wider #17 issue stays open.
-- [ ] [#68 Read-only saved claim inspection](https://github.com/allenplay7/lootr-horizon/pull/68)
+- [x] [#68 Read-only saved claim inspection](https://github.com/allenplay7/lootr-horizon/pull/68) — opt-in snapshots passed [native Flowberry Windows checks](https://github.com/allenplay7/lootr-horizon/actions/runs/48920029075), including revocation and advanced client gestures. Not in v0.4.5. The wider #17 issue stays open.
 
 Check the linked PRs against current main before starting replacements.
 Verify and merge them, supersede them with linked evidence, or close them

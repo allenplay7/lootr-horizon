@@ -13,6 +13,7 @@ mod appearance;
 mod appearance_light;
 mod area_reset;
 mod chunk_conversion;
+mod claim_view;
 #[cfg(test)]
 mod drop_table_tests;
 mod lifecycle;
@@ -265,6 +266,7 @@ impl api::BlockEntityPart for TimerPart {
 #[derive(Default)]
 struct Lootr {
     menus: MenuSessions,
+    claim_views: claim_view::Views,
     opening_awards: Mutex<HashMap<(LevelRef, u128), (Container, i32)>>,
     pending: Mutex<HashMap<u128, (Container, i64)>>,
     settings: Arc<Mutex<Settings>>,
@@ -491,6 +493,7 @@ impl Hooks for Lootr {
         event.commands.extend([
             api::Command::op("lootr status <pos:block_pos>", 2),
             api::Command::op("lootr inspect-claim <pos:block_pos> <uuid:word>", 2),
+            api::Command::op("lootr view-claim <pos:block_pos> <uuid:word>", 2),
             api::Command::op("lootr openers <pos:block_pos>", 2),
             api::Command::op("lootr openers <pos:block_pos> <after:word>", 2),
             api::Command::op("lootr reset-all <pos:block_pos>", 2),
@@ -533,6 +536,32 @@ impl Hooks for Lootr {
             respond(host, "Lootr commands require operator level 2.".into());
             return Flow::Cancel;
         }
+        let viewer = if action == "view-claim" {
+            let api::CommandSource::Player { player, .. } = event.source else {
+                respond(
+                    host,
+                    "Lootr claim views require an in-game operator.".into(),
+                );
+                return Flow::Cancel;
+            };
+            if player.permission_level(host).is_none_or(|level| level < 2) {
+                respond(
+                    host,
+                    "Lootr claim views require an in-game operator.".into(),
+                );
+                return Flow::Cancel;
+            }
+            if !self.settings.lock().unwrap().allow_claim_views() {
+                respond(
+                    host,
+                    "Lootr claim views are disabled on this server.".into(),
+                );
+                return Flow::Cancel;
+            }
+            Some(*player)
+        } else {
+            None
+        };
         // Command blocks and carts may retain their feedback in world data.
         // Do not disclose owner markers through automation or functions.
         let area_command = matches!(action.as_str(), "preview-reset-area" | "reset-area-uuid");
@@ -720,6 +749,10 @@ impl Hooks for Lootr {
             respond(host, message);
             return Flow::Cancel;
         }
+        if viewer.is_some() && !level.is_loaded(host, *pos) {
+            respond(host, "The target block is not loaded.".into());
+            return Flow::Cancel;
+        }
         let Some(block) = level.block(host, *pos) else {
             respond(host, "The target block is not loaded.".into());
             return Flow::Cancel;
@@ -749,6 +782,23 @@ impl Hooks for Lootr {
         };
         let location = format!("{dimension} {} {} {}", pos[0], pos[1], pos[2]);
         match action.as_str() {
+            "view-claim" => {
+                let Some(viewer) = viewer else {
+                    return Flow::Cancel;
+                };
+                let Some(api::CommandArgumentValue::String(input)) = event.command.argument("uuid")
+                else {
+                    respond(host, "A player UUID is required.".into());
+                    return Flow::Cancel;
+                };
+                let Some(owner) = parse_player_uuid(input) else {
+                    respond(host, "Enter a valid player UUID.".into());
+                    return Flow::Cancel;
+                };
+                if let Err(reason) = self.claim_views.open(host, viewer, container, owner, &data) {
+                    respond(host, reason.into());
+                }
+            }
             "inspect-claim" => {
                 let Some(api::CommandArgumentValue::String(input)) = event.command.argument("uuid")
                 else {
@@ -1054,9 +1104,18 @@ impl Hooks for Lootr {
             }
         }
         self.appearance.flush(host, level);
+        let views_enabled = self.settings.lock().unwrap().allow_claim_views();
+        self.claim_views.tick(host, level, views_enabled);
     }
 
     fn menu_clicked(&self, host: &mut dyn ServerHost, event: &mut MenuClickedEvent) {
+        let views_enabled = self.settings.lock().unwrap().allow_claim_views();
+        if self
+            .claim_views
+            .clicked(host, event.uuid, event.window, views_enabled)
+        {
+            return;
+        }
         let session = self.menus.lock().unwrap().get(&event.uuid).copied();
         let Some(session) = session.filter(|session| session.window == event.window) else {
             return;
@@ -1127,6 +1186,7 @@ impl Hooks for Lootr {
     }
 
     fn menu_closed(&self, host: &mut dyn ServerHost, event: &mut MenuClosedEvent) {
+        self.claim_views.closed(event.uuid, event.window);
         let mut menus = self.menus.lock().unwrap();
         let closed = if menus
             .get(&event.uuid)
@@ -1147,6 +1207,7 @@ impl Hooks for Lootr {
         host: &mut dyn ServerHost,
         event: &mut api::PlayerLoggedOutEvent<'_>,
     ) {
+        self.claim_views.left(event.player);
         self.appearance.player_left(event.player);
         let closed = self.menus.lock().unwrap().remove(&event.player);
         self.pending.lock().unwrap().remove(&event.player);
@@ -1159,7 +1220,8 @@ impl Hooks for Lootr {
         }
     }
 
-    fn level_unload(&self, _: &mut dyn ServerHost, event: &mut api::LevelUnloadEvent<'_>) {
+    fn level_unload(&self, host: &mut dyn ServerHost, event: &mut api::LevelUnloadEvent<'_>) {
+        self.claim_views.level_unload(host, event.dimension);
         self.chunk_recheck.clear_dimension(event.dimension);
         self.appearance.level_unload(event.dimension);
         self.menus
@@ -1370,7 +1432,7 @@ mod command_tests {
                 commands: &mut commands,
             },
         );
-        assert_eq!(commands.len(), 17);
+        assert_eq!(commands.len(), 18);
         assert!(commands.iter().all(|command| command.level == 2));
         assert!(
             commands.iter().any(
@@ -1391,6 +1453,7 @@ mod command_tests {
         }
         for usage in [
             "lootr inspect-claim <pos:block_pos> <uuid:word>",
+            "lootr view-claim <pos:block_pos> <uuid:word>",
             "lootr openers <pos:block_pos>",
             "lootr openers <pos:block_pos> <after:word>",
             "lootr preview-reset-area <from:block_pos> <to:block_pos> <uuid:word>",
@@ -1438,6 +1501,7 @@ mod command_tests {
         ] {
             for action in [
                 "inspect-claim",
+                "view-claim",
                 "openers",
                 "preview-reset-area",
                 "reset-area-uuid",
@@ -1463,6 +1527,7 @@ mod command_tests {
                 ));
                 let denial = if matches!(source, api::CommandSource::CommandBlock { .. }) {
                     match action {
+                        "view-claim" => "Lootr claim views require an in-game operator.",
                         "preview-reset-area" | "reset-area-uuid" => {
                             "Lootr area reset requires player chat or the server console."
                         }

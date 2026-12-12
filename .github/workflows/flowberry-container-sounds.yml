@@ -1,0 +1,53 @@
+name: Verify Lootr container sounds on Flowberry Windows
+on:
+  push:
+    branches: [qa/flowberry-lootr]
+    paths:
+      - .github/workflows/flowberry-container-sounds.yml
+      - tools/stage_flowberry_container_sounds.py
+permissions:
+  contents: read
+concurrency:
+  group: lootr-flowberry-windows
+  cancel-in-progress: false
+jobs:
+  windows-native-barrel-sounds:
+    runs-on: [self-hosted, windows, flowberry-windows]
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          path: qa-transfer
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: 6b29c51f3adf7af568404b34ca5062c95b57f5ae
+          path: gameplay
+      - name: Stage checked native package and pinned two-file decoder
+        shell: cmd
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python qa-transfer/tools/stage_flowberry_container_sounds.py
+      - name: Verify the prior published native package
+        shell: cmd
+        working-directory: gameplay
+        env:
+          LOOTR_SOUND_STAGE: ${{ runner.temp }}\lootr-sound-${{ github.run_id }}-${{ github.run_attempt }}
+        run: >-
+          python -c "from pathlib import Path; import os,sys; sys.path.insert(0,'tools'); from check_windows_runtime import fetch;
+          fetch('https://github.com/allenplay7/lootr-horizon/releases/download/v0.4.4/lootr-0.4.4.hmod',
+          Path(os.environ['LOOTR_SOUND_STAGE'])/'lootr-0.4.4.hmod',
+          78020, '07fcb290928a3b1b1f6d41d9bcdf214afebf0185808c4c66518b78bfb949d0a0')"
+      - name: Replay two-player native barrel sounds on fresh and upgraded disposable saves
+        shell: cmd
+        working-directory: gameplay
+        env:
+          LOOTR_SOUND_STAGE: ${{ runner.temp }}\lootr-sound-${{ github.run_id }}-${{ github.run_attempt }}
+        run: >-
+          python tools/check_windows_gameplay.py --native --barrel-viewers
+          --candidate "%LOOTR_SOUND_STAGE%\lootr-container-sounds-fixture.hmod"
+          --baseline "%LOOTR_SOUND_STAGE%\lootr-0.4.4.hmod"
+          --sound-probe "%LOOTR_SOUND_STAGE%\capture"
+          --resources "%GITHUB_WORKSPACE%\..\lootr-fixtures\nightly-2026-12-06-11cd443-resources"
+          --output-dir "%RUNNER_TEMP%"

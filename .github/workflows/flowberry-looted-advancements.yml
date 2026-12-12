@@ -1,0 +1,61 @@
+name: Verify Lootr count advancements on Flowberry Windows
+on:
+  push:
+    branches: [qa/flowberry-lootr]
+    paths:
+      - .github/workflows/flowberry-looted-advancements.yml
+      - tools/build_flowberry_milestones.py
+permissions:
+  contents: read
+concurrency:
+  group: lootr-flowberry-windows
+  cancel-in-progress: false
+jobs:
+  windows-gameplay:
+    runs-on: [self-hosted, windows, flowberry-windows]
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          path: qa-transfer
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: b4bded1e4707283000e270d745cd81e846f59ed7
+          path: gameplay
+      - name: Check the pinned Windows build tools
+        shell: cmd
+        run: |
+          python --version
+          where cargo-horizon-mod
+          if errorlevel 1 exit /b 1
+      - name: Build checked native and Wasm candidates from PR 113
+        shell: cmd
+        run: python qa-transfer/tools/build_flowberry_milestones.py gameplay
+      - name: Re-download and verify the published v0.4.6 baseline
+        shell: cmd
+        working-directory: gameplay
+        run: >-
+          python -c "from pathlib import Path; import os,sys; sys.path.insert(0,'tools'); from check_windows_runtime import fetch;
+          fetch('https://github.com/allenplay7/lootr-horizon/releases/download/v0.4.6/lootr-0.4.6.hmod',
+          Path(os.environ['RUNNER_TEMP'])/'lootr-milestone-candidates'/'lootr-0.4.6.hmod',
+          144117, 'e4a2fe8fce1566fd81bc0a99fc3abde9fe1a03cbc8bcaa3d00a46bc27b8dc600')"
+      - name: Verify native fresh, upgrade, isolation, restart, and no duplication
+        shell: cmd
+        working-directory: gameplay
+        run: >-
+          python tools/check_windows_gameplay.py --native --looted-advancements
+          --candidate "%RUNNER_TEMP%\lootr-milestone-candidates\lootr-0.4.7-rc.1.hmod"
+          --baseline "%RUNNER_TEMP%\lootr-milestone-candidates\lootr-0.4.6.hmod"
+          --resources "%GITHUB_WORKSPACE%\..\lootr-fixtures\nightly-2026-12-06-11cd443-resources"
+          --output-dir "%RUNNER_TEMP%"
+      - name: Verify Wasm fresh, upgrade, isolation, restart, and no duplication
+        shell: cmd
+        working-directory: gameplay
+        run: >-
+          python tools/check_windows_gameplay.py --baseline-native --looted-advancements
+          --candidate "%RUNNER_TEMP%\lootr-milestone-candidates\lootr-0.4.7-rc.1-wasm.hmod"
+          --baseline "%RUNNER_TEMP%\lootr-milestone-candidates\lootr-0.4.6.hmod"
+          --resources "%GITHUB_WORKSPACE%\..\lootr-fixtures\nightly-2026-12-06-11cd443-resources"
+          --output-dir "%RUNNER_TEMP%"

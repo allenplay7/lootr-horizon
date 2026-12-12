@@ -5,10 +5,23 @@ import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
 
-from check_windows_gameplay import prepare_packages
+from check_windows_gameplay import prepare_packages, run
 
 
 class WindowsFixtureInputs(unittest.TestCase):
+    def test_invalid_java_export_is_refused_before_building_or_creating_an_instance(self):
+        with tempfile.TemporaryDirectory() as folder, patch("check_windows_gameplay.install_distribution") as install:
+            root = Path(folder)
+            resources, export, output = root / "resources", root / "generated", root / "output"
+            for path in (resources, export, output):
+                path.mkdir()
+            for name in ("horizon-prepare.json", "horizon-resources.json", "data"):
+                (resources / name).touch()
+            with self.assertRaisesRegex(RuntimeError, "must contain fixture.json"):
+                run(SimpleNamespace(resources=resources, java_migration_fixture=export, output_dir=output))
+            self.assertEqual(list(output.iterdir()), [])
+            install.assert_not_called()
+
     @staticmethod
     def wasm(path, version):
         with ZipFile(path, "w") as archive:

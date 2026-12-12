@@ -10,6 +10,7 @@ from zipfile import ZipFile
 
 import check_linux_gameplay as gameplay
 import check_linux_ambient as ambient
+import check_linux_java_migration as migration
 from check_windows_runtime import fetch
 from sdk import REV
 
@@ -60,6 +61,8 @@ def run(cfg):
     for marker in ("horizon-prepare.json", "horizon-resources.json", "data"):
         if not (cfg.resources / marker).exists():
             raise ValueError(f"Missing prepared resource {marker}")
+    java_fixture = cfg.java_migration_fixture
+    checked = migration.checked_export(java_fixture, cfg.output_dir) if java_fixture else None
     output = Path(tempfile.mkdtemp(prefix="lootr-winplay-", dir=cfg.output_dir))
     print(f"Windows disposable fixture output: {output}", flush=True)
     try:
@@ -76,6 +79,12 @@ def run(cfg):
             args.offscreen_players = gameplay.PLAYERS
             scenario = ambient.scenario
         packages = prepare_packages(cfg, args, output)
+        if checked:
+            manifest, before = checked
+            receipt = migration.replay(args, output, java_fixture, manifest, before, packages,
+                                       package_type="native" if cfg.native else "wasm", platform="windows-x64")
+            print(json.dumps(receipt), flush=True)
+            return
         scenario(args, output / "fresh")
         passed = ["fresh"]
         if cfg.baseline:
@@ -120,7 +129,14 @@ if __name__ == "__main__":
                         help="directory with the pinned Horizon sound capture inputs")
     parser.add_argument("--ambient-probe", type=Path,
                         help="use the pinned packet decoder and graphical clients to test private particles")
+    parser.add_argument("--java-migration-fixture", type=Path,
+                        help="replay a generated disposable Java upgrade export instead of a new world")
     options = parser.parse_args()
+    if options.java_migration_fixture and any((options.baseline, options.sound_probe, options.ambient_probe,
+                                               options.radius, options.claim_view, options.barrel_viewers)):
+        parser.error("replay a Java migration export separately from other optional fixtures")
+    if options.java_migration_fixture and migration.is_link(options.java_migration_fixture):
+        parser.error("fixture export must not be a symlink or junction")
     if options.ambient_probe and any((options.sound_probe, options.radius, options.claim_view, options.barrel_viewers)):
         parser.error("check ambient particles in separate disposable worlds from other optional fixtures")
     if options.barrel_viewers and options.claim_view:

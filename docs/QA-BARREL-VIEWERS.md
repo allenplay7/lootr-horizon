@@ -35,3 +35,12 @@ changes, signed seed, each owner's inventory and the ordinary diamond.
 
 This inspects replicated block state, not rendered pixels. Use a graphical
 client for the front and player-specific side comparison above.
+
+
+### Flowberry Windows dedicated server
+
+Use the [Windows fixture](QA-FLOWBERRY-WINDOWS.md) with `--native
+--barrel-viewers`, both checked archives, and the prepared resources.
+Run the claim inspection fixture separately since both spend the second
+player's stored stack. The Windows receipt reports the occupancy fixture
+independently of any graphical comparison.

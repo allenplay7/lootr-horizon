@@ -18,6 +18,8 @@ decay_loot_tables =
 decay_modids =
 # Upstream Lootr powers a comparator on a private container by default.
 power_comparators = true
+# Allows an in-game level-2 operator to view another UUID's saved loot.
+allow_claim_views = false
 # Comma-separated namespaced IDs or namespace names. Empty means no restriction.
 disable_conversion = false
 # Convert eligible pending containers after their chunk loads.
@@ -41,6 +43,7 @@ pub struct Settings {
     refresh_ticks: i64,
     decay_ticks: i64,
     power_comparators: bool,
+    allow_claim_views: bool,
     conversion_enabled: bool,
     convert_on_chunk_load: bool,
     conversion: Arc<ConversionPolicy>,
@@ -108,6 +111,7 @@ impl Default for Settings {
             refresh_ticks: 0,
             decay_ticks: 0,
             power_comparators: true,
+            allow_claim_views: false,
             conversion_enabled: true,
             convert_on_chunk_load: true,
             conversion: Arc::new(ConversionPolicy::default()),
@@ -130,6 +134,10 @@ pub enum Timer {
 }
 
 impl Settings {
+    pub(super) fn allow_claim_views(&self) -> bool {
+        self.allow_claim_views
+    }
+
     pub fn invalid_config() -> Self {
         Self {
             conversion_enabled: false,
@@ -161,6 +169,7 @@ impl Settings {
                         _ => return None,
                     };
                 }
+                "allow_claim_views" => settings.allow_claim_views = value.parse().ok()?,
                 "disable_conversion" => {
                     settings.conversion_enabled = match value {
                         "true" => false,
@@ -341,6 +350,14 @@ fn parse_list(value: &str, namespaces: bool) -> Option<HashSet<String>> {
 
 pub fn generation(data: &Compound) -> i64 {
     read_tick(data, GENERATION).unwrap_or_default()
+}
+
+pub(super) fn read_generation(data: &Compound) -> Result<i64, ()> {
+    match data.get(&GENERATION.into()) {
+        None => Ok(0),
+        Some(Tag::Long(value)) => Ok(*value),
+        _ => Err(()),
+    }
 }
 
 pub(super) fn try_reset_claims(host: &dyn Host, data: &mut Compound) -> bool {

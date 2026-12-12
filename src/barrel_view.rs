@@ -172,6 +172,25 @@ mod tests {
     }
 
     #[test]
+    fn open_front_is_shared_without_overriding_the_private_sides() {
+        let claimed: Value = from_str(include_str!(
+            "../assets/lootr/models/block/lootr_barrel_claimed_open.json"
+        ))
+        .unwrap();
+        let unclaimed: Value = from_str(include_str!(
+            "../assets/lootr/models/block/lootr_barrel_unclaimed_open.json"
+        ))
+        .unwrap();
+        assert_eq!(claimed["parent"], "lootr:block/lootr_barrel_claimed");
+        assert_eq!(unclaimed["parent"], "lootr:block/lootr_barrel_unclaimed");
+        for model in [claimed, unclaimed] {
+            let textures = model["textures"].as_object().unwrap();
+            assert_eq!(textures.len(), 1, "never override a viewer's side textures");
+            assert_eq!(textures["front"], "minecraft:block/barrel_top_open");
+        }
+    }
+
+    #[test]
     fn old_facing_only_states_default_closed_and_never_bake_private_geometry() {
         let block: Value = from_str(include_str!(
             "../data/lootr/horizon/block/lootr_barrel.json"

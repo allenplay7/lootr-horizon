@@ -142,6 +142,9 @@ public final class JavaLootrFixture implements FabricGameTest {
             case "abandoned_mineshaft" -> new String[]{"activator_rail", "detector_rail",
                 "glow_berries", "iron_pickaxe", "lapis_lazuli", "powered_rail", "rail", "torch"};
             case "desert_pyramid" -> new String[]{"dune_armor_trim_smithing_template", "sand", "spider_eye"};
+            case "jungle_temple" -> new String[]{"wild_armor_trim_smithing_template", "bamboo",
+                "gold_ingot", "iron_ingot", "bone", "rotten_flesh", "emerald", "saddle",
+                "iron_horse_armor", "golden_horse_armor", "diamond_horse_armor"};
             case "buried_treasure" -> new String[]{"cooked_cod", "cooked_salmon", "heart_of_the_sea",
                 "iron_sword", "leather_chestplate", "potion", "prismarine_crystals", "tnt"};
             case "nether_bridge" -> new String[]{"flint_and_steel", "golden_chestplate", "golden_sword",
@@ -151,7 +154,22 @@ public final class JavaLootrFixture implements FabricGameTest {
                 "crying_obsidian", "magma_cream", "iron_block", "bone_block", "chain", "cooked_porkchop"};
             case "stronghold_library" -> new String[]{"book", "paper", "map", "compass",
                 "eye_armor_trim_smithing_template"};
+            case "bastion_treasure" -> new String[]{"netherite_upgrade_smithing_template",
+                "snout_armor_trim_smithing_template", "netherite_ingot", "quartz", "diamond",
+                "ancient_debris", "netherite_scrap", "diamond_sword", "spectral_arrow",
+                "gilded_blackstone", "magma_cream"};
+            case "bastion_hoglin_stable" -> new String[]{"glowstone", "soul_sand", "crimson_nylium",
+                "crimson_fungus", "crimson_roots", "leather", "snout_armor_trim_smithing_template",
+                "netherite_upgrade_smithing_template", "golden_axe", "saddle", "golden_carrot",
+                "cooked_porkchop", "gold_nugget"};
             case "stronghold_corridor" -> new String[]{"ender_pearl", "eye_armor_trim_smithing_template"};
+            case "trial_chambers/entrance" -> new String[]{"trial_key", "stick", "wooden_axe",
+                "honeycomb", "arrow"};
+            case "trial_chambers/intersection" -> new String[]{"diamond_block", "emerald_block",
+                "diamond_axe", "diamond_pickaxe", "diamond", "cake", "cake", "cake", "cake",
+                "amethyst_shard", "iron_block"};
+            case "trial_chambers/intersection_barrel" -> new String[]{"diamond_axe", "diamond_pickaxe",
+                "diamond", "compass", "bucket", "golden_axe", "golden_pickaxe", "bamboo_planks", "baked_potato"};
             case "trial_chambers/corridor" -> new String[]{"iron_axe", "honeycomb", "stone_axe",
                 "stone_pickaxe", "ender_pearl", "bamboo_hanging_sign", "bamboo_planks",
                 "scaffolding", "torch", "tuff"};
@@ -169,6 +187,21 @@ public final class JavaLootrFixture implements FabricGameTest {
             case "underwater_ruin_small" -> new String[]{"stone_axe", "golden_helmet", "fishing_rod"};
             case "village/village_weaponsmith" -> new String[]{"apple", "iron_boots", "iron_chestplate",
                 "iron_helmet", "iron_leggings", "oak_sapling", "obsidian"};
+            case "village/village_fisher" -> new String[]{"emerald", "cod", "salmon", "water_bucket",
+                "water_bucket", "water_bucket", "barrel", "wheat_seeds", "coal"};
+            case "village/village_snowy_house" -> new String[]{"beetroot_soup", "blue_ice", "snow_block",
+                "furnace", "snowball", "potato", "bread", "beetroot_seeds", "emerald", "coal"};
+            case "village/village_shepherd" -> new String[]{"shears", "white_wool", "black_wool",
+                "gray_wool", "brown_wool", "light_gray_wool", "emerald", "wheat"};
+            case "village/village_mason" -> new String[]{"flower_pot", "clay_ball", "stone",
+                "stone_bricks", "bread", "yellow_dye", "smooth_stone", "emerald"};
+            case "village/village_butcher" -> new String[]{"emerald", "porkchop", "wheat", "beef",
+                "mutton", "coal"};
+            case "woodland_mansion" -> new String[]{"chainmail_chestplate",
+                "vex_armor_trim_smithing_template", "lead", "enchanted_golden_apple",
+                "music_disc_13", "music_disc_cat", "name_tag", "diamond_hoe", "diamond_chestplate",
+                "melon_seeds", "pumpkin_seeds", "beetroot_seeds", "gunpowder", "rotten_flesh",
+                "string", "coal"};
             default -> throw new IllegalArgumentException("unknown fixture loot table");
         };
         ((class_8934)blockEntity).method_54867(class_5321.method_29179(class_7924.field_50079,
@@ -368,6 +401,104 @@ public final class JavaLootrFixture implements FabricGameTest {
                     case "compass" -> boundCompass ? 1 : 64;
                     default -> 64;
                 };
+                if (table.equals("trial_chambers/entrance")) {
+                    count = switch (extras[i]) {
+                        case "stick" -> 5;
+                        case "honeycomb" -> 8;
+                        case "arrow" -> 10;
+                        default -> 1;
+                    };
+                }
+                if (table.equals("jungle_temple")) {
+                    count = switch (extras[i]) {
+                        case "wild_armor_trim_smithing_template", "emerald" -> 2;
+                        case "bamboo" -> 7;
+                        case "gold_ingot" -> 5;
+                        case "iron_ingot" -> 4;
+                        case "bone" -> 6;
+                        case "rotten_flesh" -> 3;
+                        default -> 1;
+                    };
+                }
+                if (table.equals("village/village_fisher")) {
+                    count = switch (extras[i]) {
+                        // The loot table's three unstackable buckets occupy three slots.
+                        case "emerald", "water_bucket" -> 1;
+                        default -> 3;
+                    };
+                }
+                if (table.equals("village/village_snowy_house")) {
+                    count = switch (extras[i]) {
+                        case "snowball", "potato" -> 7;
+                        case "beetroot_seeds" -> 5;
+                        case "bread", "emerald", "coal" -> 4;
+                        default -> 1;
+                    };
+                }
+                if (table.equals("village/village_shepherd")) {
+                    count = switch (extras[i]) {
+                        case "white_wool" -> 8;
+                        case "black_wool", "gray_wool", "brown_wool", "light_gray_wool" -> 3;
+                        case "wheat" -> 6;
+                        default -> 1;
+                    };
+                }
+                if (table.equals("village/village_mason")) {
+                    count = switch (extras[i]) {
+                        case "clay_ball" -> 3;
+                        case "bread" -> 4;
+                        default -> 1;
+                    };
+                }
+                if (table.equals("village/village_butcher")) {
+                    count = extras[i].equals("emerald") ? 1 : 3;
+                }
+                if (table.equals("bastion_treasure")) {
+                    count = switch (extras[i]) {
+                        case "quartz" -> 23;
+                        case "diamond" -> 6;
+                        case "ancient_debris" -> 2;
+                        case "spectral_arrow" -> 25;
+                        case "gilded_blackstone" -> 15;
+                        case "magma_cream" -> 8;
+                        default -> 1;
+                    };
+                }
+                if (table.equals("bastion_hoglin_stable")) {
+                    count = switch (extras[i]) {
+                        case "glowstone" -> 6;
+                        case "soul_sand", "crimson_nylium", "crimson_fungus", "crimson_roots" -> 7;
+                        case "leather" -> 3;
+                        case "golden_carrot" -> 17;
+                        case "cooked_porkchop" -> 5;
+                        case "gold_nugget" -> 8;
+                        default -> 1;
+                    };
+                }
+                if (table.equals("trial_chambers/intersection")) {
+                    count = switch (extras[i]) {
+                        case "emerald_block" -> 3;
+                        case "diamond", "iron_block" -> 2;
+                        case "amethyst_shard" -> 20;
+                        default -> 1;
+                    };
+                }
+                if (table.equals("trial_chambers/intersection_barrel")) {
+                    count = switch (extras[i]) {
+                        case "diamond" -> 3;
+                        case "bucket" -> 2;
+                        case "bamboo_planks" -> 15;
+                        case "baked_potato" -> 10;
+                        default -> 1;
+                    };
+                }
+                if (table.equals("woodland_mansion")) {
+                    count = switch (extras[i]) {
+                        case "melon_seeds", "pumpkin_seeds", "beetroot_seeds", "coal" -> 4;
+                        case "gunpowder", "rotten_flesh", "string" -> 8;
+                        default -> 1;
+                    };
+                }
                 var sample = extras[i].equals("potion")
                     ? class_1844.method_57400(item, class_1847.field_8994)
                     : new class_1799(item, count);
@@ -522,8 +653,110 @@ public final class JavaLootrFixture implements FabricGameTest {
                     class_1890.method_57530(sample, applied.method_57549().method_58449(i % 2 != 0));
                 }
                 var stackCap = (table.equals("ancient_city") && !extras[i].equals("potion") && !ancientEquipment)
+                    || (table.equals("trial_chambers/entrance") && !extras[i].equals("wooden_axe"))
+                    || (table.equals("village/village_fisher") && !extras[i].equals("water_bucket"))
                     || extras[i].equals("tipped_arrow")
                     || (boundCompass && extras[i].equals("compass")) ? 64 : count;
+                if (table.equals("village/village_snowy_house")) {
+                    stackCap = switch (extras[i]) {
+                        case "beetroot_soup" -> 1;
+                        case "snowball" -> 16;
+                        default -> 64;
+                    };
+                }
+                if (table.equals("village/village_shepherd")) {
+                    stackCap = extras[i].equals("shears") ? 1 : 64;
+                    if (extras[i].equals("shears")) {
+                        if (sample.method_7936() != 238) {
+                            throw new IllegalStateException("unexpected source shears durability");
+                        }
+                        sample.method_7974(97);
+                    }
+                }
+                if (table.equals("village/village_mason") || table.equals("village/village_butcher")) {
+                    stackCap = 64;
+                }
+                if (table.equals("jungle_temple")) {
+                    stackCap = extras[i].equals("saddle") || extras[i].endsWith("_horse_armor") ? 1 : 64;
+                }
+                if (table.equals("bastion_treasure") || table.equals("bastion_hoglin_stable")) {
+                    var sword = extras[i].equals("diamond_sword");
+                    var axe = extras[i].equals("golden_axe");
+                    stackCap = sword || axe || extras[i].equals("saddle") ? 1 : 64;
+                    if (sword || axe) {
+                        if (sample.method_7936() != (sword ? 1561 : 32)) {
+                            throw new IllegalStateException("unexpected Bastion weapon durability: " + id);
+                        }
+                        if (sword) sample.method_7974(125);
+                        var enchantment = world.method_30349().method_46762(class_7924.field_41265)
+                            .method_46747(class_5321.method_29179(class_7924.field_41265,
+                                class_2960.method_60654(sword ? "minecraft:sharpness" : "minecraft:efficiency")));
+                        var gearEnchantments = new class_9304.class_9305(class_9304.field_49385);
+                        gearEnchantments.method_57547(enchantment, 4);
+                        class_1890.method_57530(sample, gearEnchantments.method_57549());
+                    }
+                }
+                if (table.equals("trial_chambers/intersection")) {
+                    stackCap = switch (extras[i]) {
+                        case "cake", "diamond_axe", "diamond_pickaxe" -> 1;
+                        default -> 64;
+                    };
+                    if (extras[i].equals("diamond_axe") || extras[i].equals("diamond_pickaxe")) {
+                        if (sample.method_7936() != 1561) {
+                            throw new IllegalStateException("unexpected Trial Intersection durability: " + id);
+                        }
+                        sample.method_7974(extras[i].equals("diamond_axe") ? 1000 : 900);
+                    }
+                }
+                if (table.equals("trial_chambers/intersection_barrel")) {
+                    stackCap = switch (extras[i]) {
+                        case "bucket" -> 16;
+                        case "diamond", "compass", "bamboo_planks", "baked_potato" -> 64;
+                        default -> 1;
+                    };
+                    var damage = switch (extras[i]) {
+                        case "diamond_axe" -> 1000;
+                        case "diamond_pickaxe" -> 900;
+                        case "golden_axe" -> 19;
+                        case "golden_pickaxe" -> 18;
+                        default -> 0;
+                    };
+                    if (damage != 0) {
+                        var durability = extras[i].startsWith("diamond_") ? 1561 : 32;
+                        if (sample.method_7936() != durability) {
+                            throw new IllegalStateException("unexpected Trial Intersection durability: " + id);
+                        }
+                        sample.method_7974(damage);
+                    }
+                    if (extras[i].equals("diamond_axe")) {
+                        var sharpness = world.method_30349().method_46762(class_7924.field_41265)
+                            .method_46747(class_5321.method_29179(class_7924.field_41265,
+                                class_2960.method_60654("minecraft:sharpness")));
+                        var axe = new class_9304.class_9305(class_9304.field_49385);
+                        axe.method_57547(sharpness, 5);
+                        class_1890.method_57530(sample, axe.method_57549());
+                    }
+                }
+                if (table.equals("woodland_mansion")) {
+                    stackCap = switch (extras[i]) {
+                        case "chainmail_chestplate", "diamond_chestplate", "diamond_hoe",
+                            "music_disc_13", "music_disc_cat" -> 1;
+                        default -> 64;
+                    };
+                    if (extras[i].equals("chainmail_chestplate")) {
+                        if (sample.method_7936() != 240) {
+                            throw new IllegalStateException("unexpected chainmail chestplate durability");
+                        }
+                        sample.method_7974(97);
+                        var protection = world.method_30349().method_46762(class_7924.field_41265)
+                            .method_46747(class_5321.method_29179(class_7924.field_41265,
+                                class_2960.method_60654("minecraft:protection")));
+                        var chestplateEnchantments = new class_9304.class_9305(class_9304.field_49385);
+                        chestplateEnchantments.method_57547(protection, 4);
+                        class_1890.method_57530(sample, chestplateEnchantments.method_57549());
+                        armorTrim(world, sample, "copper", "vex", true);
+                    }
+                }
                 if (sample.method_7960() || sample.method_7914() != stackCap
                     || sample.method_7947() != count) {
                     throw new IllegalStateException("unexpected source item or stack cap: " + id);

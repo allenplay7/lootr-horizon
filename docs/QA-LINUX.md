@@ -24,6 +24,14 @@ integrated-LAN test still has to be reported separately.
   Wasm package of the previous version. A native-source `.hmod` is not a Wasm
   package. Both versions must run on the same pinned host.
 
+When starting from raw pinned SDK archives on Linux, put each runtime's
+shared libraries from `deps/` and the pinned Rust `libstd-*.so` next to
+that runtime's own executable. Keep the Wasm standard library there too.
+The host's compiler child clears its environment, so setting
+`LD_LIBRARY_PATH` for the parent is insufficient. An
+`env -i /absolute/path/to/bin/horizon-client --launch-api` preflight
+should succeed for both runtime roles before running the fixture.
+
 From the Lootr repository root:
 
 ```sh
@@ -42,6 +50,14 @@ choose the parent, not an existing save. Allow about 1.5 GB of temporary disk
 space for caches and world data. On success the enlarged caches are removed.
 On failure, the per-process logs and disposable worlds remain for diagnosis.
 
+For a candidate containing `/lootr force-radius`, add `--radius` to run the
+negative-coordinate and diagonal fixture as well. It refuses the command
+for a non-operator and rejects invalid or unloaded scopes before checking
+the boundary between radius one and radius two. A separate distant case
+selects only the already-resident part of a radius-two square and checks
+that the host does not load new chunks. After a full process restart it verifies the original seeds, absence of claims or dropped
+items on the queued holders, and refusal when conversion is disabled.
+
 ## What passes
 
 Each case installs the selected package and checks the server's loaded mod
@@ -54,8 +70,7 @@ neither claim refills. The signed seed, ordinary vanilla barrel and its one
 diamond must survive, with no item entities at the test site.
 
 A successful `result.json` records the host revision, input package versions
-and SHA-256 hashes, and the cases that passed. This checks local installed
-Wasm packages. For downloaded release assets, use the separate
+and SHA-256 hashes, the package mode, and the cases that passed. For downloaded release assets, use the separate
 [published asset verifier](../README.md#verify-assets-after-publication).
 This runner does not validate Windows loader behavior, authenticated LAN,
 rendering, or sound. It is not a replacement for their platform-specific
@@ -93,6 +108,7 @@ python tools/check_linux_gameplay.py \
 
 The baseline can be the downloaded [v0.4.4 release archive](https://github.com/allenplay7/lootr-horizon/releases/tag/v0.4.4)
 after verifying it against its published SHA-256. Omit it for just the
-fresh-world and restart checks. `result.json` records the exact input hashes
+fresh-world and restart checks. Add `--radius` for a candidate with the
+radius-recheck command. `result.json` records the exact input hashes
 and distinguishes native from Wasm runs. It verifies the Linux native loader,
 not the Windows Launcher, authenticated LAN, or graphical and audio behavior.

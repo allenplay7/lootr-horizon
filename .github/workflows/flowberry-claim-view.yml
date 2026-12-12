@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-          ref: fb7b090708e5162aa2160ec4d085d83c6d444016
+          ref: 3e033ab5e1c1ae02e259c95253a070a702c5cb14
           path: gameplay
       - name: Retrieve and verify the operator draft package
         shell: cmd
@@ -37,11 +37,11 @@ jobs:
           fetch('https://github.com/allenplay7/lootr-horizon/releases/download/v0.4.4/lootr-0.4.4.hmod',
           Path(os.environ['RUNNER_TEMP'])/'verified-lootr-candidate'/'lootr-0.4.4.hmod',
           78020, '07fcb290928a3b1b1f6d41d9bcdf214afebf0185808c4c66518b78bfb949d0a0')"
-      - name: Verify opt-in, revocation, inventory isolation and save upgrades
+      - name: Verify advanced gestures and save upgrades on the native client
         shell: cmd
         working-directory: gameplay
         run: >-
-          python tools/check_windows_gameplay.py --native --claim-view
+          python tools/check_windows_gameplay.py --native --claim-view --claim-gestures
           --candidate "%RUNNER_TEMP%\verified-lootr-candidate\lootr-view-fixture.hmod"
           --baseline "%RUNNER_TEMP%\verified-lootr-candidate\lootr-0.4.4.hmod"
           --resources "%GITHUB_WORKSPACE%\..\lootr-fixtures\nightly-2026-12-06-11cd443-resources"

@@ -5,6 +5,7 @@ from contextlib import ExitStack, contextmanager
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import runpy
 import shutil
@@ -30,6 +31,17 @@ TARGET = "x86_64-unknown-linux-gnu"
 def require(condition, explanation):
     if not condition:
         raise RuntimeError(explanation)
+
+
+def configure_sound_probe(args):
+    if not args.sound_probe:
+        return
+    actual = subprocess.check_output(["git", "-C", args.sound_probe, "rev-parse", "HEAD"], text=True).strip()
+    require(actual == REV, f"The sound probe needs Horizon {REV}")
+    subprocess.run(["git", "-C", args.sound_probe, "diff", "--quiet", "HEAD", "--", "tools/net_capture.py",
+                    "crates/horizon-protocol/src/ids.rs"], check=True)
+    args.start_capture = runpy.run_path(str(args.sound_probe / "tools/net_capture.py"))["start_background"]
+    args.sound_ids = load_sound_ids(args.resources)
 
 
 def digest(path):
@@ -108,12 +120,16 @@ def console(server, command):
 @contextmanager
 def launch(args, home, label, archive, *, port=None, name=None):
     client = name is not None
-    if native_builds := getattr(args, "native_builds", {}):
-        executable, deps, _ = native_builds[archive]["client" if client else "server"]
+    windows_runtime = getattr(args, "windows_runtime", None)
+    if builds := getattr(args, "native_builds", {}).get(archive):
+        executable, deps, _ = builds["client" if client else "server"]
         home.mkdir(parents=True, exist_ok=True)
     else:
-        distribution = runtime(args.runtime_dir, server=not client)
-        executable, deps = distribution / "bin/horizon-client", distribution / "deps"
+        if windows_runtime:
+            executable, deps = windows_runtime / "horizon-client.exe", windows_runtime
+        else:
+            distribution = runtime(args.runtime_dir, server=not client)
+            executable, deps = distribution / "bin/horizon-client", distribution / "deps"
         (home / "horizon-mods").mkdir(parents=True, exist_ok=True)
         shutil.copyfile(archive, home / "horizon-mods/lootr.hmod")
     (home / "horizon-mods.txt").write_text("mod.lootr:true\n")
@@ -125,14 +141,27 @@ def launch(args, home, label, archive, *, port=None, name=None):
     env = os.environ | {
         "HORIZON_HOME": str(home), "XDG_CONFIG_HOME": str(home / "xdg-config"),
         "XDG_DATA_HOME": str(home / "xdg-data"), "HORIZON_NO_AUDIO": "1",
-        "LD_LIBRARY_PATH": f"{deps}:{args.rust_lib}",
     }
+    env.pop("LOOTR_FIXTURE_GESTURE", None)
+    if windows_runtime:
+        env.update({
+            "APPDATA": str(home / "appdata"), "LOCALAPPDATA": str(home / "localappdata"),
+            "PATH": os.pathsep.join((str(deps), env["PATH"])),
+        })
+    else:
+        env["LD_LIBRARY_PATH"] = f"{deps}:{args.rust_lib}"
     command = [executable, "--resources", args.resources,
                "--control-socket", endpoint]
     if client:
-        command += ["--headless", "--game-dir", home, "--home", home,
+        if name in getattr(args, "offscreen_players", ()):
+            command += ["--offscreen", "--no-pause", "--width", "640", "--height", "480"]
+        else:
+            command += ["--headless"]
+        command += ["--game-dir", home, "--home", home,
                     "--server", f"127.0.0.1:{port}", "--name", name]
         env["HORIZON_TICK_SCRIPT"] = str(home / "input.json")
+        if getattr(args, "claim_gestures", False) and archive == args.candidate and name == PLAYERS[0]:
+            env["LOOTR_FIXTURE_GESTURE"] = str(home / "gesture.request")
     else:
         command += ["--dedicated", "--nogui"]
     path = home / f"{label}.log"
@@ -178,8 +207,10 @@ def script_step(pair, steps, ticks):
     wait(lambda: script.with_suffix(".done").read_text().strip() == receipt, f"client input in {home}")
 
 
-def open_claim(server, players, name, *, site=SITE, side_by_side=False, private=True):
+def open_claim(server, players, name, *, side_by_side=False, site=SITE, private=True):
     other = next(p for p in PLAYERS if p != name)
+    # For the occupancy check, place the second viewer on the east side so
+    # the original viewer stays within reach without blocking the click.
     x, y, z = map(int, site.split())
     px, pz = (x + 2.4, z + 0.5) if side_by_side and name == PLAYERS[1] else (x + 0.5, z + 1.6)
     console(server, f"tp {name} {px} {y} {pz} 180 40")
@@ -216,11 +247,15 @@ def withdraw(pair):
     script_step(pair, {i + 2: [f"click-slot {300 + i} shift"] for i in range(27)}, 40)
 
 
-def claim(server, name, site=SITE):
+def claim_key(name):
     identity = bytearray(hashlib.md5(f"OfflinePlayer:{name}".encode(), usedforsecurity=False).digest())
     identity[6] = identity[6] & 15 | 48
     identity[8] = identity[8] & 63 | 128
-    line = console(server, f"data get block {site} lootr_player_{identity.hex()}")
+    return f"lootr_player_{identity.hex()}"
+
+
+def claim(server, name, site=SITE):
+    line = console(server, f"data get block {site} {claim_key(name)}")
     return line.split("block data: ", 1)[1] if "block data: " in line else None
 
 
@@ -333,13 +368,269 @@ def exercise_barrel_sounds(args, root, label, server, players):
     print("Both clients received the expected barrel edges, distance silence, vanilla cues, and no stale replacement close", flush=True)
 
 
+# The center is in chunk (-1, 0). The outer chest is two chunks east.
+RADIUS_CENTER = "-1 100 0"
+RADIUS_CHESTS = (("-2 100 0", -1002), ("-18 100 -1", -1018), ("18 100 0", -123418))
+# An independently ticketed chest at the far-away radius-two square's corner.
+SPARSE_CENTER = "1056 100 1056"
+SPARSE_CHEST = ("1024 100 1024", -10241024)
+
+
+
+def block_is(server, pos, block):
+    return "Test passed" in console(server, f"execute if block {pos} {block}")
+
+
+def radius_state(server, sites):
+    for pos, seed in sites:
+        require(block_is(server, pos, "lootr:lootr_chest"), f"Unconverted radius fixture at {pos}")
+        report = console(server, f"data get block {pos} lootr_table_seed")
+        require(report.endswith(f"{seed}L"), f"Radius scan changed the saved seed at {pos}: {report}")
+        report = console(server, f"data get block {pos}")
+        require("lootr_player_" not in report, f"Radius scan created a claim at {pos}")
+        report = console(server, f"execute positioned {pos} if entity @e[type=minecraft:item,distance=..4]")
+        require("Test failed" in report, f"Radius scan left a dropped item at {pos}")
+
+
+def loaded_overworld(server):
+    return next(row["chunks"] for row in server.ask("server-status")["levels"]
+                if row["dimension"] == "minecraft:overworld")
+
+
+def exercise_sparse_radius(server):
+    pos, seed = SPARSE_CHEST
+    x, _, z = pos.split()
+    console(server, f"forceload add {x} {z}")
+    wait(lambda: "Test passed" in console(server, f"execute if loaded {pos}"),
+         "independently loaded sparse fixture")
+    result = console(server, f'setblock {pos} minecraft:chest'
+                             f'{{LootTable:"lootr_qa:chests/sample",LootTableSeed:{seed}L}}')
+    require("Changed" in result, result)
+
+    # Wait for the preceding vanilla ticket to settle before measuring the command.
+    samples = []
+    def settled():
+        samples.append(loaded_overworld(server))
+        return len(samples) >= 5 and len(set(samples[-5:])) == 1
+
+    wait(settled, "stable Overworld resident chunk count")
+    before = samples[-1]
+    result = console(server, f"lootr force-radius {SPARSE_CENTER} 2")
+    match = re.search(r"Queued (\d+) new Lootr rechecks .*\((\d+) loaded in range\)", result)
+    require(match is not None and 0 < int(match[1]) == int(match[2]) < 25,
+            f"Sparse scan did not select only already-resident chunks: {result}")
+    wait(lambda: block_is(server, pos, "lootr:lootr_chest"), "sparse corner conversion")
+    radius_state(server, (SPARSE_CHEST,))
+    require(loaded_overworld(server) == before, "Radius scan changed the resident chunk count")
+    print(f"Sparse radius converted the corner holder, queued {match[1]}/25, and loaded no chunks",
+          flush=True)
+
+
+def exercise_radius(server, players):
+    for pos, seed in RADIUS_CHESTS:
+        x, _, z = pos.split()
+        console(server, f"forceload add {x} {z}")
+        wait(lambda: "Test passed" in console(server, f"execute if loaded {pos}"), f"fixture chunk {pos}")
+        result = console(server, f'setblock {pos} minecraft:chest'
+                                 f'{{LootTable:"lootr_qa:chests/sample",LootTableSeed:{seed}L}}')
+        require("Changed" in result, result)
+    guest = players[PLAYERS[1]][0]
+    guest.ask(f"command lootr force-radius {RADIUS_CENTER} 2")
+    wait(lambda: "unknown" in json.dumps(guest.ask("messages 20")).casefold(),
+         "non-operator command refusal")
+    for invalid in (0, 3):
+        result = console(server, f"lootr force-radius {RADIUS_CENTER} {invalid}")
+        require("requires a radius of 1 or 2" in result, result)
+    result = console(server, "lootr force-radius 1000000 100 1000000 2")
+    require("No chunks in the radius are loaded" in result, result)
+    require(all(block_is(server, pos, "minecraft:chest") for pos, _ in RADIUS_CHESTS),
+            "A refused radius command converted a chest")
+    inner, outer = RADIUS_CHESTS[:2], RADIUS_CHESTS[2:]
+    result = console(server, f"lootr force-radius {RADIUS_CENTER} 1")
+    require("loaded in range" in result and "Queued" in result, result)
+    wait(lambda: all(block_is(server, pos, "lootr:lootr_chest") for pos, _ in inner),
+         "radius-one inner and diagonal conversion")
+    radius_state(server, inner)
+    require(block_is(server, outer[0][0], "minecraft:chest"), "Radius one reached the outer chest")
+    result = console(server, f"lootr force-radius {RADIUS_CENTER} 2")
+    require("loaded in range" in result and "Queued" in result, result)
+    wait(lambda: block_is(server, outer[0][0], "lootr:lootr_chest"), "radius-two outer conversion")
+    radius_state(server, RADIUS_CHESTS)
+    print("Radius one and two selected the expected loaded holders without rolling loot", flush=True)
+
+
+def client_message(client, snippet):
+    return snippet.casefold() in json.dumps(client.ask("messages 30")).casefold()
+
+
+def snapshot_command(owner):
+    identity = claim_key(owner).removeprefix("lootr_player_")
+    return f"lootr view-claim {SITE} {identity}"
+
+
+def exercise_claim_view(server, players, *, claim_gestures=False):
+    a, b = PLAYERS
+    inspector, owner = players[a][0], players[b][0]
+    original_a, original_b = claim(server, a), claim(server, b)
+    require(original_a == "{}" and original_b and LOOT in original_b,
+            "Expected distinct spent and stocked claims")
+    command = snapshot_command(b)
+    require("require an in-game operator" in console(server, command),
+            "Console was not refused")
+    owner.ask(f"command {snapshot_command(a)}")
+    wait(lambda: client_message(owner, "unknown"), "non-operator claim view refusal")
+    require(owner.ask("state")["screen"] == "playing", "Non-operator got a menu")
+    console(server, f"op {a}")
+    console(server, f"tp {a} 14.5 100 4.5")
+    inspector.ask(f"command {command}")
+    wait(lambda: client_message(inspector, "Approach the converted Lootr container"),
+         "out-of-reach operator refusal")
+    require(inspector.ask("state")["screen"] == "playing", "Distant operator got a menu")
+    open_claim(server, players, b)
+    console(server, f"tp {a} 6.4 100 .5")
+    time.sleep(0.4)
+
+    def snapshot(audit):
+        inspector.ask(f"command {command}")
+        wait(lambda: inspector.ask("state")["screen"] == "container", audit)
+        menu = inspector.ask("menu")
+        stocked = [entry for entry in menu["slots"] if 300 <= entry["slot"] < 327]
+        require(len(stocked) == 1 and stocked[0]["stack"]["item"] == LOOT
+                and stocked[0]["stack"]["count"] == 1 and menu.get("carried") is None,
+                f"Incorrect snapshot contents: {stocked}")
+        return stocked[0]["slot"]
+
+    slot = snapshot("in-reach operator reads B's saved claim")
+    for suffix in ("", " right", " shift"):
+        script_step(players[a], {2: [f"click-slot {slot}{suffix}"]}, 10)
+        menu = inspector.ask("menu")
+        require(menu.get("carried") is None and any(
+            row["slot"] == slot and row["stack"]["item"] == LOOT and row["stack"]["count"] == 1
+            for row in menu["slots"]
+        ), f"Read-only click changed the cursor or snapshot: {suffix}")
+        require(claim(server, a) == original_a and claim(server, b) == original_b,
+                "Read-only click changed a saved claim")
+        check_state(server, second_spent=False)
+
+    if claim_gestures:
+        def gesture(mode, slot):
+            request = players[a][1] / "gesture.request"
+            result = request.with_suffix(".result")
+            result.unlink(missing_ok=True)
+            pending = request.with_suffix(".pending")
+            pending.write_text(f"{mode} {slot - 300}\n", encoding="ascii")
+            pending.rename(request)
+            wait(result.is_file, f"native client submitted {mode}")
+            require(result.read_text() == "sent", f"Native client refused {mode}")
+            script_step(players[a], {}, 10)
+            menu = inspector.ask("menu")
+            require(menu.get("carried") is None and any(
+                row["slot"] == slot and row["stack"]["item"] == LOOT and row["stack"]["count"] == 1
+                for row in menu["slots"]
+            ), f"{mode} changed the cursor or snapshot")
+            require(claim(server, a) == original_a and claim(server, b) == original_b,
+                    f"{mode} changed a saved claim")
+            check_state(server, second_spent=False)
+
+        for mode in ("swap-hotbar", "swap-offhand", "throw-one", "throw-stack", "drag", "pickup-all"):
+            gesture(mode, slot)
+        inspector.ask("close")
+        console(server, f"gamemode creative {a}")
+        wait(lambda: inspector.ask("state")["gamemode"] == "creative", "inspector creative mode")
+        gesture("clone", snapshot("creative inspector reopens snapshot"))
+        console(server, f"gamemode survival {a}")
+        wait(lambda: inspector.ask("state")["gamemode"] == "survival", "inspector survival mode")
+        print("Native snapshot swap, throw, drag, pickup-all and creative clone passed", flush=True)
+
+    # A normal player movement/teleport must invalidate an already open snapshot,
+    # even with the same operation permission and unchanged saved claim.
+    console(server, f"tp {a} 14.5 100 4.5")
+    wait(lambda: inspector.ask("state")["screen"] == "playing", "leaving reach closes inspector snapshot")
+    require(owner.ask("state")["screen"] == "container", "Leaving reach closed the owner's menu")
+    require(claim(server, a) == original_a and claim(server, b) == original_b,
+            "Leaving reach changed a saved claim")
+    console(server, f"tp {a} 6.4 100 .5")
+    snapshot("returning to reach allows a new read-only snapshot")
+
+    console(server, f"deop {a}")
+    wait(lambda: inspector.ask("state")["screen"] == "playing", "revocation closes inspector snapshot")
+    require(owner.ask("state")["screen"] == "container", "Revocation closed the owner's menu")
+    inspector.ask(f"command {command}")
+    wait(lambda: client_message(inspector, "unknown"), "former operator cannot reopen snapshot")
+    require(inspector.ask("state")["screen"] == "playing", "Former operator reopened the snapshot")
+    require(claim(server, b) == original_b, "Denied reopen changed the owner's saved claim")
+    console(server, f"op {a}")
+    snapshot("re-authorized operator reopens B's saved claim")
+    withdraw(players[b])
+    wait(lambda: inspector.ask("state")["screen"] == "playing", "owner withdrawal invalidates snapshot")
+    require(owner.ask("state")["screen"] == "container", "Owner withdrawal closed their own menu")
+    owner.ask("close")
+    check_state(server, second_spent=True)
+    print("Claim snapshot opt-in, permission, reach, read-only clicks and invalidation passed", flush=True)
+
+
+def barrel_state(server, players, opened, *, site=SITE, block_id="lootr:lootr_barrel"):
+    state = f"facing=east,open={str(opened).lower()}"
+    wait(lambda: "Test passed" in console(server, f"execute if block {site} {block_id}[{state}]"),
+         f"server {block_id} at {site}: {state}")
+    for name, (client, _) in players.items():
+        def visible():
+            block = client.request(f"block {site}")
+            return block.get("block") == block_id and state in block.get("state", "")
+        wait(visible, f"{name} sees {block_id} at {site}: {state}")
+
+
+def exercise_barrel_viewers(server, players):
+    a, b = PLAYERS
+    barrel_state(server, players, False)
+    token = console(server, f"data get block {SITE} lootr_look_token")
+    require("block data:" in token, "No opaque appearance token on the migrated barrel")
+    open_claim(server, players, a)
+    barrel_state(server, players, True)
+    open_claim(server, players, b, side_by_side=True)
+    require(all(players[name][0].ask("state").get("screen") == "container" for name in PLAYERS),
+            "The two players did not have overlapping private menus")
+    players[a][0].ask("close")
+    wait(lambda: players[a][0].ask("state").get("screen") == "playing", "first viewer leaves")
+    barrel_state(server, players, True)
+    check_state(server, second_spent=False)
+
+    # Exercise ordinary storage while the second viewer still holds a private
+    # window. Neither menu may reset the other barrel's public state.
+    def ordinary_state(opened):
+        barrel_state(server, players, opened, site=VANILLA, block_id="minecraft:barrel")
+
+    ordinary_state(False)
+    open_claim(server, players, a, side_by_side=True, site=VANILLA, private=False)
+    ordinary_state(True)
+    barrel_state(server, players, True)
+    require(players[b][0].ask("state").get("screen") == "container",
+            "Opening the ordinary barrel closed the private viewer's menu")
+    players[a][0].ask("close")
+    ordinary_state(False)
+    barrel_state(server, players, True)
+    check_state(server, second_spent=False)
+
+    withdraw(players[b])
+    check_state(server, second_spent=True)
+    players[b][0].ask("disconnect")
+    barrel_state(server, {a: players[a]}, False)
+    require(console(server, f"data get block {SITE} lootr_look_token") == token,
+            "A public occupancy change replaced the holder's opaque appearance token")
+    print("Private and vanilla barrel occupancy stayed independent through first close and last disconnect", flush=True)
+
+
 @contextmanager
 def phase(args, root, port, label, archive, *, capture=False):
     with ExitStack() as stack:
         server = stack.enter_context(launch(args, root / "server", label, archive))
-        native_builds = getattr(args, "native_builds", {})
-        installed = native_builds[archive]["server"][2] if native_builds else version(archive)
-        require({"id": "lootr", "version": installed} in server.ask("server-mods")["mods"],
+        builds = getattr(args, "native_builds", {}).get(archive)
+        installed = builds["server"][2] if builds else version(archive)
+        # The control socket can briefly still be routed to the client
+        # startup dispatcher after the dedicated server logs "Done".
+        inventory = wait(lambda: (reply if "mods" in (reply := server.request("server-mods")) else None),
+                         f"{label} dedicated server mod inventory")
+        require({"id": "lootr", "version": installed} in inventory["mods"],
                 f"{archive.name} failed to load")
         players = {}
         for name in PLAYERS:
@@ -364,7 +655,7 @@ def phase(args, root, port, label, archive, *, capture=False):
         console(server, "save-all flush")
 
 
-def scenario(args, root, old=None):
+def initialize_world(root):
     server_home = root / "server"
     shutil.copytree(ROOT / "tests/fixtures/custom-loot-pack", server_home / "Fixture/datapacks/lootr_qa")
     (server_home / "eula.txt").write_text("eula=true\n")
@@ -377,6 +668,12 @@ def scenario(args, root, old=None):
         "level-name=Fixture\nlevel-seed=42\nspawn-monsters=false\nwasm.compile_timeout_secs=120\n"
     )
     (server_home / "config").mkdir()
+    return port
+
+
+def scenario(args, root, old=None):
+    port = initialize_world(root)
+    server_home = root / "server"
     config = server_home / "config/lootr-server.conf"
     if not old:
         config.write_text("convert_on_chunk_load=false\n")
@@ -390,32 +687,85 @@ def scenario(args, root, old=None):
         open_claim(server, players, b)
         players[b][0].ask("close")
         check_state(server, second_spent=False)
+        if args.claim_view and not old:
+            console(server, f"op {a}")
+            players[a][0].ask(f"command {snapshot_command(b)}")
+            wait(lambda: client_message(players[a][0], "claim views are disabled"), "default opt-out")
+            require(players[a][0].ask("state")["screen"] == "playing",
+                    "Default settings opened a private snapshot")
+            console(server, f"deop {a}")
     if old:
         # v0.4.4 treats this newer setting as invalid and disables conversion.
         config.write_text("convert_on_chunk_load=false\n")
+    if args.claim_view:
+        config.write_text("convert_on_chunk_load=false\nallow_claim_views=true\n")
     label = "upgrade" if old else "first-restart"
-    with phase(args, root, port, label, args.candidate, capture=bool(args.sound_probe)) as (server, players):
+    capture = bool(getattr(args, "sound_probe", None))
+    with phase(args, root, port, label, args.candidate, capture=capture) as (server, players):
         check_state(server, second_spent=False)
-        if args.sound_probe:
+        if capture:
             require(not any(captured_barrel_sounds(args, root, label, SITE).values()),
                     "Saved occupancy produced a sound on login")
             exercise_barrel_sounds(args, root, label, server, players)
             check_state(server, second_spent=False)
-        for name in PLAYERS:
-            open_claim(server, players, name)
-            withdraw(players[name])
-            players[name][0].ask("close")
-        check_state(server, second_spent=True)
-    with phase(args, root, port, "final-restart", args.candidate, capture=bool(args.sound_probe)) as (server, players):
-        if args.sound_probe:
+        if args.radius:
+            exercise_radius(server, players)
+            exercise_sparse_radius(server)
+            check_state(server, second_spent=False)
+        if args.claim_view:
+            exercise_claim_view(server, players, claim_gestures=getattr(args, "claim_gestures", False))
+        elif args.barrel_viewers:
+            exercise_barrel_viewers(server, players)
+        else:
+            for name in PLAYERS:
+                open_claim(server, players, name)
+                withdraw(players[name])
+                players[name][0].ask("close")
+            check_state(server, second_spent=True)
+    if args.radius:
+        config.write_text("convert_on_chunk_load=false\ndisable_conversion=true\n"
+                          + ("allow_claim_views=true\n" if args.claim_view else ""))
+    with phase(args, root, port, "final-restart", args.candidate, capture=capture) as (server, players):
+        if capture:
             require(not any(captured_barrel_sounds(args, root, "final-restart", SITE).values()),
                     "Saved occupancy produced a sound on restart")
+        if args.radius:
+            wait(lambda: "Test passed" in console(server, f"execute if loaded {SPARSE_CHEST[0]}"),
+                 "sparse corner ticket after restart")
+            radius_state(server, (*RADIUS_CHESTS, SPARSE_CHEST))
+            result = console(server, f"lootr force-radius {RADIUS_CENTER} 2")
+            require("conversion is disabled" in result, result)
+        if args.barrel_viewers:
+            barrel_state(server, players, False)
         for name in PLAYERS:
             open_claim(server, players, name)
             withdraw(players[name])
             players[name][0].ask("close")
         check_state(server, second_spent=True)
     print("PASS", "save upgrade" if old else "fresh world", "and process restart", flush=True)
+
+
+def prepare_package_inputs(args, root):
+    archives = {"candidate": args.candidate}
+    if args.baseline:
+        archives["baseline"] = args.baseline
+    args.native_builds = {}
+    inputs = {}
+    if args.native_sdk_dir:
+        from linux_native_fixture import Builder
+        builder = Builder(args.native_sdk_dir, root / "sdk")
+    for label, archive in archives.items():
+        if args.native_sdk_dir:
+            builds = builder.install(archive, root / "installed" / label,
+                                     claim_gestures=args.claim_gestures and label == "candidate")
+            args.native_builds[archive] = builds
+            release = builds["server"][2]
+        else:
+            release = version(archive)
+        inputs[label] = {"version": release, "sha256": digest(archive)}
+    if args.baseline:
+        require(inputs["baseline"]["version"] != inputs["candidate"]["version"], "Upgrade needs two distinct Lootr versions")
+    return inputs
 
 
 def main():
@@ -428,6 +778,11 @@ def main():
     parser.add_argument("--resources", type=Path, required=True, help="Prepared Minecraft 26.3 resources")
     parser.add_argument("--rust-lib", type=Path, required=True, help="Pinned Rust runtime directory from rustc --print target-libdir")
     parser.add_argument("--sound-probe", type=Path, help="Pinned Horizon checkout supplying tools/net_capture.py")
+    parser.add_argument("--radius", action="store_true", help="Also exercise the force-radius operator command")
+    parser.add_argument("--claim-view", action="store_true", help="Check the opt-in operator claim snapshot")
+    parser.add_argument("--claim-gestures", action="store_true",
+                        help="attach a native test-only client for advanced snapshot gestures")
+    parser.add_argument("--barrel-viewers", action="store_true", help="Check public barrel occupancy with two private viewers")
     parser.add_argument("--only", choices=("fresh", "upgrade"), help="Run just one case")
     parser.add_argument("--output-dir", type=Path, default=Path(tempfile.gettempdir()),
                         help="Existing parent for a new disposable fixture directory")
@@ -435,15 +790,13 @@ def main():
     for key, path in vars(args).items():
         if isinstance(path, Path):
             setattr(args, key, path.resolve(strict=True))
+    if args.barrel_viewers and args.claim_view:
+        parser.error("check barrel viewers and claim views in separate disposable worlds")
+    if args.claim_gestures and (not args.claim_view or not args.native_sdk_dir):
+        parser.error("--claim-gestures requires --claim-view and --native-sdk-dir")
     if args.only == "upgrade" and not args.baseline:
         parser.error("--only upgrade requires --baseline")
-    if args.sound_probe:
-        actual = subprocess.check_output(["git", "-C", args.sound_probe, "rev-parse", "HEAD"], text=True).strip()
-        require(actual == REV, f"The sound probe needs Horizon {REV}")
-        subprocess.run(["git", "-C", args.sound_probe, "diff", "--quiet", "HEAD", "--", "tools/net_capture.py",
-                        "crates/horizon-protocol/src/ids.rs"], check=True)
-        args.start_capture = runpy.run_path(str(args.sound_probe / "tools/net_capture.py"))["start_background"]
-        args.sound_ids = load_sound_ids(args.resources)
+    configure_sound_probe(args)
     if args.runtime_dir:
         runtime(args.runtime_dir, server=True)
         runtime(args.runtime_dir, server=False)
@@ -451,24 +804,7 @@ def main():
     require(args.output_dir.is_dir(), "Output parent must be a directory")
     root = Path(tempfile.mkdtemp(prefix="lootr-linux-", dir=args.output_dir))
     print(f"Disposable output: {root}", flush=True)
-    archives = {"candidate": args.candidate}
-    if args.baseline:
-        archives["baseline"] = args.baseline
-    args.native_builds = {}
-    inputs = {}
-    if args.native_sdk_dir:
-        from linux_native_fixture import Builder
-        builder = Builder(args.native_sdk_dir, root / "sdk")
-    for label, archive in archives.items():
-        if args.native_sdk_dir:
-            builds = builder.install(archive, root / "installed" / label)
-            args.native_builds[archive] = builds
-            release = builds["server"][2]
-        else:
-            release = version(archive)
-        inputs[label] = {"version": release, "sha256": digest(archive)}
-    if args.baseline:
-        require(inputs["baseline"]["version"] != inputs["candidate"]["version"], "Upgrade needs two distinct Lootr versions")
+    inputs = prepare_package_inputs(args, root)
     modes = [("fresh", None)]
     if args.baseline:
         modes.append(("upgrade", args.baseline))
@@ -485,7 +821,10 @@ def main():
     result = {"host": REV, "packages": inputs, "passed": [name for name, _ in modes],
               "players": 2, "authentication": "offline-loopback",
               "package_type": "native" if args.native_sdk_dir else "wasm",
-              "barrel_sound_receipts_checked": bool(args.sound_probe)}
+              "barrel_sound_receipts_checked": bool(args.sound_probe),
+              "radius_checked": args.radius,
+              "claim_view_checked": args.claim_view, "claim_gestures_checked": args.claim_gestures,
+              "barrel_viewers_checked": args.barrel_viewers}
     (root / "result.json").write_text(json.dumps(result, indent=2) + "\n")
     print(root / "result.json", flush=True)
 

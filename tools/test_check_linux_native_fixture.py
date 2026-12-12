@@ -2,7 +2,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from zipfile import ZipFile
+from zipfile import ZipFile, ZipInfo
 
 from linux_native_fixture import extract_package, native_version, render_entry, REV, sdk_index
 
@@ -42,13 +42,20 @@ class NativeFixtureTests(unittest.TestCase):
                                                    '[dependencies.horizon-mod-api]\npath="local"\n')
                     package.writestr("src/lib.rs", "fn hooks() {}")
                     if extra:
-                        package.writestr(extra, "not valid")
+                        # Force the raw member name into the ZIP. A string argument to
+                        # writestr normalizes backslashes on Windows before writing.
+                        info = ZipInfo(extra)
+                        info.filename = extra
+                        package.writestr(info, "not valid")
 
-            for path in ("../outside", "/absolute", "src\\bad", "src/../skip", "mod.wasm"):
-                make(path)
-                with self.assertRaises(ValueError):
-                    extract_package(archive, out, self.index)
-                self.assertFalse(out.exists())
+            for path in ("../outside", "/absolute", "src\\bad", "src/../skip", "src/split\x00name", "mod.wasm"):
+                with self.subTest(member=path):
+                    make(path)
+                    with ZipFile(archive) as package:
+                        self.assertEqual(package.infolist()[-1].orig_filename, path)
+                    with self.assertRaises(ValueError):
+                        extract_package(archive, out, self.index)
+                    self.assertFalse(out.exists())
             make()
             self.assertEqual(extract_package(archive, out, self.index), "0.4.5")
             self.assertEqual((out / "src/lib.rs").read_text(), "fn hooks() {}")

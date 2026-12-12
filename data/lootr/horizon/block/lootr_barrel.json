@@ -15,9 +15,13 @@
         "up",
         "down"
       ]
+    },
+    "open": {
+      "type": "boolean"
     }
   },
   "default_state": {
-    "facing": "north"
+    "facing": "north",
+    "open": "false"
   }
 }

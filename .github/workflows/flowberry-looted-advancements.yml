@@ -23,7 +23,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-          ref: a4ae8228a545f913efe37d999ba58f91e9d745cb
+          ref: c163bced842a7aeb5b440dd3142ee70c43ad8077
           path: gameplay
       - name: Install the pinned Rust toolchain without WSL
         shell: cmd

@@ -1,17 +1,17 @@
-name: Verify private ambient feedback on Flowberry Windows
+name: Verify Wasm private ambient feedback on Flowberry Windows
 on:
   push:
     branches: [qa/flowberry-lootr]
     paths:
       - .github/workflows/flowberry-ambient.yml
-      - tools/stage_flowberry_ambient.py
+      - tools/stage_flowberry_ambient_wasm.py
 permissions:
   contents: read
 concurrency:
   group: lootr-flowberry-windows
   cancel-in-progress: false
 jobs:
-  windows-native-ambient:
+  windows-wasm-ambient:
     runs-on: [self-hosted, windows, flowberry-windows]
     timeout-minutes: 28
     steps:
@@ -24,11 +24,11 @@ jobs:
           persist-credentials: false
           ref: d4320827d9a65b7e233b2a06b2d84f2e1c519874
           path: gameplay
-      - name: Stage checked native package and pinned two-file decoder
+      - name: Stage checked WebAssembly package and pinned two-file decoder
         shell: cmd
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python qa-transfer/tools/stage_flowberry_ambient.py
+        run: python qa-transfer/tools/stage_flowberry_ambient_wasm.py
       - name: Verify the prior published native package
         shell: cmd
         working-directory: gameplay
@@ -45,8 +45,8 @@ jobs:
         env:
           LOOTR_AMBIENT_STAGE: ${{ runner.temp }}\lootr-ambient-${{ github.run_id }}-${{ github.run_attempt }}
         run: >-
-          python tools/check_windows_gameplay.py --native
-          --candidate "%LOOTR_AMBIENT_STAGE%\lootr-ambient-fixture.hmod"
+          python tools/check_windows_gameplay.py --baseline-native
+          --candidate "%LOOTR_AMBIENT_STAGE%\lootr-ambient-wasm-fixture.hmod"
           --baseline "%LOOTR_AMBIENT_STAGE%\lootr-0.4.4.hmod"
           --ambient-probe "%LOOTR_AMBIENT_STAGE%\capture"
           --resources "%GITHUB_WORKSPACE%\..\lootr-fixtures\nightly-2026-12-06-11cd443-resources"

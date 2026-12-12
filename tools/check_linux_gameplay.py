@@ -26,6 +26,10 @@ SEED = -1234567890123
 LOOT = "minecraft:emerald"
 CONTROL_LOOT = "minecraft:diamond"
 TARGET = "x86_64-unknown-linux-gnu"
+CAPTURE_INPUTS = {
+    "tools/net_capture.py": "dcd5c492b7ab76afd5a4f6ac14bebfe3cfc3e8b24299927e1013b3756d64ea27",
+    "crates/horizon-protocol/src/ids.rs": "3d8d58c5de5e949aca9a0fe3bad6ade35432e6395006c738c48fe3eb3fa409d6",
+}
 
 
 def require(condition, explanation):
@@ -36,10 +40,10 @@ def require(condition, explanation):
 def configure_sound_probe(args):
     if not args.sound_probe:
         return
-    actual = subprocess.check_output(["git", "-C", args.sound_probe, "rev-parse", "HEAD"], text=True).strip()
-    require(actual == REV, f"The sound probe needs Horizon {REV}")
-    subprocess.run(["git", "-C", args.sound_probe, "diff", "--quiet", "HEAD", "--", "tools/net_capture.py",
-                    "crates/horizon-protocol/src/ids.rs"], check=True)
+    for relative, expected in CAPTURE_INPUTS.items():
+        path = args.sound_probe / relative
+        require(path.is_file() and digest(path) == expected,
+                f"The sound probe needs unchanged {relative} from Horizon {REV}")
     args.start_capture = runpy.run_path(str(args.sound_probe / "tools/net_capture.py"))["start_background"]
     args.sound_ids = load_sound_ids(args.resources)
 
@@ -777,7 +781,7 @@ def main():
     loader.add_argument("--native-sdk-dir", type=Path, help="Directory with both pinned runtime and API SDK archives. Compiles trusted native source inputs.")
     parser.add_argument("--resources", type=Path, required=True, help="Prepared Minecraft 26.3 resources")
     parser.add_argument("--rust-lib", type=Path, required=True, help="Pinned Rust runtime directory from rustc --print target-libdir")
-    parser.add_argument("--sound-probe", type=Path, help="Pinned Horizon checkout supplying tools/net_capture.py")
+    parser.add_argument("--sound-probe", type=Path, help="Directory with the pinned Horizon sound capture inputs")
     parser.add_argument("--radius", action="store_true", help="Also exercise the force-radius operator command")
     parser.add_argument("--claim-view", action="store_true", help="Check the opt-in operator claim snapshot")
     parser.add_argument("--claim-gestures", action="store_true",

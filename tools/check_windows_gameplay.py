@@ -110,7 +110,7 @@ if __name__ == "__main__":
     parser.add_argument("--barrel-viewers", action="store_true",
                         help="verify public barrel occupancy with two independent players")
     parser.add_argument("--sound-probe", type=Path,
-                        help="pinned Horizon checkout supplying tools/net_capture.py")
+                        help="directory with the pinned Horizon sound capture inputs")
     options = parser.parse_args()
     if options.barrel_viewers and options.claim_view:
         parser.error("check barrel viewers and claim views in separate disposable worlds")

@@ -76,8 +76,10 @@ a replacement for the four-family fixture above.
 ## Replay the barrel sound checks on Flowberry Windows
 
 Follow the [Windows fixture](QA-FLOWBERRY-WINDOWS.md), adding
-`--sound-probe <pinned-Horizon-source-checkout>` to either package mode.
-The fixture requires the same clean decoder and packet ID source from
-the pinned Horizon checkout as on Linux. It places the packet capture on
+`--sound-probe <pinned-Horizon-source-directory>` to either package mode.
+Use a checkout with unchanged line endings or stage `tools/net_capture.py`
+and `crates/horizon-protocol/src/ids.rs` from the pinned Horizon source,
+keeping their relative paths. Both hashes are checked before loading the
+decoder. The fixture places the packet capture on
 loopback around the disposable clients, and the result reports
 `barrel_sound_receipts_checked` separately from visual occupancy.

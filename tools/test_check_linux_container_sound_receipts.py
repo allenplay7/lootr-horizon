@@ -1,15 +1,13 @@
 import json
 from pathlib import Path
 import struct
-import subprocess
 import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from check_linux_gameplay import configure_sound_probe
+from check_linux_gameplay import CAPTURE_INPUTS, configure_sound_probe
 from container_sound_receipts import BLOCK_CATEGORY, barrel_receipts, decode_sound
-from sdk import REV
 
 
 class SoundReceiptsTests(unittest.TestCase):
@@ -34,14 +32,18 @@ class SoundReceiptsTests(unittest.TestCase):
             self.assertFalse(barrel_receipts(path, registry, (36, 804, 4)))
             self.assertEqual(barrel_receipts(path, registry, None), {("open", BLOCK_CATEGORY): 1})
 
-    def test_capture_configuration_refuses_an_unpinned_or_edited_decoder(self):
-        args = SimpleNamespace(sound_probe=Path("horizon"), resources=Path("game-resources"))
-        with patch("check_linux_gameplay.runpy.run_path") as load:
-            with patch("check_linux_gameplay.subprocess.check_output", return_value="old-pin\n"):
-                with self.assertRaisesRegex(RuntimeError, "The sound probe needs Horizon"):
-                    configure_sound_probe(args)
-            with patch("check_linux_gameplay.subprocess.check_output", return_value=REV + "\n"), \
-                    patch("check_linux_gameplay.subprocess.run", side_effect=subprocess.CalledProcessError(1, "git")):
-                with self.assertRaises(subprocess.CalledProcessError):
-                    configure_sound_probe(args)
+    def test_capture_configuration_checks_both_inputs_before_running_the_decoder(self):
+        with tempfile.TemporaryDirectory() as directory, patch("check_linux_gameplay.runpy.run_path") as load:
+            root = Path(directory)
+            args = SimpleNamespace(sound_probe=root, resources=root)
+            for relative in CAPTURE_INPUTS:
+                path = root / relative
+                path.parent.mkdir(parents=True)
+                path.write_text("edited capture input")
+            for expected in CAPTURE_INPUTS:
+                with patch("check_linux_gameplay.digest", side_effect=lambda path: (
+                    "wrong" if path == root / expected else CAPTURE_INPUTS[path.relative_to(root).as_posix()]
+                )):
+                    with self.assertRaisesRegex(RuntimeError, f"unchanged {expected}"):
+                        configure_sound_probe(args)
             load.assert_not_called()

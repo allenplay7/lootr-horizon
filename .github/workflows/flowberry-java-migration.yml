@@ -23,7 +23,6 @@ jobs:
           - {name: native, flag: --native, file: lootr-0.4.6.hmod, bytes: '144117', sha256: 'e4a2fe8fce1566fd81bc0a99fc3abde9fe1a03cbc8bcaa3d00a46bc27b8dc600'}
           - {name: wasm, flag: '', file: lootr-0.4.6-wasm.hmod, bytes: '3334386', sha256: '2f13a2178f817cb9c18112631610ae756c857a0fe911a0dd74bd2bdbb27ca04e'}
     env:
-      LOOTR_JAVA_STAGE: ${{ runner.temp }}\lootr-java-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.fixture }}-${{ matrix.package.name }}
       LOOTR_JAVA_FIXTURE: ${{ matrix.fixture }}
       LOOTR_JAVA_PACKAGE: ${{ matrix.package.file }}
       LOOTR_JAVA_PACKAGE_SIZE: ${{ matrix.package.bytes }}
@@ -38,6 +37,13 @@ jobs:
           persist-credentials: false
           ref: a29037e73dabae37cddf716c5141bf097d9e8fa1
           path: gameplay
+      - name: Select a new runner scratch directory
+        shell: pwsh
+        env:
+          LOOTR_STAGE_NAME: lootr-java-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.fixture }}-${{ matrix.package.name }}
+        run: |
+          $stage = Join-Path $env:RUNNER_TEMP $env:LOOTR_STAGE_NAME
+          "LOOTR_JAVA_STAGE=$stage" >> $env:GITHUB_ENV
       - name: Verify and stage the generated Java GameTest export
         shell: cmd
         env:

@@ -1,0 +1,29 @@
+name: Verify Lootr locked tests on Flowberry Windows
+on:
+  push:
+    branches: [qa/flowberry-lootr]
+    paths:
+      - .github/workflows/flowberry-claim-locked.yml
+      - tools/run_flowberry_claim_tests.py
+permissions:
+  contents: read
+concurrency:
+  group: lootr-flowberry-windows
+  cancel-in-progress: false
+jobs:
+  windows-locked-tests:
+    runs-on: [self-hosted, windows, flowberry-windows]
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          path: qa-transfer
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: adab232c05ff30dfefa8cdd23d315664e547340f
+          path: gameplay
+      - name: Run Rust and Python tests with the pinned Windows tools
+        shell: cmd
+        run: python qa-transfer/tools/run_flowberry_claim_tests.py gameplay

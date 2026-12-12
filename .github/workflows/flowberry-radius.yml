@@ -1,0 +1,48 @@
+name: Verify Lootr operator radius on Windows
+on:
+  push:
+    branches: [qa/flowberry-lootr]
+    paths:
+      - .github/workflows/flowberry-radius.yml
+      - tools/stage_flowberry_radius.py
+permissions:
+  contents: read
+concurrency:
+  group: lootr-flowberry-windows
+  cancel-in-progress: false
+jobs:
+  windows-native-radius:
+    runs-on: [self-hosted, windows, flowberry-windows]
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          path: qa-transfer
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: e7d0ad2ebc8f962203c4dca2aed792f232241cea
+          path: gameplay
+      - name: Retrieve and verify the operator draft package
+        shell: cmd
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python qa-transfer/tools/stage_flowberry_radius.py
+      - name: Check the exact prior published package
+        shell: cmd
+        working-directory: gameplay
+        run: >-
+          python -c "from pathlib import Path; import os,sys; sys.path.insert(0,'tools'); from check_windows_runtime import fetch;
+          fetch('https://github.com/allenplay7/lootr-horizon/releases/download/v0.4.4/lootr-0.4.4.hmod',
+          Path(os.environ['RUNNER_TEMP'])/'verified-lootr-candidate'/'lootr-0.4.4.hmod',
+          78020, '07fcb290928a3b1b1f6d41d9bcdf214afebf0185808c4c66518b78bfb949d0a0')"
+      - name: Verify bounded radius, sparse conversion and save upgrades
+        shell: cmd
+        working-directory: gameplay
+        run: >-
+          python tools/check_windows_gameplay.py --native --radius
+          --candidate "%RUNNER_TEMP%\verified-lootr-candidate\lootr-radius-fixture.hmod"
+          --baseline "%RUNNER_TEMP%\verified-lootr-candidate\lootr-0.4.4.hmod"
+          --resources "%GITHUB_WORKSPACE%\..\lootr-fixtures\nightly-2026-12-06-11cd443-resources"
+          --output-dir "%RUNNER_TEMP%"

@@ -35,7 +35,8 @@ def package(cli):
                 "src/claim_view.rs", "src/container_sounds.rs", "Cargo.lock", "LICENSE", "LICENSE-Lootr", "NOTICE.md",
                 "data/lootr/horizon/block/lootr_chest.json", "assets/lootr/lang/en_us.json",
                 *(f"data/lootr/advancement/{name}.json"
-                  for name in ("root", "1chest", "trapped_chest", "1barrel", "1shulker")),
+                  for name in ("root", "1chest", "trapped_chest", "1barrel", "1shulker",
+                               "10loot", "25loot", "50loot", "100loot")),
             ):
                 contents.getinfo(name)
             contents.extractall(unpacked)

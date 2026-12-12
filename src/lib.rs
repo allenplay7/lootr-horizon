@@ -15,6 +15,7 @@ mod area_reset;
 mod barrel_view;
 mod chunk_conversion;
 mod claim_view;
+mod container_sounds;
 #[cfg(test)]
 mod drop_table_tests;
 mod lifecycle;
@@ -56,7 +57,7 @@ fn vanilla_entity_kind(target: &str) -> Option<&'static str> {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 struct Container {
     entity: BlockEntityRef,
     level: LevelRef,
@@ -279,6 +280,7 @@ struct Lootr {
     chunk_recheck: chunk_conversion::Recheck,
     appearance: Arc<appearance::Appearance>,
     barrel_view: Arc<barrel_view::BarrelView>,
+    container_sounds: container_sounds::Sounds,
 }
 
 impl Lootr {
@@ -1113,6 +1115,24 @@ impl Hooks for Lootr {
         }
         self.barrel_view.flush(host, &self.menus, level);
         self.appearance.flush(host, level);
+        let candidates: Vec<_> = self
+            .menus
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, session)| session.redstone_live && session.container.level == level)
+            .map(|(&player, session)| (player, session.window, session.container))
+            .collect();
+        let viewed: Vec<_> = candidates
+            .into_iter()
+            .filter(|&(player, window, holder)| {
+                host.player(player).and_then(|player| player.level(host)) == Some(level)
+                    && host.menu(player, window).is_some()
+                    && host.block_entity(level, holder.pos) == Some(holder.entity)
+            })
+            .map(|(_, _, holder)| holder)
+            .collect();
+        self.container_sounds.flush(host, level, viewed);
         let views_enabled = self.settings.lock().unwrap().allow_claim_views();
         self.claim_views.tick(host, level, views_enabled);
     }
@@ -1234,6 +1254,7 @@ impl Hooks for Lootr {
         self.chunk_recheck.clear_dimension(event.dimension);
         self.appearance.level_unload(event.dimension);
         self.barrel_view.level_unload(event.dimension);
+        self.container_sounds.level_unload(event.dimension);
         self.menus
             .lock()
             .unwrap()

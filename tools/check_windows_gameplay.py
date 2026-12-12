@@ -67,7 +67,8 @@ def run(cfg):
         args = SimpleNamespace(windows_runtime=distribution, candidate=cfg.candidate,
                                resources=cfg.resources, native_builds={}, radius=cfg.radius,
                                claim_view=cfg.claim_view, claim_gestures=cfg.claim_gestures,
-                               barrel_viewers=cfg.barrel_viewers)
+                               barrel_viewers=cfg.barrel_viewers, sound_probe=cfg.sound_probe)
+        gameplay.configure_sound_probe(args)
         packages = prepare_packages(cfg, args, output)
         gameplay.scenario(args, output / "fresh")
         passed = ["fresh"]
@@ -85,7 +86,8 @@ def run(cfg):
     receipt = {"host": REV, "platform": "windows-x64", "package_type": "native" if cfg.native else "wasm",
                "players": 2, "authentication": "offline-loopback", "passed": passed, "radius_checked": cfg.radius,
                "claim_view_checked": cfg.claim_view, "claim_gestures_checked": cfg.claim_gestures,
-               "barrel_viewers_checked": cfg.barrel_viewers, "packages": packages}
+               "barrel_viewers_checked": cfg.barrel_viewers,
+               "container_sound_receipts_checked": bool(cfg.sound_probe), "packages": packages}
     (output / "result.json").write_text(json.dumps(receipt, indent=2) + "\n")
     print(json.dumps(receipt), flush=True)
 
@@ -107,6 +109,8 @@ if __name__ == "__main__":
                         help="attach a native test-only client for advanced snapshot gestures")
     parser.add_argument("--barrel-viewers", action="store_true",
                         help="verify public barrel occupancy with two independent players")
+    parser.add_argument("--sound-probe", type=Path,
+                        help="directory with the pinned Horizon sound capture inputs")
     options = parser.parse_args()
     if options.barrel_viewers and options.claim_view:
         parser.error("check barrel viewers and claim views in separate disposable worlds")

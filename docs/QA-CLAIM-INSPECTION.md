@@ -110,9 +110,11 @@ those invalidations. It uses the normal private barrel for this replay and
 checks exact claims, inventories, the signed seed and ordinary storage
 across restart. The result records the package type and input checksums.
 
-The headless driver does not generate GUI drag/swap/throw/clone/pickup-all
-inputs, run the Windows Launcher or replace the trapped-chest redstone
-fixture above.
+Without `--claim-gestures`, the headless driver only exercises regular
+left, right and shift-clicks. The optional native fixture also verifies
+swap, throw, drag, pickup-all, and creative clone using Horizon's real
+client menu API, not physical GUI controls. It does not run the graphical
+Launcher or replace the trapped-chest redstone fixture above.
 
 ## Bounded area reset
 
@@ -176,6 +178,11 @@ Run the same two-player snapshot checks with `tools/check_windows_gameplay.py
 archives and the pinned prepared resources. See the [Windows fixture
 setup](QA-FLOWBERRY-WINDOWS.md). The run verifies that a demoted inspector
 cannot reopen the snapshot and that the owner's menu remains independent.
+Add `--claim-gestures` to either native driver to compile a test-only
+input hook in the disposable installation. The archive is not modified.
+The normal game client submits each gesture and the driver checks both
+players' saved claims, inventories, the snapshot, cursor and loose items
+after every input.
 This does not exercise the graphical launcher or authenticated integrated LAN.
 
 ## Upstream reference-inventory operations

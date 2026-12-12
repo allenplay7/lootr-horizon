@@ -128,6 +128,7 @@ def launch(args, home, label, archive, *, port=None, name=None):
         "HORIZON_HOME": str(home), "XDG_CONFIG_HOME": str(home / "xdg-config"),
         "XDG_DATA_HOME": str(home / "xdg-data"), "HORIZON_NO_AUDIO": "1",
     }
+    env.pop("LOOTR_FIXTURE_GESTURE", None)
     if windows_runtime:
         env.update({
             "APPDATA": str(home / "appdata"), "LOCALAPPDATA": str(home / "localappdata"),
@@ -141,6 +142,8 @@ def launch(args, home, label, archive, *, port=None, name=None):
         command += ["--headless", "--game-dir", home, "--home", home,
                     "--server", f"127.0.0.1:{port}", "--name", name]
         env["HORIZON_TICK_SCRIPT"] = str(home / "input.json")
+        if getattr(args, "claim_gestures", False) and archive == args.candidate and name == PLAYERS[0]:
+            env["LOOTR_FIXTURE_GESTURE"] = str(home / "gesture.request")
     else:
         command += ["--dedicated", "--nogui"]
     path = home / f"{label}.log"
@@ -372,7 +375,7 @@ def snapshot_command(owner):
     return f"lootr view-claim {SITE} {identity}"
 
 
-def exercise_claim_view(server, players):
+def exercise_claim_view(server, players, *, claim_gestures=False):
     a, b = PLAYERS
     inspector, owner = players[a][0], players[b][0]
     original_a, original_b = claim(server, a), claim(server, b)
@@ -415,6 +418,36 @@ def exercise_claim_view(server, players):
         require(claim(server, a) == original_a and claim(server, b) == original_b,
                 "Read-only click changed a saved claim")
         check_state(server, second_spent=False)
+
+    if claim_gestures:
+        def gesture(mode, slot):
+            request = players[a][1] / "gesture.request"
+            result = request.with_suffix(".result")
+            result.unlink(missing_ok=True)
+            pending = request.with_suffix(".pending")
+            pending.write_text(f"{mode} {slot - 300}\n", encoding="ascii")
+            pending.rename(request)
+            wait(result.is_file, f"native client submitted {mode}")
+            require(result.read_text() == "sent", f"Native client refused {mode}")
+            script_step(players[a], {}, 10)
+            menu = inspector.ask("menu")
+            require(menu.get("carried") is None and any(
+                row["slot"] == slot and row["stack"]["item"] == LOOT and row["stack"]["count"] == 1
+                for row in menu["slots"]
+            ), f"{mode} changed the cursor or snapshot")
+            require(claim(server, a) == original_a and claim(server, b) == original_b,
+                    f"{mode} changed a saved claim")
+            check_state(server, second_spent=False)
+
+        for mode in ("swap-hotbar", "swap-offhand", "throw-one", "throw-stack", "drag", "pickup-all"):
+            gesture(mode, slot)
+        inspector.ask("close")
+        console(server, f"gamemode creative {a}")
+        wait(lambda: inspector.ask("state")["gamemode"] == "creative", "inspector creative mode")
+        gesture("clone", snapshot("creative inspector reopens snapshot"))
+        console(server, f"gamemode survival {a}")
+        wait(lambda: inspector.ask("state")["gamemode"] == "survival", "inspector survival mode")
+        print("Native snapshot swap, throw, drag, pickup-all and creative clone passed", flush=True)
 
     # A normal player movement/teleport must invalidate an already open snapshot,
     # even with the same operation permission and unchanged saved claim.
@@ -521,7 +554,7 @@ def scenario(args, root, old=None):
             exercise_sparse_radius(server)
             check_state(server, second_spent=False)
         if args.claim_view:
-            exercise_claim_view(server, players)
+            exercise_claim_view(server, players, claim_gestures=getattr(args, "claim_gestures", False))
         else:
             for name in PLAYERS:
                 open_claim(server, players, name)
@@ -557,7 +590,8 @@ def prepare_package_inputs(args, root):
         builder = Builder(args.native_sdk_dir, root / "sdk")
     for label, archive in archives.items():
         if args.native_sdk_dir:
-            builds = builder.install(archive, root / "installed" / label)
+            builds = builder.install(archive, root / "installed" / label,
+                                     claim_gestures=args.claim_gestures and label == "candidate")
             args.native_builds[archive] = builds
             release = builds["server"][2]
         else:
@@ -579,6 +613,8 @@ def main():
     parser.add_argument("--rust-lib", type=Path, required=True, help="Pinned Rust runtime directory from rustc --print target-libdir")
     parser.add_argument("--radius", action="store_true", help="Also exercise the force-radius operator command")
     parser.add_argument("--claim-view", action="store_true", help="Check the opt-in operator claim snapshot")
+    parser.add_argument("--claim-gestures", action="store_true",
+                        help="attach a native test-only client for advanced snapshot gestures")
     parser.add_argument("--only", choices=("fresh", "upgrade"), help="Run just one case")
     parser.add_argument("--output-dir", type=Path, default=Path(tempfile.gettempdir()),
                         help="Existing parent for a new disposable fixture directory")
@@ -586,6 +622,8 @@ def main():
     for key, path in vars(args).items():
         if isinstance(path, Path):
             setattr(args, key, path.resolve(strict=True))
+    if args.claim_gestures and (not args.claim_view or not args.native_sdk_dir):
+        parser.error("--claim-gestures requires --claim-view and --native-sdk-dir")
     if args.only == "upgrade" and not args.baseline:
         parser.error("--only upgrade requires --baseline")
     if args.runtime_dir:
@@ -613,7 +651,7 @@ def main():
               "players": 2, "authentication": "offline-loopback",
               "package_type": "native" if args.native_sdk_dir else "wasm",
               "radius_checked": args.radius,
-              "claim_view_checked": args.claim_view}
+              "claim_view_checked": args.claim_view, "claim_gestures_checked": args.claim_gestures}
     (root / "result.json").write_text(json.dumps(result, indent=2) + "\n")
     print(root / "result.json", flush=True)
 

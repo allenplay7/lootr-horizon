@@ -8,7 +8,7 @@ import tarfile
 from zipfile import ZipFile
 
 from check_windows_runtime import MINGW_SHA, MINGW_URL, RUST_RELEASE, RUST_STD_SHA, TARGET, fetch
-from linux_native_fixture import TEMPLATE, digest, extract_package, render_entry, sdk_index
+from linux_native_fixture import TEMPLATE, digest, extract_package, render_entry, sdk_index, stage_claim_gesture_probe
 from sdk import REV
 
 RUST_VERSION = "1.99.1"
@@ -78,12 +78,14 @@ class Builder:
                 raise ValueError(f"Missing or ambiguous Windows runtime dependency {pattern}")
             shutil.copy2(matches[0], self.deps)
 
-    def install(self, archive, output):
+    def install(self, archive, output, *, claim_gestures=False):
         package = output / "horizon-native-mods/lootr"
         version = extract_package(archive, package, self.index)
         staged = output / "staged"
         shutil.copytree(package / "src", staged)
         source = staged / "lib.rs"
+        if claim_gestures:
+            stage_claim_gesture_probe(staged)
         identity, entry = render_entry((self.api / TEMPLATE).read_text(), version, self.compiler)
         (staged / "__horizon_entry.rs").write_text(entry)
         with source.open("a") as code:

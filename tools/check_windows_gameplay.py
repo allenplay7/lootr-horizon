@@ -43,7 +43,8 @@ def prepare_packages(cfg, args, output):
     for name, archive in archives.items():
         native = cfg.native or (name == "baseline" and cfg.baseline_native)
         if native:
-            args.native_builds[archive] = builder.install(archive, output / name)
+            options = {"claim_gestures": True} if getattr(cfg, "claim_gestures", False) and name == "candidate" else {}
+            args.native_builds[archive] = builder.install(archive, output / name, **options)
             version = args.native_builds[archive]["server"][2]
         else:
             version = gameplay.version(archive)
@@ -65,7 +66,7 @@ def run(cfg):
         distribution = output if cfg.native else install_distribution(output)
         args = SimpleNamespace(windows_runtime=distribution, candidate=cfg.candidate,
                                resources=cfg.resources, native_builds={}, radius=cfg.radius,
-                               claim_view=cfg.claim_view)
+                               claim_view=cfg.claim_view, claim_gestures=cfg.claim_gestures)
         packages = prepare_packages(cfg, args, output)
         gameplay.scenario(args, output / "fresh")
         passed = ["fresh"]
@@ -82,7 +83,8 @@ def run(cfg):
             shutil.rmtree(folder)
     receipt = {"host": REV, "platform": "windows-x64", "package_type": "native" if cfg.native else "wasm",
                "players": 2, "authentication": "offline-loopback", "passed": passed, "radius_checked": cfg.radius,
-               "claim_view_checked": cfg.claim_view, "packages": packages}
+               "claim_view_checked": cfg.claim_view, "claim_gestures_checked": cfg.claim_gestures,
+               "packages": packages}
     (output / "result.json").write_text(json.dumps(receipt, indent=2) + "\n")
     print(json.dumps(receipt), flush=True)
 
@@ -100,7 +102,11 @@ if __name__ == "__main__":
                         help="also run the operator radius and sparse loaded-chunk checks")
     parser.add_argument("--claim-view", action="store_true",
                         help="also verify read-only operator claim snapshots")
+    parser.add_argument("--claim-gestures", action="store_true",
+                        help="attach a native test-only client for advanced snapshot gestures")
     options = parser.parse_args()
+    if options.claim_gestures and (not options.claim_view or not options.native):
+        parser.error("--claim-gestures requires --claim-view and --native")
     if options.baseline_native and (options.baseline is None or options.native):
         parser.error("--baseline-native requires --baseline and a Wasm candidate")
     for key, path in vars(options).items():

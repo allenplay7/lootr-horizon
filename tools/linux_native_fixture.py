@@ -77,6 +77,23 @@ def render_entry(template, version, compiler):
     return identity, template
 
 
+def stage_claim_gesture_probe(staged):
+    """Attach a client input hook to temporary compiler inputs, never to an archive."""
+    source = staged / "lib.rs"
+    anchor = "impl Hooks for Lootr {"
+    code = source.read_text(encoding="utf-8")
+    if code.count(anchor) != 1 or "fn client_tick_post(" in code:
+        raise ValueError("Cannot attach the disposable client input probe")
+    copy2(Path(__file__).with_name("claim_gesture_probe.rs"), staged)
+    hook = """
+    fn client_tick_post(&self, host: &mut dyn api::ClientHost, _: &mut api::ClientTickPostEvent) {
+        claim_gesture_probe::tick(host);
+    }
+"""
+    source.write_text(code.replace(anchor, anchor + hook) + "\nmod claim_gesture_probe;\n",
+                      encoding="utf-8")
+
+
 class Builder:
     def __init__(self, sdk_dir, workspace):
         self.index = sdk_index()
@@ -104,7 +121,7 @@ class Builder:
                 raise ValueError(f"Runtime or compiler identity mismatch for {side}")
             self.sides[side] = runtime, api
 
-    def install(self, archive, workspace):
+    def install(self, archive, workspace, *, claim_gestures=False):
         installs = {}
         for side, (runtime, api) in self.sides.items():
             output = workspace / side
@@ -115,6 +132,8 @@ class Builder:
             # Only the isolated compiler input receives the SDK entry module.
             copytree(package / "src", staged)
             source = staged / "lib.rs"
+            if claim_gestures and side == "client":
+                stage_claim_gesture_probe(staged)
             identity, entry = render_entry((api / TEMPLATE).read_text(), version, self.compiler)
             (staged / "__horizon_entry.rs").write_text(entry)
             with source.open("a") as code:

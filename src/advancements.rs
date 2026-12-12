@@ -72,9 +72,7 @@ fn score_matches(json: &str, actual: i64) -> Result<bool, ()> {
         let range = &value[..=end];
         let min = integer_field(range, "min")?;
         let max = integer_field(range, "max")?;
-        return Ok(
-            min.is_none_or(|min| actual >= min) && max.is_none_or(|max| actual <= max)
-        );
+        return Ok(min.is_none_or(|min| actual >= min) && max.is_none_or(|max| actual <= max));
     }
     let exact = integer_field(json, "score")?.ok_or(())?;
     Ok(actual == exact)

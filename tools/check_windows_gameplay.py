@@ -66,7 +66,8 @@ def run(cfg):
         distribution = output if cfg.native else install_distribution(output)
         args = SimpleNamespace(windows_runtime=distribution, candidate=cfg.candidate,
                                resources=cfg.resources, native_builds={}, radius=cfg.radius,
-                               claim_view=cfg.claim_view, claim_gestures=cfg.claim_gestures)
+                               claim_view=cfg.claim_view, claim_gestures=cfg.claim_gestures,
+                               barrel_viewers=cfg.barrel_viewers)
         packages = prepare_packages(cfg, args, output)
         gameplay.scenario(args, output / "fresh")
         passed = ["fresh"]
@@ -84,7 +85,7 @@ def run(cfg):
     receipt = {"host": REV, "platform": "windows-x64", "package_type": "native" if cfg.native else "wasm",
                "players": 2, "authentication": "offline-loopback", "passed": passed, "radius_checked": cfg.radius,
                "claim_view_checked": cfg.claim_view, "claim_gestures_checked": cfg.claim_gestures,
-               "packages": packages}
+               "barrel_viewers_checked": cfg.barrel_viewers, "packages": packages}
     (output / "result.json").write_text(json.dumps(receipt, indent=2) + "\n")
     print(json.dumps(receipt), flush=True)
 
@@ -104,7 +105,11 @@ if __name__ == "__main__":
                         help="also verify read-only operator claim snapshots")
     parser.add_argument("--claim-gestures", action="store_true",
                         help="attach a native test-only client for advanced snapshot gestures")
+    parser.add_argument("--barrel-viewers", action="store_true",
+                        help="verify public barrel occupancy with two independent players")
     options = parser.parse_args()
+    if options.barrel_viewers and options.claim_view:
+        parser.error("check barrel viewers and claim views in separate disposable worlds")
     if options.claim_gestures and (not options.claim_view or not options.native):
         parser.error("--claim-gestures requires --claim-view and --native")
     if options.baseline_native and (options.baseline is None or options.native):

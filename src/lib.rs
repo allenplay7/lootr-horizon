@@ -12,6 +12,7 @@ mod advancements;
 mod appearance;
 mod appearance_light;
 mod area_reset;
+mod barrel_view;
 mod chunk_conversion;
 mod claim_view;
 #[cfg(test)]
@@ -192,6 +193,7 @@ struct TimerPart {
     settings: Arc<Mutex<Settings>>,
     menus: MenuSessions,
     appearance: Arc<appearance::Appearance>,
+    barrel_view: Arc<barrel_view::BarrelView>,
 }
 
 #[api::horizon_part]
@@ -238,6 +240,10 @@ impl api::BlockEntityPart for TimerPart {
             && self
                 .appearance
                 .observe_tick(host, level, event.pos, &mut event.entity.nbt);
+        if !matches!(visit, Visit::Decayed) {
+            self.barrel_view
+                .observe(host, &self.menus, level, event.pos);
+        }
         // Wake comparators through Horizon's output-signal update. Merely
         // changing an analog hook's answer does not queue an evaluation.
         if power_changed
@@ -272,6 +278,7 @@ struct Lootr {
     settings: Arc<Mutex<Settings>>,
     chunk_recheck: chunk_conversion::Recheck,
     appearance: Arc<appearance::Appearance>,
+    barrel_view: Arc<barrel_view::BarrelView>,
 }
 
 impl Lootr {
@@ -454,6 +461,7 @@ impl Hooks for Lootr {
                     settings: Arc::clone(&self.settings),
                     menus: Arc::clone(&self.menus),
                     appearance: Arc::clone(&self.appearance),
+                    barrel_view: Arc::clone(&self.barrel_view),
                 },
             )
             .expect("registered Lootr timer part");
@@ -1103,6 +1111,7 @@ impl Hooks for Lootr {
                 advancements::opened(host, player, &kind);
             }
         }
+        self.barrel_view.flush(host, &self.menus, level);
         self.appearance.flush(host, level);
         let views_enabled = self.settings.lock().unwrap().allow_claim_views();
         self.claim_views.tick(host, level, views_enabled);
@@ -1224,6 +1233,7 @@ impl Hooks for Lootr {
         self.claim_views.level_unload(host, event.dimension);
         self.chunk_recheck.clear_dimension(event.dimension);
         self.appearance.level_unload(event.dimension);
+        self.barrel_view.level_unload(event.dimension);
         self.menus
             .lock()
             .unwrap()
@@ -1287,7 +1297,8 @@ fn conversion_state(
     } else {
         String::new()
     };
-    host.block_state_id(&format!("{target}[facing={facing}{waterlogged}]"))
+    let closed = if target == BARREL { ",open=false" } else { "" };
+    host.block_state_id(&format!("{target}[facing={facing}{waterlogged}{closed}]"))
 }
 
 fn convert(

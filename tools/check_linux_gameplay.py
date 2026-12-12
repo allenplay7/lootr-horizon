@@ -139,7 +139,11 @@ def launch(args, home, label, archive, *, port=None, name=None):
     command = [executable, "--resources", args.resources,
                "--control-socket", endpoint]
     if client:
-        command += ["--headless", "--game-dir", home, "--home", home,
+        if name in getattr(args, "offscreen_players", ()):
+            command += ["--offscreen", "--no-pause", "--width", "640", "--height", "480"]
+        else:
+            command += ["--headless"]
+        command += ["--game-dir", home, "--home", home,
                     "--server", f"127.0.0.1:{port}", "--name", name]
         env["HORIZON_TICK_SCRIPT"] = str(home / "input.json")
         if getattr(args, "claim_gestures", False) and archive == args.candidate and name == PLAYERS[0]:
@@ -189,26 +193,31 @@ def script_step(pair, steps, ticks):
     wait(lambda: script.with_suffix(".done").read_text().strip() == receipt, f"client input in {home}")
 
 
-def open_claim(server, players, name):
+def open_claim(server, players, name, *, side_by_side=False, site=SITE, private=True):
     other = next(p for p in PLAYERS if p != name)
-    console(server, f"tp {name} 4.5 100 1.6 180 40")
-    console(server, f"tp {other} 11.5 100 4.5")
+    # For the occupancy check, place the second viewer on the east side so
+    # the original viewer stays within reach without blocking the click.
+    x, y, z = map(int, site.split())
+    px, pz = (x + 2.4, z + 0.5) if side_by_side and name == PLAYERS[1] else (x + 0.5, z + 1.6)
+    console(server, f"tp {name} {px} {y} {pz} 180 40")
+    if not side_by_side:
+        console(server, f"tp {other} 11.5 100 4.5")
     client, _ = players[name]
 
     def arrived():
         value = client.ask("state")
         pos = (value.get("player") or {}).get("position") or (0, 0, 0)
         return (value.get("screen") == "playing" and value.get("gamemode") == "survival"
-                and abs(pos[0] - 4.5) < .4 and abs(pos[2] - 1.6) < .4)
+                and abs(pos[0] - px) < .4 and abs(pos[2] - pz) < .4)
 
     wait(arrived, f"{name} near test container")
-    wait(lambda: client.request(f"block {SITE}").get("block") in
+    wait(lambda: client.request(f"block {site}").get("block") in
          {"minecraft:barrel", "lootr:lootr_barrel"}, f"{name} received the barrel")
 
     def open_menu():
         if client.ask("state").get("screen") == "container":
             return True
-        result = client.request(f"interact {SITE}")
+        result = client.request(f"interact {site}")
         if result.get("screen") == "container":
             return True
         # Server and client may not both have processed the latest teleport yet.
@@ -216,7 +225,8 @@ def open_claim(server, players, name):
         return False
 
     wait(open_menu, f"{name} sees its private menu")
-    require(claim(server, name) is not None, f"{name} did not receive a private menu")
+    if private:
+        require(claim(server, name) is not None, f"{name} did not receive a private menu")
 
 
 def withdraw(pair):
@@ -476,6 +486,57 @@ def exercise_claim_view(server, players, *, claim_gestures=False):
     print("Claim snapshot opt-in, permission, reach, read-only clicks and invalidation passed", flush=True)
 
 
+def barrel_state(server, players, opened, *, site=SITE, block_id="lootr:lootr_barrel"):
+    state = f"facing=east,open={str(opened).lower()}"
+    wait(lambda: "Test passed" in console(server, f"execute if block {site} {block_id}[{state}]"),
+         f"server {block_id} at {site}: {state}")
+    for name, (client, _) in players.items():
+        def visible():
+            block = client.request(f"block {site}")
+            return block.get("block") == block_id and state in block.get("state", "")
+        wait(visible, f"{name} sees {block_id} at {site}: {state}")
+
+
+def exercise_barrel_viewers(server, players):
+    a, b = PLAYERS
+    barrel_state(server, players, False)
+    token = console(server, f"data get block {SITE} lootr_look_token")
+    require("block data:" in token, "No opaque appearance token on the migrated barrel")
+    open_claim(server, players, a)
+    barrel_state(server, players, True)
+    open_claim(server, players, b, side_by_side=True)
+    require(all(players[name][0].ask("state").get("screen") == "container" for name in PLAYERS),
+            "The two players did not have overlapping private menus")
+    players[a][0].ask("close")
+    wait(lambda: players[a][0].ask("state").get("screen") == "playing", "first viewer leaves")
+    barrel_state(server, players, True)
+    check_state(server, second_spent=False)
+
+    # Exercise ordinary storage while the second viewer still holds a private
+    # window. Neither menu may reset the other barrel's public state.
+    def ordinary_state(opened):
+        barrel_state(server, players, opened, site=VANILLA, block_id="minecraft:barrel")
+
+    ordinary_state(False)
+    open_claim(server, players, a, side_by_side=True, site=VANILLA, private=False)
+    ordinary_state(True)
+    barrel_state(server, players, True)
+    require(players[b][0].ask("state").get("screen") == "container",
+            "Opening the ordinary barrel closed the private viewer's menu")
+    players[a][0].ask("close")
+    ordinary_state(False)
+    barrel_state(server, players, True)
+    check_state(server, second_spent=False)
+
+    withdraw(players[b])
+    check_state(server, second_spent=True)
+    players[b][0].ask("disconnect")
+    barrel_state(server, {a: players[a]}, False)
+    require(console(server, f"data get block {SITE} lootr_look_token") == token,
+            "A public occupancy change replaced the holder's opaque appearance token")
+    print("Private and vanilla barrel occupancy stayed independent through first close and last disconnect", flush=True)
+
+
 @contextmanager
 def phase(args, root, port, label, archive):
     with ExitStack() as stack:
@@ -555,6 +616,8 @@ def scenario(args, root, old=None):
             check_state(server, second_spent=False)
         if args.claim_view:
             exercise_claim_view(server, players, claim_gestures=getattr(args, "claim_gestures", False))
+        elif args.barrel_viewers:
+            exercise_barrel_viewers(server, players)
         else:
             for name in PLAYERS:
                 open_claim(server, players, name)
@@ -571,6 +634,8 @@ def scenario(args, root, old=None):
             radius_state(server, (*RADIUS_CHESTS, SPARSE_CHEST))
             result = console(server, f"lootr force-radius {RADIUS_CENTER} 2")
             require("conversion is disabled" in result, result)
+        if args.barrel_viewers:
+            barrel_state(server, players, False)
         for name in PLAYERS:
             open_claim(server, players, name)
             withdraw(players[name])
@@ -615,6 +680,7 @@ def main():
     parser.add_argument("--claim-view", action="store_true", help="Check the opt-in operator claim snapshot")
     parser.add_argument("--claim-gestures", action="store_true",
                         help="attach a native test-only client for advanced snapshot gestures")
+    parser.add_argument("--barrel-viewers", action="store_true", help="Check public barrel occupancy with two private viewers")
     parser.add_argument("--only", choices=("fresh", "upgrade"), help="Run just one case")
     parser.add_argument("--output-dir", type=Path, default=Path(tempfile.gettempdir()),
                         help="Existing parent for a new disposable fixture directory")
@@ -622,6 +688,8 @@ def main():
     for key, path in vars(args).items():
         if isinstance(path, Path):
             setattr(args, key, path.resolve(strict=True))
+    if args.barrel_viewers and args.claim_view:
+        parser.error("check barrel viewers and claim views in separate disposable worlds")
     if args.claim_gestures and (not args.claim_view or not args.native_sdk_dir):
         parser.error("--claim-gestures requires --claim-view and --native-sdk-dir")
     if args.only == "upgrade" and not args.baseline:
@@ -651,7 +719,8 @@ def main():
               "players": 2, "authentication": "offline-loopback",
               "package_type": "native" if args.native_sdk_dir else "wasm",
               "radius_checked": args.radius,
-              "claim_view_checked": args.claim_view, "claim_gestures_checked": args.claim_gestures}
+              "claim_view_checked": args.claim_view, "claim_gestures_checked": args.claim_gestures,
+              "barrel_viewers_checked": args.barrel_viewers}
     (root / "result.json").write_text(json.dumps(result, indent=2) + "\n")
     print(root / "result.json", flush=True)
 

@@ -41,6 +41,11 @@ for mode, wasm in (("native", False), ("wasm", True)):
         shutil.copyfile(source / name, stage / name)
     replace_version(stage / "Cargo.toml")
     replace_version(stage / "horizon-mod.toml")
+    if wasm:
+        manifest = stage / "horizon-mod.toml"
+        manifest.write_text(manifest.read_text().partition("[native]")[0].rstrip() + "\n")
+        with (stage / "Cargo.toml").open("a", encoding="utf-8") as metadata:
+            metadata.write(f'\n[package.metadata.horizon]\nsdk = "{REV}"\n')
     lock = stage / "Cargo.lock"
     lock_text = lock.read_text()
     old = 'name = "lootr-horizon"\nversion = "0.4.6"'

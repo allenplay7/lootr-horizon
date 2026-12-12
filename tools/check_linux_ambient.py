@@ -91,7 +91,7 @@ def near(server, players):
                   f"{name} near the cue test barrel")
 
 
-def scenario(args, root, archive):
+def scenario(args, root, archive=None):
     a, b = game.PLAYERS
     port = game.initialize_world(root)
     config = root / "server/config/lootr-server.conf"

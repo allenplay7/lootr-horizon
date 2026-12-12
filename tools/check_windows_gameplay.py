@@ -36,19 +36,29 @@ def run(cfg):
     for marker in ("horizon-prepare.json", "horizon-resources.json", "data"):
         if not (cfg.resources / marker).exists():
             raise ValueError(f"Missing prepared resource {marker}")
-    packages = {"candidate": {"sha256": gameplay.digest(cfg.candidate),
-                               "version": gameplay.version(cfg.candidate)}}
-    if cfg.baseline:
-        packages["baseline"] = {"sha256": gameplay.digest(cfg.baseline),
-                                "version": gameplay.version(cfg.baseline)}
-        if packages["baseline"]["version"] == packages["candidate"]["version"]:
-            raise ValueError("An upgrade requires two different archive versions")
     output = Path(tempfile.mkdtemp(prefix="lootr-winplay-", dir=cfg.output_dir))
     print(f"Windows disposable fixture output: {output}", flush=True)
     try:
-        distribution = install_distribution(output)
+        # The Windows SDK uses the same entry executable for client and dedicated mode.
+        distribution = output if cfg.native else install_distribution(output)
         args = SimpleNamespace(windows_runtime=distribution, candidate=cfg.candidate,
-                               resources=cfg.resources)
+                               resources=cfg.resources, native_builds={})
+        packages = {}
+        archives = {"candidate": cfg.candidate}
+        if cfg.baseline:
+            archives["baseline"] = cfg.baseline
+        if cfg.native:
+            from windows_native_fixture import Builder
+            builder = Builder(output / "sdk")
+        for name, archive in archives.items():
+            if cfg.native:
+                args.native_builds[archive] = builder.install(archive, output / name)
+                version = args.native_builds[archive]["server"][2]
+            else:
+                version = gameplay.version(archive)
+            packages[name] = {"sha256": gameplay.digest(archive), "version": version}
+        if cfg.baseline and packages["candidate"]["version"] == packages["baseline"]["version"]:
+            raise ValueError("An upgrade requires two different archive versions")
         gameplay.scenario(args, output / "fresh")
         passed = ["fresh"]
         if cfg.baseline:
@@ -62,7 +72,7 @@ def run(cfg):
     finally:
         for folder in output.glob("*/*/.horizon-cache"):
             shutil.rmtree(folder)
-    receipt = {"host": REV, "platform": "windows-x64", "package_type": "wasm",
+    receipt = {"host": REV, "platform": "windows-x64", "package_type": "native" if cfg.native else "wasm",
                "players": 2, "authentication": "offline-loopback", "passed": passed,
                "packages": packages}
     (output / "result.json").write_text(json.dumps(receipt, indent=2) + "\n")
@@ -75,8 +85,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ("candidate", "baseline", "resources", "output-dir"):
         parser.add_argument("--" + key, type=Path, required=key != "baseline")
+    parser.add_argument("--native", action="store_true")
     options = parser.parse_args()
     for key, path in vars(options).items():
-        if path is not None:
+        if isinstance(path, Path):
             setattr(options, key, path.resolve(strict=True))
     run(options)

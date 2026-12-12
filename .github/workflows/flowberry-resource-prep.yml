@@ -1,0 +1,23 @@
+name: Stage a private Flowberry fixture
+on:
+  push:
+    branches: [qa/flowberry-lootr]
+    paths:
+      - .github/workflows/flowberry-resource-prep.yml
+      - tools/prepare_flowberry_resources.py
+permissions:
+  contents: read
+concurrency:
+  group: lootr-flowberry-windows
+  cancel-in-progress: false
+jobs:
+  prepare:
+    runs-on: [self-hosted, windows, flowberry-windows]
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Prepare game data locally without reading any saves
+        shell: cmd
+        run: python tools/prepare_flowberry_resources.py

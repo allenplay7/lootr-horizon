@@ -36,11 +36,39 @@ changes, signed seed, each owner's inventory and the ordinary diamond.
 This inspects replicated block state, not rendered pixels. Use a graphical
 client for the front and player-specific side comparison above.
 
-
 ### Flowberry Windows dedicated server
 
-Use the [Windows fixture](QA-FLOWBERRY-WINDOWS.md) with `--native
---barrel-viewers`, both checked archives, and the prepared resources.
+Use the [Windows fixture](QA-FLOWBERRY-WINDOWS.md) with `--barrel-viewers`,
+both checked archives, and the prepared resources. Add `--native` for a
+native source archive and omit it for a Wasm candidate.
 Run the claim inspection fixture separately since both spend the second
 player's stored stack. The Windows receipt reports the occupancy fixture
 independently of any graphical comparison.
+
+For the artwork check, use the same prepared resources and a checked
+native package on a Windows runner with a working offscreen renderer.
+
+```powershell
+python tools/check_windows_barrel_render.py --candidate $candidate --resources $resources --output $newOutputDirectory
+```
+
+Two offscreen clients capture their own front and side views in the closed
+and open states. A third loopback client holds the barrel open so the two
+observers can compare the same state without claiming it during capture.
+The output directory contains eight PNGs and a receipt with the host pin,
+candidate checksum and frame checksums. These are offline loopback clients,
+not authenticated integrated LAN players.
+
+### Verified on Flowberry, 12 December 2026
+
+- The [native run](https://github.com/allenplay7/lootr-horizon/actions/runs/48922490706)
+  and [Wasm run](https://github.com/allenplay7/lootr-horizon/actions/runs/48923076644)
+  passed full dedicated-server gameplay in fresh worlds and worlds upgraded
+  from published native v0.4.4, including last-viewer disconnect, restart,
+  isolated claims, ordinary barrel behavior, and no additional payout.
+- In the [native Windows capture](https://github.com/allenplay7/lootr-horizon/actions/runs/48923354489),
+  the center 60×60 pixel crops matched exactly on the open front for both
+  viewers. Each viewer's own side was unchanged between open and closed.
+  The two players' side views differed in about 6% of cropped pixels by
+  more than 10 RGB levels in at least one channel in both states.
+  [Captured frames and checksums](https://github.com/allenplay7/lootr-horizon/actions/runs/48923354489/artifacts/16594384818)

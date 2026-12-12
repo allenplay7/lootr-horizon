@@ -1,0 +1,35 @@
+name: Verify Windows Lootr release gameplay
+on:
+  push:
+    branches: [qa/flowberry-lootr]
+    paths:
+      - .github/workflows/flowberry-release-gameplay.yml
+      - tools/check_windows_gameplay.py
+      - tools/check_linux_gameplay.py
+      - tools/stage_flowberry_candidate.py
+permissions:
+  contents: read
+concurrency:
+  group: lootr-flowberry-windows
+  cancel-in-progress: false
+jobs:
+  windows-wasm:
+    runs-on: [self-hosted, windows, flowberry-windows]
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Retrieve and verify the exact Linux-tested fixture bytes
+        shell: cmd
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python tools/stage_flowberry_candidate.py
+      - name: Run the Windows WebAssembly fixture with two loopback players
+        shell: cmd
+        run: >-
+          python tools/check_windows_gameplay.py
+          --candidate "%RUNNER_TEMP%\verified-lootr-candidate\lootr-0.4.5-wasm.hmod"
+          --baseline "%RUNNER_TEMP%\verified-lootr-candidate\lootr-0.4.4-fixture-wasm.hmod"
+          --resources "%GITHUB_WORKSPACE%\..\lootr-fixtures\nightly-2026-12-06-11cd443-resources"
+          --output-dir "%RUNNER_TEMP%"

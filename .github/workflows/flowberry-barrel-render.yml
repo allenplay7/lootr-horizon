@@ -21,7 +21,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-          ref: 9a00c352d434533498f12862e5012be487ead5c5
+          ref: 385cb163d129fce5a4d476bb2c3711f77c7514ae
           path: gameplay
       - name: Retrieve and verify the operator draft package
         shell: cmd

@@ -139,7 +139,11 @@ def launch(args, home, label, archive, *, port=None, name=None):
     command = [executable, "--resources", args.resources,
                "--control-socket", endpoint]
     if client:
-        command += ["--headless", "--game-dir", home, "--home", home,
+        if name in getattr(args, "offscreen_players", ()):
+            command += ["--offscreen", "--no-pause", "--width", "640", "--height", "480"]
+        else:
+            command += ["--headless"]
+        command += ["--game-dir", home, "--home", home,
                     "--server", f"127.0.0.1:{port}", "--name", name]
         env["HORIZON_TICK_SCRIPT"] = str(home / "input.json")
         if getattr(args, "claim_gestures", False) and archive == args.candidate and name == PLAYERS[0]:

@@ -223,7 +223,7 @@ mod tests {
         assert!(!record_matches(&data, 0xab, 0, &empty));
     }
     #[test]
-    fn same_slot_shape_does_not_hide_a_changed_item_or_count() {
+    fn same_slot_shape_does_not_hide_changes_to_item_count_or_components() {
         let owner = 0xab;
         let mut saved = Compound::new();
         let mut stack = Compound::new();
@@ -235,9 +235,15 @@ mod tests {
         data.insert(key.into(), Tag::Compound(saved.clone()));
         assert!(record_matches(&data, owner, 0, &saved));
 
+        let mut components = Compound::new();
+        components.insert(
+            "minecraft:custom_name".into(),
+            Tag::String("Changed while viewed".into()),
+        );
         for (field, replacement) in [
             ("id", Tag::String("minecraft:diamond".into())),
             ("count", Tag::Int(2)),
+            ("components", Tag::Compound(components)),
         ] {
             let mut changed_stack = stack.clone();
             changed_stack.insert(field.into(), replacement);

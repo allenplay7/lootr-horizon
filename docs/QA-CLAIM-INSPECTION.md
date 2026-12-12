@@ -169,6 +169,15 @@ independent profiles. Use operator level 2 for the application commands.
    profile cannot get another emerald and the ordinary diamond stays in
    normal shared storage. Check that neither phase spawned loose items.
 
+## Windows dedicated fixture
+
+Run the same two-player snapshot checks with `tools/check_windows_gameplay.py
+--native --claim-view` on Flowberry, with checked candidate and v0.4.4
+archives and the pinned prepared resources. See the [Windows fixture
+setup](QA-FLOWBERRY-WINDOWS.md). The run verifies that a demoted inspector
+cannot reopen the snapshot and that the owner's menu remains independent.
+This does not exercise the graphical launcher or authenticated integrated LAN.
+
 ## Upstream reference-inventory operations
 
 On the pinned Java revision, `custom-chest` takes the existing stock

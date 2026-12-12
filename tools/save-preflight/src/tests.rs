@@ -88,6 +88,43 @@ fn item(slot: i8) -> Tag {
     ])
 }
 
+const BOTTLE: &str = "minecraft:ominous_bottle";
+const AMPLIFIER: &str = "minecraft:ominous_bottle_amplifier";
+
+fn ominous_bottle(amplifier: Tag, count: i32) -> Tag {
+    Tag::compound([
+        ("id", text(BOTTLE)),
+        ("count", Tag::Int(count)),
+        ("components", Tag::compound([(AMPLIFIER, amplifier)])),
+    ])
+}
+
+#[test]
+fn ominous_bottles_preserve_all_vanilla_levels_and_refuse_lossy_patches() {
+    for amplifier in 0..=4 {
+        for count in [1, 3, 64] {
+            let bottle = ominous_bottle(Tag::Int(amplifier), count);
+            assert_eq!(stage::portable_stack(&bottle), Ok(bottle));
+        }
+    }
+    for invalid in [Tag::Int(-1), Tag::Int(5), Tag::Byte(3), text("3")] {
+        assert!(stage::portable_stack(&ominous_bottle(invalid, 1)).is_err());
+    }
+    assert!(stage::portable_stack(&ominous_bottle(Tag::Int(3), 65)).is_err());
+    let unknown = Tag::compound([
+        ("id", text(BOTTLE)),
+        ("count", Tag::Int(1)),
+        (
+            "components",
+            Tag::compound([
+                (AMPLIFIER, Tag::Int(3)),
+                ("minecraft:custom_data", Tag::Int(0)),
+            ]),
+        ),
+    ]);
+    assert!(stage::portable_stack(&unknown).is_err());
+}
+
 fn claim_file(inventories: Vec<Tag>) -> Tag {
     Tag::compound([
         ("DataVersion", Tag::Int(VERSION)),
@@ -2229,10 +2266,22 @@ fn pinned_offline_datafix_then_lootr_overlay() {
     let executable =
         std::env::var_os("LOOTR_FIXTURE_DATAFIXER").expect("set LOOTR_FIXTURE_DATAFIXER");
     let holder = block("lootr:lootr_chest", ID, SEED);
+    let expected_bottles = ominous_bottle(Tag::Int(3), 3);
+    let Tag::Compound(mut java_bottles) = expected_bottles.clone() else {
+        unreachable!()
+    };
+    java_bottles.insert("Slot".into(), Tag::Byte(13));
     let source = staging_world(
         vec![
             inventory(11, None),
-            inventory(22, Some(vec![item(7), treasure_map(17, 192.0, -64.0)])),
+            inventory(
+                22,
+                Some(vec![
+                    item(7),
+                    treasure_map(17, 192.0, -64.0),
+                    Tag::Compound(java_bottles),
+                ]),
+            ),
         ],
         holder.clone(),
     );
@@ -2331,6 +2380,14 @@ fn pinned_offline_datafix_then_lootr_overlay() {
     assert_eq!(
         saved_map(&upgraded.0, Path::new("data/minecraft/maps/17.dat")),
         map_data(VERSION, 31).get("data").unwrap().clone()
+    );
+    assert_eq!(two.get("13"), Some(&expected_bottles));
+    let migrated_bottles = two.get("13").unwrap();
+    println!(
+        "LOOTR_FIXTURE_OMINOUS={},{},{}",
+        string(migrated_bottles, "id").unwrap(),
+        int(migrated_bottles, "count").unwrap(),
+        int(migrated_bottles.get("components").unwrap(), AMPLIFIER).unwrap()
     );
     let stack = two.get("7").unwrap();
     assert_eq!(string(stack, "id").unwrap(), "minecraft:diamond_pickaxe");
@@ -2714,6 +2771,144 @@ const STRONGHOLD_CORRIDOR_SAMPLE: &[(&str, i32)] = &[
     ("minecraft:ender_pearl", 16),
     ("minecraft:eye_armor_trim_smithing_template", 64),
 ];
+const TRIAL_ENTRANCE_SAMPLE: &[(&str, i32)] = &[
+    ("minecraft:trial_key", 1),
+    ("minecraft:stick", 5),
+    ("minecraft:wooden_axe", 1),
+    ("minecraft:honeycomb", 8),
+    ("minecraft:arrow", 10),
+];
+
+const TRIAL_INTERSECTION_CHEST_SAMPLE: &[(&str, i32)] = &[
+    ("minecraft:diamond_block", 1),
+    ("minecraft:emerald_block", 3),
+    ("minecraft:diamond_axe", 1),
+    ("minecraft:diamond_pickaxe", 1),
+    ("minecraft:diamond", 2),
+    ("minecraft:cake", 1),
+    ("minecraft:cake", 1),
+    ("minecraft:cake", 1),
+    ("minecraft:cake", 1),
+    ("minecraft:amethyst_shard", 20),
+    ("minecraft:iron_block", 2),
+];
+
+#[test]
+fn trial_intersection_chest_preserves_plain_stack_limits_and_refuses_edited_cake() {
+    for &(id, count) in TRIAL_INTERSECTION_CHEST_SAMPLE {
+        let plain = plain_stack(id, count);
+        assert_eq!(stage::portable_stack(&plain), Ok(plain));
+    }
+    for (id, count) in [
+        ("minecraft:cake", 2),
+        ("minecraft:diamond_block", 65),
+        ("minecraft:emerald_block", 65),
+    ] {
+        assert!(stage::portable_stack(&plain_stack(id, count)).is_err());
+    }
+    let partial_cake = Tag::compound([
+        ("id", text("minecraft:cake")),
+        ("count", Tag::Int(1)),
+        (
+            "components",
+            Tag::compound([(
+                "minecraft:block_state",
+                Tag::compound([("bites", text("3"))]),
+            )]),
+        ),
+    ]);
+    assert!(stage::portable_stack(&partial_cake).is_err());
+}
+
+const TRIAL_INTERSECTION_BARREL_SAMPLE: &[(&str, i32)] = &[
+    ("minecraft:diamond_axe", 1),
+    ("minecraft:diamond_pickaxe", 1),
+    ("minecraft:diamond", 3),
+    ("minecraft:compass", 1),
+    ("minecraft:bucket", 2),
+    ("minecraft:golden_axe", 1),
+    ("minecraft:golden_pickaxe", 1),
+    ("minecraft:bamboo_planks", 15),
+    ("minecraft:baked_potato", 10),
+];
+
+fn worn_tool(mut item: Tag, damage: i32) -> Tag {
+    let Tag::Compound(stack) = &mut item else {
+        unreachable!();
+    };
+    let Tag::Compound(patch) = stack
+        .entry("components".into())
+        .or_insert_with(|| Tag::Compound(Compound::new()))
+    else {
+        unreachable!();
+    };
+    patch.insert("minecraft:damage".into(), Tag::Int(damage));
+    item
+}
+
+fn trial_intersection_axe_pair(damage: i32, hidden: bool) -> (Tag, Tag) {
+    let id = "minecraft:diamond_axe";
+    let sharpness = "minecraft:sharpness";
+    (
+        worn_tool(
+            java_applied_enchant_stack(id, &[(sharpness, 5)], hidden),
+            damage,
+        ),
+        worn_tool(
+            horizon_single_enchant_stack(id, sharpness, 5, hidden),
+            damage,
+        ),
+    )
+}
+
+#[test]
+fn trial_intersection_axe_keeps_wear_and_legal_enchantments_only() {
+    for (damage, hidden) in [(1000, false), (1560, true)] {
+        let (input, expected) = trial_intersection_axe_pair(damage, hidden);
+        assert_eq!(stage::portable_stack(&input), Ok(expected));
+    }
+    for damage in [-1, 1561] {
+        assert!(stage::portable_stack(&trial_intersection_axe_pair(damage, false).0).is_err());
+    }
+    let id = "minecraft:diamond_axe";
+    assert!(stage::portable_stack(&plain_stack(id, 2)).is_err());
+    for levels in [
+        &[("minecraft:sharpness", 6)][..],
+        &[("minecraft:looting", 1)],
+        &[("minecraft:sharpness", 1), ("minecraft:smite", 1)],
+        &[("minecraft:silk_touch", 1), ("minecraft:fortune", 1)],
+    ] {
+        assert!(
+            stage::portable_stack(&worn_tool(
+                java_applied_enchant_stack(id, levels, false),
+                1000
+            ))
+            .is_err()
+        );
+    }
+}
+
+#[test]
+fn trial_entrance_accepts_plain_loot_and_refuses_unverified_components() {
+    for &(id, count) in TRIAL_ENTRANCE_SAMPLE {
+        let plain = plain_stack(id, count);
+        assert_eq!(stage::portable_stack(&plain), Ok(plain));
+    }
+    assert!(stage::portable_stack(&plain_stack("minecraft:wooden_axe", 2)).is_err());
+    assert!(stage::portable_stack(&plain_stack("minecraft:trial_key", 65)).is_err());
+    for id in ["minecraft:wooden_axe", "minecraft:trial_key"] {
+        let item = Tag::compound([
+            ("id", text(id)),
+            ("count", Tag::Int(1)),
+            (
+                "components",
+                Tag::compound([("minecraft:damage", Tag::Int(8))]),
+            ),
+        ]);
+        assert!(stage::portable_stack(&item).is_err());
+    }
+}
+
 const TRIAL_CORRIDOR_SAMPLE: &[(&str, i32)] = &[
     ("minecraft:iron_axe", 1),
     ("minecraft:honeycomb", 64),
@@ -2883,6 +3078,110 @@ fn ruined_portal_gear_refuses_cross_item_enchants_conflicts_and_custom_trims() {
         ]),
     );
     assert!(stage::portable_stack(&trimmed).is_err());
+}
+
+const BASTION_TREASURE_SAMPLE: &[(&str, i32)] = &[
+    ("minecraft:netherite_upgrade_smithing_template", 1),
+    ("minecraft:snout_armor_trim_smithing_template", 1),
+    ("minecraft:netherite_ingot", 1),
+    ("minecraft:quartz", 23),
+    ("minecraft:diamond", 6),
+    ("minecraft:ancient_debris", 2),
+    ("minecraft:netherite_scrap", 1),
+    ("minecraft:diamond_sword", 1),
+    ("minecraft:spectral_arrow", 25),
+    ("minecraft:gilded_blackstone", 15),
+    ("minecraft:magma_cream", 8),
+];
+
+const BASTION_STABLE_SAMPLE: &[(&str, i32)] = &[
+    ("minecraft:glowstone", 6),
+    ("minecraft:soul_sand", 7),
+    ("minecraft:crimson_nylium", 7),
+    ("minecraft:crimson_fungus", 7),
+    ("minecraft:crimson_roots", 7),
+    ("minecraft:leather", 3),
+    ("minecraft:snout_armor_trim_smithing_template", 1),
+    ("minecraft:netherite_upgrade_smithing_template", 1),
+    ("minecraft:golden_axe", 1),
+    ("minecraft:saddle", 1),
+    ("minecraft:golden_carrot", 17),
+    ("minecraft:cooked_porkchop", 5),
+    ("minecraft:gold_nugget", 8),
+];
+
+const JUNGLE_TEMPLE_SAMPLE: &[(&str, i32)] = &[
+    ("minecraft:wild_armor_trim_smithing_template", 2),
+    ("minecraft:bamboo", 7),
+    ("minecraft:gold_ingot", 5),
+    ("minecraft:iron_ingot", 4),
+    ("minecraft:bone", 6),
+    ("minecraft:rotten_flesh", 3),
+    ("minecraft:emerald", 2),
+    ("minecraft:saddle", 1),
+    ("minecraft:iron_horse_armor", 1),
+    ("minecraft:golden_horse_armor", 1),
+    ("minecraft:diamond_horse_armor", 1),
+];
+
+#[test]
+fn jungle_temple_keeps_plain_wild_templates_and_rejects_oversized_or_newer_gear() {
+    for &(id, count) in JUNGLE_TEMPLE_SAMPLE {
+        let plain = plain_stack(id, count);
+        assert_eq!(stage::portable_stack(&plain), Ok(plain));
+    }
+    let id = "minecraft:wild_armor_trim_smithing_template";
+    assert!(stage::portable_stack(&plain_stack(id, 65)).is_err());
+    let edited = Tag::compound([
+        ("id", text(id)),
+        ("count", Tag::Int(2)),
+        (
+            "components",
+            Tag::compound([("minecraft:custom_data", Tag::Compound(Compound::new()))]),
+        ),
+    ]);
+    assert!(stage::portable_stack(&edited).is_err());
+    for &(id, _) in &JUNGLE_TEMPLE_SAMPLE[7..] {
+        assert!(stage::portable_stack(&plain_stack(id, 2)).is_err());
+    }
+    assert!(stage::portable_stack(&plain_stack("minecraft:copper_horse_armor", 1)).is_err());
+}
+
+#[test]
+fn bastion_treasure_and_stable_keep_plain_templates_and_materials_without_patches() {
+    for &(id, count) in BASTION_TREASURE_SAMPLE.iter().chain(BASTION_STABLE_SAMPLE) {
+        let plain = plain_stack(id, count);
+        assert_eq!(stage::portable_stack(&plain), Ok(plain));
+        assert!(stage::portable_stack(&plain_stack(id, 65)).is_err());
+    }
+    let source = worn_tool(
+        java_applied_enchant_stack(
+            "minecraft:diamond_sword",
+            &[("minecraft:sharpness", 4)],
+            false,
+        ),
+        125,
+    );
+    let expected = worn_tool(
+        horizon_single_enchant_stack("minecraft:diamond_sword", "minecraft:sharpness", 4, false),
+        125,
+    );
+    assert_eq!(stage::portable_stack(&source), Ok(expected));
+    for id in [
+        "minecraft:netherite_upgrade_smithing_template",
+        "minecraft:snout_armor_trim_smithing_template",
+        "minecraft:crimson_fungus",
+    ] {
+        let edited = Tag::compound([
+            ("id", text(id)),
+            ("count", Tag::Int(1)),
+            (
+                "components",
+                Tag::compound([("minecraft:custom_data", Tag::Compound(Compound::new()))]),
+            ),
+        ]);
+        assert!(stage::portable_stack(&edited).is_err());
+    }
 }
 
 const BASTION_SAMPLE: &[(&str, i32)] = &[
@@ -4304,6 +4603,229 @@ fn fortress_loot_keeps_vanilla_counts_and_refuses_unverified_gear_components() {
     }
 }
 
+const MANSION_SAMPLE: &[(&str, i32)] = &[
+    ("minecraft:chainmail_chestplate", 1),
+    ("minecraft:vex_armor_trim_smithing_template", 1),
+    ("minecraft:lead", 1),
+    ("minecraft:enchanted_golden_apple", 1),
+    ("minecraft:music_disc_13", 1),
+    ("minecraft:music_disc_cat", 1),
+    ("minecraft:name_tag", 1),
+    ("minecraft:diamond_hoe", 1),
+    ("minecraft:diamond_chestplate", 1),
+    ("minecraft:melon_seeds", 4),
+    ("minecraft:pumpkin_seeds", 4),
+    ("minecraft:beetroot_seeds", 4),
+    ("minecraft:gunpowder", 8),
+    ("minecraft:rotten_flesh", 8),
+    ("minecraft:string", 8),
+    ("minecraft:coal", 4),
+];
+
+fn mansion_mail_pair(damage: i32, pattern: &str) -> (Tag, Tag) {
+    let id = MANSION_SAMPLE[0].0;
+    let protection = "minecraft:protection";
+    let mut java = worn_tool(
+        java_applied_enchant_stack(id, &[(protection, 4)], false),
+        damage,
+    );
+    let mut horizon = worn_tool(
+        horizon_single_enchant_stack(id, protection, 4, false),
+        damage,
+    );
+    for item in [&mut java, &mut horizon] {
+        let Some(Tag::Compound(parts)) = item.get_mut("components") else {
+            unreachable!();
+        };
+        parts.insert(
+            "minecraft:trim".into(),
+            Tag::compound([
+                ("material", text("minecraft:copper")),
+                ("pattern", text(pattern)),
+            ]),
+        );
+    }
+    (java, horizon)
+}
+
+#[test]
+fn mansion_chainmail_preserves_wear_protection_and_vex_without_custom_patches() {
+    for damage in [97, 239] {
+        let (source, expected) = mansion_mail_pair(damage, "minecraft:vex");
+        assert_eq!(stage::portable_stack(&source), Ok(expected));
+    }
+    assert!(stage::portable_stack(&mansion_mail_pair(240, "minecraft:vex").0).is_err());
+    assert!(stage::portable_stack(&mansion_mail_pair(97, "custom:vex").0).is_err());
+    let id = MANSION_SAMPLE[0].0;
+    assert!(stage::portable_stack(&plain_stack(id, 2)).is_err());
+    for levels in [
+        &[("minecraft:respiration", 1)][..],
+        &[
+            ("minecraft:protection", 1),
+            ("minecraft:fire_protection", 1),
+        ],
+    ] {
+        assert!(stage::portable_stack(&java_applied_enchant_stack(id, levels, false)).is_err());
+    }
+    assert!(stage::portable_stack(&plain_stack(MANSION_SAMPLE[1].0, 65)).is_err());
+}
+
+const MASON_SAMPLE: &[(&str, i32)] = &[
+    ("minecraft:flower_pot", 1),
+    ("minecraft:clay_ball", 3),
+    ("minecraft:stone", 1),
+    ("minecraft:stone_bricks", 1),
+    ("minecraft:bread", 4),
+    ("minecraft:yellow_dye", 1),
+    ("minecraft:smooth_stone", 1),
+    ("minecraft:emerald", 1),
+];
+
+const BUTCHER_SAMPLE: &[(&str, i32)] = &[
+    ("minecraft:emerald", 1),
+    ("minecraft:porkchop", 3),
+    ("minecraft:wheat", 3),
+    ("minecraft:beef", 3),
+    ("minecraft:mutton", 3),
+    ("minecraft:coal", 3),
+];
+
+#[test]
+fn village_workshops_preserve_plain_goods_and_refuse_unverified_payloads() {
+    for &(id, count) in MASON_SAMPLE.iter().chain(BUTCHER_SAMPLE) {
+        let plain = plain_stack(id, count);
+        assert_eq!(stage::portable_stack(&plain), Ok(plain));
+        assert!(stage::portable_stack(&plain_stack(id, 65)).is_err());
+    }
+    for (id, key) in [
+        ("minecraft:flower_pot", "minecraft:block_entity_data"),
+        ("minecraft:stone_bricks", "minecraft:block_state"),
+        ("minecraft:porkchop", "minecraft:food"),
+        ("minecraft:beef", "minecraft:consumable"),
+    ] {
+        let stack = Tag::compound([
+            ("id", text(id)),
+            ("count", Tag::Int(1)),
+            (
+                "components",
+                Tag::compound([(key, Tag::Compound(Compound::new()))]),
+            ),
+        ]);
+        assert!(stage::portable_stack(&stack).is_err());
+    }
+}
+
+const SHEPHERD_SAMPLE: &[(&str, i32)] = &[
+    ("minecraft:shears", 1),
+    ("minecraft:white_wool", 8),
+    ("minecraft:black_wool", 3),
+    ("minecraft:gray_wool", 3),
+    ("minecraft:brown_wool", 3),
+    ("minecraft:light_gray_wool", 3),
+    ("minecraft:emerald", 1),
+    ("minecraft:wheat", 6),
+];
+
+#[test]
+fn shepherd_items_preserve_plain_wool_and_only_in_range_shears_wear() {
+    for &(id, count) in SHEPHERD_SAMPLE {
+        let item = plain_stack(id, count);
+        assert_eq!(stage::portable_stack(&item), Ok(item));
+    }
+    let id = SHEPHERD_SAMPLE[0].0;
+    for damage in [97, 237] {
+        let shears = worn_tool(plain_stack(id, 1), damage);
+        assert_eq!(stage::portable_stack(&shears), Ok(shears));
+    }
+    for damage in [-1, 238] {
+        assert!(stage::portable_stack(&worn_tool(plain_stack(id, 1), damage)).is_err());
+    }
+    assert!(stage::portable_stack(&plain_stack(id, 2)).is_err());
+    assert!(
+        stage::portable_stack(&java_applied_enchant_stack(
+            id,
+            &[("minecraft:unbreaking", 1)],
+            false
+        ))
+        .is_err()
+    );
+    assert!(stage::portable_stack(&plain_stack("minecraft:white_wool", 65)).is_err());
+}
+
+const SNOWY_HOUSE_SAMPLE: &[(&str, i32)] = &[
+    ("minecraft:beetroot_soup", 1),
+    ("minecraft:blue_ice", 1),
+    ("minecraft:snow_block", 1),
+    ("minecraft:furnace", 1),
+    ("minecraft:snowball", 7),
+    ("minecraft:potato", 7),
+    ("minecraft:bread", 4),
+    ("minecraft:beetroot_seeds", 5),
+    ("minecraft:emerald", 4),
+    ("minecraft:coal", 4),
+];
+
+#[test]
+fn snowy_house_preserves_plain_stacks_without_accepting_custom_food_or_storage() {
+    for &(id, count) in SNOWY_HOUSE_SAMPLE {
+        let item = plain_stack(id, count);
+        assert_eq!(stage::portable_stack(&item), Ok(item));
+    }
+    assert!(stage::portable_stack(&plain_stack("minecraft:beetroot_soup", 2)).is_err());
+    assert!(stage::portable_stack(&plain_stack("minecraft:snowball", 17)).is_err());
+    for (id, component) in [
+        ("minecraft:beetroot_soup", "minecraft:food"),
+        ("minecraft:furnace", "minecraft:block_entity_data"),
+    ] {
+        let item = Tag::compound([
+            ("id", text(id)),
+            ("count", Tag::Int(1)),
+            (
+                "components",
+                Tag::compound([(component, Tag::Compound(Compound::new()))]),
+            ),
+        ]);
+        assert!(stage::portable_stack(&item).is_err());
+    }
+}
+
+const FISHER_SAMPLE: &[(&str, i32)] = &[
+    ("minecraft:emerald", 1),
+    ("minecraft:cod", 3),
+    ("minecraft:salmon", 3),
+    ("minecraft:water_bucket", 1),
+    ("minecraft:water_bucket", 1),
+    ("minecraft:water_bucket", 1),
+    ("minecraft:barrel", 3),
+    ("minecraft:wheat_seeds", 3),
+    ("minecraft:coal", 3),
+];
+
+#[test]
+fn fisher_accepts_plain_loot_and_refuses_stored_contents_or_oversized_buckets() {
+    for &(id, count) in FISHER_SAMPLE {
+        let plain = plain_stack(id, count);
+        assert_eq!(stage::portable_stack(&plain), Ok(plain));
+    }
+    assert!(stage::portable_stack(&plain_stack("minecraft:water_bucket", 2)).is_err());
+    assert!(stage::portable_stack(&plain_stack("minecraft:cod", 65)).is_err());
+    let stocked_barrel = Tag::compound([
+        ("id", text("minecraft:barrel")),
+        ("count", Tag::Int(1)),
+        (
+            "components",
+            Tag::compound([(
+                "minecraft:container",
+                Tag::List(vec![Tag::compound([
+                    ("slot", Tag::Int(0)),
+                    ("item", plain_stack("minecraft:diamond", 1)),
+                ])]),
+            )]),
+        ),
+    ]);
+    assert!(stage::portable_stack(&stocked_barrel).is_err());
+}
+
 const WEAPONSMITH_SAMPLE: &[(&str, i32)] = &[
     ("minecraft:apple", 64),
     ("minecraft:iron_boots", 1),
@@ -5208,6 +5730,12 @@ fn pinned_offline_datafix_checks_portable_item_shapes() {
         .iter()
         .map(|&(id, cap)| (id.into(), stack(id, cap)))
         .collect();
+    for amplifier in 0..=4 {
+        samples.insert(
+            format!("ominous_bottle_{amplifier}").as_str().into(),
+            ominous_bottle(Tag::Int(amplifier), 3),
+        );
+    }
     for &instrument in stage::VANILLA_HORN_INSTRUMENTS {
         samples.insert(instrument.into(), goat_horn(text(instrument), 1));
     }
@@ -5236,6 +5764,22 @@ fn pinned_offline_datafix_checks_portable_item_shapes() {
             trial_corridor_tool(id, Tag::Int(damage)),
         );
     }
+    samples.insert(
+        "trial_intersection_diamond_axe".into(),
+        trial_intersection_axe_pair(1000, false).0,
+    );
+    samples.insert(
+        "trial_intersection_diamond_axe_hidden".into(),
+        trial_intersection_axe_pair(1560, true).0,
+    );
+    samples.insert(
+        "mansion_copper_vex_chainmail".into(),
+        mansion_mail_pair(97, "minecraft:vex").0,
+    );
+    samples.insert(
+        "village_worn_shears".into(),
+        worn_tool(plain_stack("minecraft:shears", 1), 97),
+    );
     for id in ["minecraft:diamond_hoe", "minecraft:diamond_leggings"] {
         samples.insert(
             format!("ancient_city_{id}").as_str().into(),
@@ -5828,9 +6372,15 @@ fn upstream_java_gametest_then_lootr_overlay() {
     let (table, extra_stacks) = match std::env::var("LOOTR_FIXTURE_TABLE").as_deref() {
         Ok("simple_dungeon") => (TABLE, &[][..]),
         Ok("ancient_city") => ("minecraft:chests/ancient_city", ANCIENT_CITY_SAMPLE),
+        Ok("jungle_temple") => ("minecraft:chests/jungle_temple", JUNGLE_TEMPLE_SAMPLE),
         Ok("end_city_treasure") => ("minecraft:chests/end_city_treasure", END_CITY_SAMPLE),
         Ok("ruined_portal") => ("minecraft:chests/ruined_portal", RUINED_PORTAL_SAMPLE),
         Ok("bastion_other") => ("minecraft:chests/bastion_other", BASTION_SAMPLE),
+        Ok("bastion_treasure") => ("minecraft:chests/bastion_treasure", BASTION_TREASURE_SAMPLE),
+        Ok("bastion_hoglin_stable") => (
+            "minecraft:chests/bastion_hoglin_stable",
+            BASTION_STABLE_SAMPLE,
+        ),
         Ok("abandoned_mineshaft") => ("minecraft:chests/abandoned_mineshaft", MINESHAFT_SAMPLE),
         Ok("desert_pyramid") => ("minecraft:chests/desert_pyramid", DESERT_PYRAMID_SAMPLE),
         Ok("buried_treasure") => ("minecraft:chests/buried_treasure", BURIED_TREASURE_SAMPLE),
@@ -5845,6 +6395,18 @@ fn upstream_java_gametest_then_lootr_overlay() {
         Ok("stronghold_corridor") => (
             "minecraft:chests/stronghold_corridor",
             STRONGHOLD_CORRIDOR_SAMPLE,
+        ),
+        Ok("trial_chambers/entrance") => (
+            "minecraft:chests/trial_chambers/entrance",
+            TRIAL_ENTRANCE_SAMPLE,
+        ),
+        Ok("trial_chambers/intersection") => (
+            "minecraft:chests/trial_chambers/intersection",
+            TRIAL_INTERSECTION_CHEST_SAMPLE,
+        ),
+        Ok("trial_chambers/intersection_barrel") => (
+            "minecraft:chests/trial_chambers/intersection_barrel",
+            TRIAL_INTERSECTION_BARREL_SAMPLE,
         ),
         Ok("trial_chambers/corridor") => (
             "minecraft:chests/trial_chambers/corridor",
@@ -5862,6 +6424,19 @@ fn upstream_java_gametest_then_lootr_overlay() {
             "minecraft:chests/village/village_weaponsmith",
             WEAPONSMITH_SAMPLE,
         ),
+        Ok("village/village_fisher") => ("minecraft:chests/village/village_fisher", FISHER_SAMPLE),
+        Ok("village/village_mason") => ("minecraft:chests/village/village_mason", MASON_SAMPLE),
+        Ok("village/village_butcher") => {
+            ("minecraft:chests/village/village_butcher", BUTCHER_SAMPLE)
+        }
+        Ok("village/village_shepherd") => {
+            ("minecraft:chests/village/village_shepherd", SHEPHERD_SAMPLE)
+        }
+        Ok("village/village_snowy_house") => (
+            "minecraft:chests/village/village_snowy_house",
+            SNOWY_HOUSE_SAMPLE,
+        ),
+        Ok("woodland_mansion") => ("minecraft:chests/woodland_mansion", MANSION_SAMPLE),
         _ => panic!("fixture generator must set a supported loot table"),
     };
     let with_treasure_map = std::env::var("LOOTR_FIXTURE_TREASURE_MAP").as_deref() == Ok("yes");
@@ -6564,7 +7139,30 @@ fn upstream_java_gametest_then_lootr_overlay() {
     for (offset, &(id, count)) in extra_stacks.iter().enumerate() {
         let slot = (10 + offset).to_string();
         let stack = items.get(&slot.as_str().into()).unwrap();
-        if id == "minecraft:compass"
+        if table == "minecraft:chests/village/village_shepherd" && id == SHEPHERD_SAMPLE[0].0 {
+            assert_eq!(stack, &worn_tool(plain_stack(id, count), 97));
+        } else if table == "minecraft:chests/woodland_mansion" && id == MANSION_SAMPLE[0].0 {
+            assert_eq!(stack, &mansion_mail_pair(97, "minecraft:vex").1);
+        } else if table == "minecraft:chests/trial_chambers/intersection" {
+            let expected = match id {
+                "minecraft:diamond_axe" => worn_tool(plain_stack(id, count), 1000),
+                "minecraft:diamond_pickaxe" => worn_tool(plain_stack(id, count), 900),
+                _ => plain_stack(id, count),
+            };
+            assert_eq!(
+                stack, &expected,
+                "saved intersection chest stack in slot {slot}"
+            );
+        } else if table == "minecraft:chests/trial_chambers/intersection_barrel" {
+            let expected = match id {
+                "minecraft:diamond_axe" => trial_intersection_axe_pair(1000, false).1,
+                "minecraft:diamond_pickaxe" => worn_tool(plain_stack(id, count), 900),
+                "minecraft:golden_axe" => worn_tool(plain_stack(id, count), 19),
+                "minecraft:golden_pickaxe" => worn_tool(plain_stack(id, count), 18),
+                _ => plain_stack(id, count),
+            };
+            assert_eq!(stack, &expected, "saved intersection stack in slot {slot}");
+        } else if id == "minecraft:compass"
             && let Some(target) = lodestone
         {
             assert_eq!(stack, &bound_compass(dimension, target, None));
@@ -6639,6 +7237,20 @@ fn upstream_java_gametest_then_lootr_overlay() {
             };
             patch.insert("minecraft:damage".into(), Tag::Int(damage));
             assert_eq!(stack, &expected, "saved trial corridor tool at slot {slot}");
+        } else if table == "minecraft:chests/bastion_treasure" && id == "minecraft:diamond_sword" {
+            assert_eq!(
+                stack,
+                &worn_tool(
+                    horizon_single_enchant_stack(id, "minecraft:sharpness", 4, false),
+                    125
+                )
+            );
+        } else if table == "minecraft:chests/bastion_hoglin_stable" && id == "minecraft:golden_axe"
+        {
+            assert_eq!(
+                stack,
+                &horizon_single_enchant_stack(id, "minecraft:efficiency", 4, false)
+            );
         } else if table == "minecraft:chests/bastion_other" && id == "minecraft:crossbow" {
             let mut expected = bastion_crossbow_pair("minecraft:piercing", 4, 173, true).1;
             if std::env::var("LOOTR_FIXTURE_MULTISHOT_CROSSBOW").as_deref() == Ok("yes") {

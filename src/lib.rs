@@ -287,13 +287,19 @@ impl api::BlockEntityPart for TimerPart {
     }
 }
 
+struct OpeningAward {
+    holder: Container,
+    window: i32,
+    first_claim: bool,
+}
+
 #[derive(Default)]
 struct Lootr {
     ambient: Arc<ambient::Queue>,
     client_cues: Arc<claim_feedback::ClientCueSettings>,
     menus: MenuSessions,
     claim_views: claim_view::Views,
-    opening_awards: Mutex<HashMap<(LevelRef, u128), (Container, i32, bool)>>,
+    opening_awards: Mutex<HashMap<(LevelRef, u128), OpeningAward>>,
     pending: Mutex<HashMap<u128, (Container, i64)>>,
     settings: Arc<Mutex<Settings>>,
     chunk_recheck: chunk_conversion::Recheck,
@@ -354,7 +360,11 @@ impl Lootr {
                 // holder during a remote player's action.
                 self.opening_awards.lock().unwrap().insert(
                     (container.level, player.uuid()),
-                    (container, window, first_claim),
+                    OpeningAward {
+                        holder: container,
+                        window,
+                        first_claim,
+                    },
                 );
             }
             Ok(None) => {}
@@ -1132,7 +1142,12 @@ impl Hooks for Lootr {
             .unwrap()
             .extract_if(|(candidate, _), _| *candidate == level)
             .collect();
-        for ((_, uuid), (holder, window, first_claim)) in earned {
+        for ((_, uuid), award) in earned {
+            let OpeningAward {
+                holder,
+                window,
+                first_claim,
+            } = award;
             let matching_session = self
                 .menus
                 .lock()

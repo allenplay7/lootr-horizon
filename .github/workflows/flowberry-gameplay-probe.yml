@@ -1,0 +1,27 @@
+name: Lootr Windows gameplay readiness
+on:
+  push:
+    branches: [qa/flowberry-lootr]
+    paths: [.github/workflows/flowberry-gameplay-probe.yml]
+permissions: {}
+concurrency:
+  group: lootr-flowberry-windows
+  cancel-in-progress: false
+jobs:
+  read-only-inventory:
+    runs-on: [self-hosted, windows, flowberry-windows]
+    timeout-minutes: 5
+    steps:
+      - name: Check fixture resource and package availability
+        shell: cmd
+        run: >-
+          python -c "import json, os, shutil; from pathlib import Path;
+          staged=Path(r'C:\actions-runner\fixtures\lootr');
+          prepared=Path(os.environ.get('HORIZON_RESOURCES',staged/'resources'));
+          game=Path(os.environ.get('HORIZON_MINECRAFT_DIR',staged/'minecraft'));
+          packs=staged/'packages';
+          print(json.dumps({'java':bool(shutil.which('java')),'javac':bool(shutil.which('javac')),
+          'prepared_26_3':all((prepared/f).exists() for f in ('horizon-resources.json','horizon-prepare.json','data')),
+          'local_fixture_client':(game/'versions'/'26.3'/'26.3.jar').is_file(),
+          'candidate_native':(packs/'lootr-0.4.5.hmod').is_file(),
+          'candidate_wasm':(packs/'lootr-0.4.5-wasm.hmod').is_file()}))"

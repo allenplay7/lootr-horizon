@@ -40,7 +40,7 @@ open with the exact missing behavior and the change that would unblock it.
 
 - [x] [#39 Barrel viewer state](https://github.com/allenplay7/lootr-horizon/pull/39) — merged after [Flowberry native](https://github.com/allenplay7/lootr-horizon/actions/runs/48922490706), [Wasm](https://github.com/allenplay7/lootr-horizon/actions/runs/48923076644), and [graphical](https://github.com/allenplay7/lootr-horizon/actions/runs/48923354489) fixtures. Not in v0.4.5. The wider #16 issue stays open.
 - [ ] [#52 Private ambient feedback](https://github.com/allenplay7/lootr-horizon/pull/52)
-- [ ] [#58 Positional container sounds](https://github.com/allenplay7/lootr-horizon/pull/58)
+- [x] [#58 Positional container sounds](https://github.com/allenplay7/lootr-horizon/pull/58) — merged after [native](https://github.com/allenplay7/lootr-horizon/actions/runs/48926091678) and [Wasm](https://github.com/allenplay7/lootr-horizon/actions/runs/48926576849) Windows two-player fixtures and the [integrated local listener](https://github.com/allenplay7/lootr-horizon/actions/runs/48926855173) passed. Not in v0.4.5. The wider #16 issue stays open.
 - [x] [#59 Bounded chunk rechecks](https://github.com/allenplay7/lootr-horizon/pull/59) — merged after the [Flowberry Windows fixture](https://github.com/allenplay7/lootr-horizon/actions/runs/48915849163) and Linux replay passed. Not in v0.4.5. The wider #17 issue stays open.
 - [x] [#68 Read-only saved claim inspection](https://github.com/allenplay7/lootr-horizon/pull/68) — opt-in snapshots passed [native Flowberry Windows checks](https://github.com/allenplay7/lootr-horizon/actions/runs/48920029075), including revocation and advanced client gestures. Not in v0.4.5. The wider #17 issue stays open.
 

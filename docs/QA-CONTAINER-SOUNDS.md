@@ -83,3 +83,29 @@ keeping their relative paths. Both hashes are checked before loading the
 decoder. The fixture places the packet capture on
 loopback around the disposable clients, and the result reports
 `container_sound_receipts_checked` separately from visual occupancy.
+
+To check the integrated host's local listener rather than a dedicated
+server's remote packets, run this on Flowberry with a checked native package.
+
+```powershell
+python tools/check_windows_integrated_sound.py --candidate $candidate --resources $resources --output-dir $env:RUNNER_TEMP
+```
+
+The fixture launches a new offscreen developer single-player world. It checks
+the real client's positional sound counters for one open and close on an
+ordinary barrel and one on a converted barrel, then saves, stops the process,
+and repeats after restart. It uses the game sound-event path with physical
+audio disabled. It does not test authenticated LAN or speaker output.
+
+### Verified on Flowberry, 12 December 2026
+
+- [Native](https://github.com/allenplay7/lootr-horizon/actions/runs/48926091678)
+  and [Wasm](https://github.com/allenplay7/lootr-horizon/actions/runs/48926576849)
+  passed the four-family replay with two offline loopback clients in both fresh
+  and published native v0.4.4-upgrade worlds. Both clients received exactly one
+  sound for the first open and last close of each holder, with no middle cues.
+  The ordinary diamond, private claims, and signed seeds survived process restart
+  with no additional payout. An out-of-range client received no barrel cue.
+- The [native integrated client](https://github.com/allenplay7/lootr-horizon/actions/runs/48926855173)
+  recorded one open and close for the ordinary and the converted barrel, on
+  both fresh launch and restart, with no replay on login.

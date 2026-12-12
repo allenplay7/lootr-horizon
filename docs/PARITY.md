@@ -1,5 +1,8 @@
 # Feature and integration matrix
 
+See the [completion checklist](COMPLETION.md) for remaining acceptance checks
+and release gates. This page records tested behavior and host API limits.
+
 This matrix describes development toward v0.4.5 on Horizon revision `11cd4438f756aa5ed1fb90802dfde0cf7a9e38be`, Minecraft 26.3 and mod API 0.2. The comparison source is Lootr's `1.21.1` branch at `fef3d548`. Minecraft versions differ, so a supported item here means the Horizon behavior was checked against the port's intended policy, not a byte-for-byte match with Java Lootr. Historical integration evidence is retained below; v0.4.4 Windows checks and the new feature fixture are identified separately.
 
 | Area | Horizon port | Evidence or next step |

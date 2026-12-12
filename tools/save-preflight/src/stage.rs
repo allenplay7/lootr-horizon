@@ -16,8 +16,8 @@ const MAX_STACKS: usize = 16384;
 const MAX_OPEN_HISTORY: usize = 4096;
 
 // Plain simple_dungeon, abandoned_mineshaft, desert_pyramid,
-// buried_treasure, shipwreck supply and map, ocean ruin, village weaponsmith,
-// pillager outpost, Nether fortress, stronghold, trial corridor and the verified
+// buried_treasure, shipwreck supply and map, ocean ruin, village weaponsmith and fisher,
+// pillager outpost, Nether fortress, stronghold, trial entrance and corridor, and the verified
 // Ancient City, End City, ruined portal and bastion subsets plus fixture items.
 // The pinned DataFixer fixture checks their destination IDs and unchanged counts.
 pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
@@ -28,11 +28,16 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     (JAVA_CHAIN, 64),
     ("minecraft:cooked_porkchop", 64),
     ("minecraft:crying_obsidian", 64),
+    ("minecraft:crimson_fungus", 64),
+    ("minecraft:crimson_nylium", 64),
+    ("minecraft:crimson_roots", 64),
     ("minecraft:gilded_blackstone", 64),
     ("minecraft:iron_block", 64),
     ("minecraft:magma_cream", 64),
     ("minecraft:music_disc_pigstep", 1),
     ("minecraft:netherite_scrap", 64),
+    ("minecraft:netherite_ingot", 64),
+    ("minecraft:netherite_upgrade_smithing_template", 64),
     ("minecraft:piglin_banner_pattern", 1),
     ("minecraft:spectral_arrow", 64),
     ("minecraft:candle", 64),
@@ -52,16 +57,26 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:bamboo", 64),
     ("minecraft:bamboo_hanging_sign", 16),
     ("minecraft:bamboo_planks", 64),
+    ("minecraft:barrel", 64),
     ("minecraft:bell", 64),
     ("minecraft:beetroot_seeds", 64),
+    ("minecraft:beetroot_soup", 1),
+    ("minecraft:beef", 64),
+    ("minecraft:black_wool", 64),
+    ("minecraft:blue_ice", 64),
     ("minecraft:bone", 64),
     ("minecraft:bone_meal", 64),
     ("minecraft:book", 64),
     ("minecraft:bread", 64),
+    ("minecraft:brown_wool", 64),
     ("minecraft:bucket", 16),
+    ("minecraft:cake", 1),
     ("minecraft:carrot", 64),
+    ("minecraft:chainmail_chestplate", 1),
+    ("minecraft:clay_ball", 64),
     ("minecraft:clock", 64),
     ("minecraft:coal", 64),
+    ("minecraft:cod", 64),
     ("minecraft:coast_armor_trim_smithing_template", 64),
     ("minecraft:compass", 64),
     ("minecraft:cooked_cod", 64),
@@ -70,6 +85,8 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:dark_oak_log", 64),
     ("minecraft:detector_rail", 64),
     ("minecraft:diamond", 64),
+    ("minecraft:diamond_axe", 1),
+    ("minecraft:diamond_block", 64),
     ("minecraft:diamond_boots", 1),
     ("minecraft:diamond_chestplate", 1),
     ("minecraft:diamond_helmet", 1),
@@ -85,12 +102,16 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:flint", 64),
     (FISHING_ROD, 1),
     ("minecraft:flint_and_steel", 1),
+    ("minecraft:flower_pot", 64),
+    ("minecraft:furnace", 64),
     ("minecraft:emerald", 64),
+    ("minecraft:emerald_block", 64),
     ("minecraft:enchanted_golden_apple", 64),
     ("minecraft:ender_pearl", 16),
     ("minecraft:experience_bottle", 64),
     ("minecraft:eye_armor_trim_smithing_template", 64),
     ("minecraft:glow_berries", 64),
+    ("minecraft:glowstone", 64),
     (GOAT_HORN, 1),
     ("minecraft:gold_ingot", 64),
     ("minecraft:gold_block", 64),
@@ -108,6 +129,7 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:golden_pickaxe", 1),
     ("minecraft:golden_shovel", 1),
     ("minecraft:golden_sword", 1),
+    ("minecraft:gray_wool", 64),
     ("minecraft:gunpowder", 64),
     ("minecraft:heart_of_the_sea", 64),
     ("minecraft:honeycomb", 64),
@@ -124,7 +146,9 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:iron_shovel", 1),
     ("minecraft:lapis_lazuli", 64),
     ("minecraft:light_weighted_pressure_plate", 64),
+    ("minecraft:light_gray_wool", 64),
     ("minecraft:leather_boots", 1),
+    ("minecraft:leather", 64),
     ("minecraft:leather_chestplate", 1),
     ("minecraft:leather_helmet", 1),
     ("minecraft:leather_leggings", 1),
@@ -132,6 +156,7 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:melon_seeds", 64),
     ("minecraft:milk_bucket", 1),
     ("minecraft:moss_block", 64),
+    ("minecraft:mutton", 64),
     ("minecraft:music_disc_13", 1),
     ("minecraft:music_disc_cat", 1),
     ("minecraft:music_disc_otherside", 1),
@@ -139,36 +164,59 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:nether_wart", 64),
     ("minecraft:oak_sapling", 64),
     ("minecraft:obsidian", 64),
+    (OMINOUS_BOTTLE, 64),
     ("minecraft:paper", 64),
     ("minecraft:poisonous_potato", 64),
+    ("minecraft:porkchop", 64),
     ("minecraft:potato", 64),
     ("minecraft:powered_rail", 64),
     ("minecraft:prismarine_crystals", 64),
     ("minecraft:pumpkin", 64),
     ("minecraft:pumpkin_seeds", 64),
+    ("minecraft:quartz", 64),
     ("minecraft:rail", 64),
     ("minecraft:redstone", 64),
     ("minecraft:rib_armor_trim_smithing_template", 64),
     ("minecraft:rotten_flesh", 64),
     ("minecraft:saddle", 1),
+    ("minecraft:salmon", 64),
     ("minecraft:sand", 64),
     ("minecraft:scaffolding", 64),
     ("minecraft:sentry_armor_trim_smithing_template", 64),
+    ("minecraft:shears", 1),
+    ("minecraft:snow_block", 64),
+    ("minecraft:snowball", 16),
+    ("minecraft:snout_armor_trim_smithing_template", 64),
+    ("minecraft:soul_sand", 64),
+    ("minecraft:smooth_stone", 64),
     ("minecraft:spider_eye", 64),
     ("minecraft:spire_armor_trim_smithing_template", 64),
+    ("minecraft:stick", 64),
     (STONE_AXE, 1),
     (STONE_PICKAXE, 1),
+    ("minecraft:stone", 64),
+    ("minecraft:stone_bricks", 64),
     ("minecraft:string", 64),
     ("minecraft:tnt", 64),
     ("minecraft:torch", 64),
+    ("minecraft:trial_key", 64),
     ("minecraft:tripwire_hook", 64),
     ("minecraft:tuff", 64),
+    ("minecraft:vex_armor_trim_smithing_template", 64),
+    ("minecraft:water_bucket", 1),
     ("minecraft:wheat", 64),
+    ("minecraft:wheat_seeds", 64),
+    ("minecraft:white_wool", 64),
+    ("minecraft:wild_armor_trim_smithing_template", 64),
+    ("minecraft:wooden_axe", 1),
+    ("minecraft:yellow_dye", 64),
 ];
 
 const ENCHANTED_BOOK: &str = "minecraft:enchanted_book";
 const WRITTEN_BOOK: &str = "minecraft:written_book";
 const WRITTEN_BOOK_CONTENT: &str = "minecraft:written_book_content";
+const OMINOUS_BOTTLE: &str = "minecraft:ominous_bottle";
+const OMINOUS_AMPLIFIER: &str = "minecraft:ominous_bottle_amplifier";
 const FIREWORK_ROCKET: &str = "minecraft:firework_rocket";
 const FIREWORK_STAR: &str = "minecraft:firework_star";
 const FIREWORK_EXPLOSION: &str = "minecraft:firework_explosion";
@@ -780,6 +828,7 @@ pub(super) fn portable_stack(item: &Tag) -> Result<Tag> {
             patch
         }
         GOAT_HORN => migrate_horn(patch)?,
+        OMINOUS_BOTTLE => migrate_ominous_bottle(patch)?,
         FIREWORK_ROCKET => migrate_firework_rocket(patch)?,
         FIREWORK_STAR => migrate_firework_star(patch)?,
         CROSSBOW => migrate_crossbow(patch)?,
@@ -808,13 +857,18 @@ pub(super) fn portable_stack(item: &Tag) -> Result<Tag> {
                 MINING_TOOL_ENCHANTMENT_LIMITS,
             )?
         }
-        "minecraft:golden_axe" => {
+        id @ ("minecraft:diamond_axe" | "minecraft:golden_axe") => {
+            let durability = if id == "minecraft:diamond_axe" {
+                1561
+            } else {
+                GOLD_TOOL_DURABILITY
+            };
             let limits: Vec<_> = MINING_TOOL_ENCHANTMENT_LIMITS
                 .iter()
                 .chain(AXE_DAMAGE_ENCHANTMENTS)
                 .copied()
                 .collect();
-            let converted = migrate_equipment_components(&patch, GOLD_TOOL_DURABILITY, &limits)?;
+            let converted = migrate_equipment_components(&patch, durability, &limits)?;
             reject_enchantment_conflict(&converted, SWORD_DAMAGE_FAMILY)?;
             converted
         }
@@ -830,6 +884,13 @@ pub(super) fn portable_stack(item: &Tag) -> Result<Tag> {
             converted
         }
         IRON_AXE | STONE_AXE | STONE_PICKAXE => migrate_trial_tool(&id, patch)?,
+        "minecraft:shears"
+            if patch
+                .keys()
+                .all(|key| key.to_string_lossy() == "minecraft:damage") =>
+        {
+            migrate_equipment_components(&patch, 238, &[])?
+        }
         FISHING_ROD => migrate_single_loot_enchantment(&id, &patch)?,
         _ if leather_durability(&id).is_some() => migrate_leather_armor(&id, patch)?,
         _ if armor_profile(&id).is_some() => migrate_loot_armor(&id, patch)?,
@@ -855,7 +916,8 @@ pub(super) fn portable_stack(item: &Tag) -> Result<Tag> {
 }
 
 // Exact 1.21.1/26.3 durability and built-in loot compatibility for the iron
-// and diamond End City armor and golden ruined portal armor. No generic gear patches.
+// and diamond End City armor, golden ruined portal armor, and the mansion
+// chainmail chestplate. No generic gear patches.
 fn armor_profile(id: &str) -> Option<(i32, &'static [(&'static str, i32)])> {
     Some(match id {
         "minecraft:golden_helmet" => (77, HELMET_LOOT_EXTRAS),
@@ -865,6 +927,7 @@ fn armor_profile(id: &str) -> Option<(i32, &'static [(&'static str, i32)])> {
         "minecraft:iron_helmet" => (165, HELMET_LOOT_EXTRAS),
         "minecraft:diamond_helmet" => (363, HELMET_LOOT_EXTRAS),
         "minecraft:iron_chestplate" => (240, &[]),
+        "minecraft:chainmail_chestplate" => (240, &[]),
         "minecraft:diamond_chestplate" => (528, &[]),
         "minecraft:iron_leggings" => (225, &[]),
         DIAMOND_LEGGINGS => (495, &[]),
@@ -1003,6 +1066,19 @@ fn is_dyed_item(id: &str, suffix: &str) -> bool {
     id.strip_prefix("minecraft:")
         .and_then(|item| item.strip_suffix(suffix))
         .is_some_and(|dye| DYE_COLORS.contains(&dye))
+}
+
+fn migrate_ominous_bottle(patch: Compound) -> Result<Compound> {
+    // Both the Java 1.21.1 item codec and the pinned Horizon registry use a
+    // canonical integer amplifier, where 0 is the implicit level-I default.
+    // Never clamp malformed input or silently strip a different component.
+    if patch.is_empty()
+        || (patch.len() == 1
+            && matches!(patch.get(&OMINOUS_AMPLIFIER.into()), Some(Tag::Int(0..=4))))
+    {
+        return Ok(patch);
+    }
+    Err("unsupported Java ominous bottle amplifier or component".into())
 }
 
 fn migrate_firework_rocket(patch: Compound) -> Result<Compound> {

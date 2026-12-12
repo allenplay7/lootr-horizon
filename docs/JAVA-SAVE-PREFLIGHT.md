@@ -94,9 +94,15 @@ team identities into individual accounts.
 Staging accepts supported plain items from the 1.21.1 `simple_dungeon`,
 `abandoned_mineshaft`, `desert_pyramid`, `buried_treasure`,
 `shipwreck_supply`, `shipwreck_map`, `underwater_ruin_big`, `underwater_ruin_small`,
-`village/village_weaponsmith`, `pillager_outpost`, `nether_bridge`,
-`stronghold_library`, `stronghold_corridor`, `trial_chambers/corridor`, and the
-checked `ancient_city`, `end_city_treasure`, `ruined_portal`, and `bastion_other`
+`village/village_weaponsmith`, `village/village_fisher`, `village/village_snowy_house`,
+`village/village_shepherd`,
+`village/village_mason`, `village/village_butcher`,
+`pillager_outpost`, `nether_bridge`,
+`stronghold_library`, `stronghold_corridor`, `trial_chambers/entrance`,
+`trial_chambers/corridor`, `trial_chambers/intersection`,
+`trial_chambers/intersection_barrel`, and the checked
+`woodland_mansion`, `ancient_city`, `end_city_treasure`, `jungle_temple`, `ruined_portal`,
+`bastion_other`, `bastion_treasure`, and `bastion_hoglin_stable`
 subsets, the standard Water Breathing potion from
 buried treasure, single-effect shipwreck stew, standard enchanted books, plain emeralds
 and diamonds, and iron and diamond pickaxes with optional damage and vanilla
@@ -140,7 +146,7 @@ compatible item groups are shared by both vanilla registries. Mutually
 exclusive damage, protection, mining, and boot movement enchantments
 are refused rather than silently changed. Plain Spire smithing templates
 and horse armor keep their original IDs and counts. An existing trim on
-iron, diamond, or golden armor preserves its material and pattern when
+the supported iron, diamond, golden, or chainmail armor preserves its material and pattern when
 both are named vanilla IDs shared by Java 1.21.1 and the pinned Horizon
 26.3 host. Trim and enchantment tooltip visibility are preserved separately.
 Custom or inline trim definitions, later materials such as Resin, trims on
@@ -671,6 +677,192 @@ vanilla wear while the base dye and layers remained unchanged. Restart again
 and confirm that only one shield exists in the owner's inventory, neither
 claim refills, and the adjacent vanilla chest still holds two iron ingots.
 
+#### Check ordinary Trial Chambers entrance loot
+
+Use the pinned Java Lootr fixture inputs and export to a new directory.
+Java Lootr writes one trial key, five sticks, one undamaged wooden axe, eight
+honeycomb and ten arrows in the stocked owner's claim. The second owner has
+an exhausted claim. The three added item types are supported only as plain
+stacks. This does not migrate trial spawners, vaults or their unlock state.
+
+```sh
+HORIZON_RESOURCES=/path/to/prepared/26.3 \
+  python tools/check_pinned_upgrade.py /path/to/pinned/horizon/source \
+    --java-fixture-inputs /path/to/checked/java/artifacts \
+    --fixture-table trial_chambers/entrance --fixture-container barrel \
+    --export-fixture /path/to/new/trial-entrance-export
+```
+
+Use [the pinned Linux runtime and package inputs](QA-LINUX.md) to check the
+export in a disposable copy with two headless clients. For a Wasm package:
+
+```sh
+python tools/check_linux_java_migration.py \
+  --fixture /path/to/trial-entrance-export \
+  --runtime-dir /path/to/pinned-horizon-runtimes \
+  --resources /path/to/prepared/26.3 \
+  --rust-lib "$(rustc +1.99.1 --print target-libdir)" \
+  --candidate /path/to/lootr-wasm.hmod
+```
+
+For a native-source package use `--native-sdk-dir` instead of
+`--runtime-dir` and pass the native archive. The runner checks exact item
+totals for each player after withdrawing and after reopening both spent
+claims following a full host restart. It also checks the signed seed, two
+iron ingots in the ordinary chest, and absence of loose items. This tests a
+Java-generated save upgrade and offline multiplayer isolation, not Windows,
+authenticated LAN, or Trial Chambers world generation in Horizon.
+
+#### Check the Trial Chambers intersection chest
+
+Use the same export and replay commands with
+`--fixture-table trial_chambers/intersection --fixture-container chest`.
+The actual Java Lootr chest contains each of the eight ordinary table
+item types, including four separate cakes, plain diamond and emerald
+blocks, and worn diamond tools. The chest and barrel use distinct tables.
+
+The exporter checks cake's one-item limit and refuses unverified cake
+block-state patches. The Linux replay verifies all four cakes remain
+individual stacks and both worn tools keep their exact damage. The
+migrated chest and neighboring vanilla chest stay separate single
+containers through restart. No placement or eating check is implied.
+
+#### Check Trial Chambers intersection barrel gear
+
+Use the same export and replay commands with
+`--fixture-table trial_chambers/intersection_barrel` and a new output directory.
+The Java fixture writes each of the nine vanilla table items into the stocked
+claim. It includes one Sharpness V diamond axe with 1,000 damage, a worn
+diamond pickaxe, and worn golden axe and pickaxe. The normal compass has no
+world reference. This is a controlled Java Lootr save, not a check that
+Horizon generates or rolls the same structure.
+
+The converter checks the diamond axe's one-item limit and damage below
+1,561. It preserves compatible vanilla mining and damage enchantments, and
+refuses unsupported levels, item patches or conflicting enchantments.
+The Linux runner checks that the migrated axe has the exact saved damage
+and enchantment before withdrawal, after withdrawal, and after reopening
+both spent claims following a full restart. The second player, neighboring
+ordinary chest and retained input are independent controls.
+
+#### Check Woodland Mansion chainmail and the Vex template
+
+Use the same export and replay commands with `--fixture-table woodland_mansion`.
+The fixture saves one chainmail chestplate at 97 damage with Protection IV and
+a named copper Vex trim, alongside a separate Vex smithing template and other
+ordinary table items. The fixture applies the trim deliberately to check saved
+gear. It does not imply that the mansion table generates pretrimmed armor.
+
+Chainmail chestplates are unstackable. The migrator checks damage against the
+vanilla durability of 240 and accepts only compatible vanilla chestplate
+enchantments and known trim references. Overstacked items, invalid damage and
+unknown or incompatible components still refuse the export. The Linux replay
+checks the armor's exact properties, separate template, single private payout
+and unchanged ordinary chest across restart.
+
+#### Check ordinary village fisher loot
+
+Use the same export and replay commands with `--fixture-table village/village_fisher`
+and a new output directory. Java Lootr writes the seven types from the Java 1.21.1
+vanilla table into the stocked owner's claim. The fixture uses three units for
+the counted entries, one emerald, and three **separate** water buckets because
+each bucket's maximum stack size is one.
+
+Plain raw cod, raw salmon, empty barrel items, water buckets and wheat seeds
+are portable. A barrel item with stored contents is not accepted, and neither
+is an overstacked bucket. Empty barrel items are distinct from barrel block
+entities, whose claims are migrated separately. The Linux replay checks exact
+counts and the three individual bucket stacks, private claims, the adjacent
+ordinary chest and no duplicate payout after restart. This verifies the saved
+item payload, not village generation or fishing behavior.
+
+#### Check snowy-village loot and beetroot soup
+
+Use the same export and replay commands with
+`--fixture-table village/village_snowy_house`. Java Lootr writes all ten ordinary
+table items into the stocked owner's claim. One beetroot soup, a plain furnace,
+blue ice, one snow block and seven snowballs exercise the added item types.
+Soup has a stack limit of one, snowballs have a limit of 16, and furnace item
+patches with block-entity data are refused rather than discarded.
+
+After withdrawal, the stocked Survival client consumes the soup. The Linux
+replay verifies the vanilla six food points and exactly one returned bowl,
+then reopens both spent claims following a full restart. The bowl, remaining
+private payout, neighboring ordinary chest and signed seed are checked again.
+
+#### Check village shepherd wool and working shears
+
+Use the same export and replay commands with
+`--fixture-table village/village_shepherd`. Java Lootr saves the five wool
+colors, an emerald, wheat, and one pair of shears. The fixture sets the
+shears to 97 damage to check used gear. Shears stay unstackable and
+must have damage below 238. The converter refuses enchantment or other
+unverified patches on shears.
+
+The stocked Survival client uses its migrated shears on an ordinary
+pumpkin. The replay checks the carved block, one point of wear and four
+vanilla pumpkin seeds. It then checks the saved pumpkin, wear and seed
+count after restart and reopens both exhausted claims.
+
+#### Check village mason and butcher loot
+
+Use the same export and replay commands with `--fixture-table village/village_mason`
+or `--fixture-table village/village_butcher`. Use a new output directory for
+each. The mason fixture saves all eight table items, including the empty
+flower pot, clay, stone, stone bricks, smooth stone and yellow dye. The
+butcher fixture saves all six table items, including three each of raw
+beef, mutton and porkchops. Each added plain item stacks up to 64.
+
+The replays check that only the stocked owner receives the exact saved
+items, that neither claim refills after restart, and that the ordinary
+neighboring chest is unchanged. They verify saved item stacks, not flower
+pot placement or cooking. Unknown food, block-state and block-entity
+patches are refused rather than discarded.
+
+#### Check Bastion treasure and hoglin-stable supplies in the Nether
+
+Use the same export and replay commands with `--fixture-table bastion_treasure`
+or `--fixture-table bastion_hoglin_stable`, plus
+`--fixture-container barrel --fixture-dimension nether`. Use distinct output
+directories. These controlled saves carry bounded samples of each vanilla
+table. The treasure sample includes a netherite ingot, Snout and Netherite
+Upgrade smithing templates, quartz and a Sharpness IV diamond sword with
+125 damage. The stable sample includes crimson plants, glowstone, soul sand,
+leather, both templates and an Efficiency IV golden axe.
+
+The replay requires a Nether export for these profiles and checks both
+clients actually reach the saved dimension. Only the stocked owner may
+withdraw the exact items. The signed seed and nearby ordinary chest are
+checked in the Nether, and neither claim pays out after restart. This does
+not test natural Bastion generation, crafting or smithing.
+
+#### Check a vanilla ominous bottle
+
+The bounded Java 1.21.1 profile accepts ordinary ominous bottles with no
+override (Bad Omen I) or the canonical integer amplifier 0 through 4.
+The stack limit is 64. Non-integer and out-of-range values or unrelated
+component patches fail closed. This does not migrate vaults or trial spawners.
+
+Run the pinned offline DataFixer as above and capture its output:
+
+```sh
+HORIZON_RESOURCES=/path/to/prepared/26.3 \
+  python tools/check_pinned_upgrade.py /path/to/pinned/horizon/source > ominous-datafix.log
+```
+
+It checks every vanilla amplifier against the pinned DataFixer, then reads
+three level-IV bottles back from a private claim in a synthetic migrated
+region. The separate [Linux gameplay fixture](QA-LINUX.md) can load that
+exact recorded stack into a disposable claim in the pinned runtime. Use
+`tools/check_linux_ominous_migration.py` with the normal candidate,
+resources and Rust library arguments, either `--native-sdk-dir` or
+`--runtime-dir`, and `--datafix-log ominous-datafix.log`. It checks the
+staged stack across restart, allows only the stocked owner to withdraw it,
+checks Survival drinking and the remaining count, and reopens both spent
+claims after a full restart. The ordinary barrel and both inventories are
+checked independently. This is a synthetic Java-to-Horizon migration plus
+live item check, not a Java-generated trial vault fixture.
+
 #### Check a crafted firework rocket
 
 Use `--fixture-table stronghold_library --fixture-container barrel --fixture-firework-rocket`.
@@ -892,6 +1084,54 @@ Repeat the two-player withdrawal and restart check above. The stacks in the
 stocked player's saved inventory must retain those components and occur
 exactly once. Both barrel claims must remain empty after the withdrawal.
 This checks saved components, not client render parity or smithing.
+
+#### Replay the End City fixture with two Linux clients
+
+Generate the End-dimension barrel export above, with or without
+`--fixture-armor-trims`. The headless check accepts only the generated
+offline identities and verifies the actual dimension on both Survival
+clients. For a pinned Wasm package, run:
+
+```sh
+python3 tools/check_linux_java_migration.py \
+  --fixture /path/to/end-city-export --candidate /path/to/lootr-wasm.hmod \
+  --runtime-dir /path/to/pinned-runtime --resources /path/to/prepared-resources \
+  --rust-lib "$(rustc +1.99.1 --print target-libdir)"
+```
+
+For a native-source package, pass its archive to `--candidate` and use
+`--native-sdk-dir /path/to/pinned-sdk` in place of `--runtime-dir`.
+The driver copies the export into a disposable world. Both owners first
+open without taking anything. After a full stop and restart only the
+stocked owner can take the 20 stacks, and after another restart neither
+owner can take any more. Each client must see exactly its own stacks in
+the container menu before withdrawal. The check compares all twelve exact gear patches,
+including the four trims and their independent tooltip flags when selected.
+It also checks the signed seed, exact table ID, neighboring ordinary chest,
+absence of loose items, and the stopped export's file hashes. The receipt
+identifies the local archive and loading mode. This is not a Windows or
+authenticated multiplayer result.
+
+### Generate a Jungle Temple claim fixture
+
+Use `--fixture-table jungle_temple --fixture-container chest` with the
+pinned Java GameTest and a new `--export-fixture` directory. The fixture
+writes a stocked and a depleted claim with the Java 1.21.1 Jungle Temple
+table ID and signed seed. It includes two Wild armor trim smithing
+templates, bamboo, metals, a saddle, and the three original horse armor
+types. It does not generate a temple or reproduce a random roll. The
+exporter refuses oversized or edited Wild templates and newer copper
+horse armor in this Java 1.21.1 profile.
+
+Run the [same two-client Linux replay](#replay-the-end-city-fixture-with-two-linux-clients)
+with this export. The replay places hoppers below the migrated chest
+and the neighboring ordinary chest, plus a hopper pointing into the
+private chest from above. The ordinary hopper takes both iron ingots.
+The private extraction hopper must stay empty and the insertion hopper
+must retain its lapis marker. Only the stocked owner sees and takes the
+14 saved stacks. After a full restart the ordinary chest is still
+vanilla, the hoppers keep those exact contents, neither menu pays again,
+and the stopped fixture remains untouched.
 
 ### Generate a ruined portal claim fixture
 

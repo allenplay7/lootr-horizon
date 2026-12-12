@@ -1,0 +1,106 @@
+"""Exercise pinned Lootr archives on a real Windows Horizon loopback fixture."""
+import argparse
+import json
+import os
+from pathlib import Path
+import shutil
+import tempfile
+from types import SimpleNamespace
+from zipfile import ZipFile
+
+import check_linux_gameplay as gameplay
+from check_windows_runtime import fetch
+from sdk import REV
+
+NIGHTLY = "nightly-2026-12-06-11cd443"
+WINDOWS_BYTES = 84_028_751
+WINDOWS_SHA256 = "1a0dd54a0746cdd0a5495f98ce4a5249e8b25e6e3fe67228a18b2ea8ae8cbde8"
+
+
+def install_distribution(root):
+    if not REV.startswith(NIGHTLY.rsplit("-", 1)[1]):
+        raise ValueError("Refresh the signed Windows distribution pin before running this fixture")
+    archive = root / "horizon-windows-x64.zip"
+    fetch(f"https://dl.playhorizon.dev/{NIGHTLY}/{archive.name}", archive,
+          WINDOWS_BYTES, WINDOWS_SHA256)
+    with ZipFile(archive) as package:
+        package.extractall(root)
+    directory = root / "horizon-windows-x64"
+    for member in ("horizon-client.exe", "horizon-wasm-std.wasm"):
+        if not (directory / member).is_file():
+            raise RuntimeError(f"Pinned Windows distribution lacks {member}")
+    return directory
+
+
+def prepare_packages(cfg, args, output):
+    packages = {}
+    archives = {"candidate": cfg.candidate}
+    if cfg.baseline:
+        archives["baseline"] = cfg.baseline
+    if cfg.native or cfg.baseline_native:
+        from windows_native_fixture import Builder
+        builder = Builder(output / "sdk")
+    for name, archive in archives.items():
+        native = cfg.native or (name == "baseline" and cfg.baseline_native)
+        if native:
+            args.native_builds[archive] = builder.install(archive, output / name)
+            version = args.native_builds[archive]["server"][2]
+        else:
+            version = gameplay.version(archive)
+        packages[name] = {"sha256": gameplay.digest(archive), "version": version,
+                          "type": "native" if native else "wasm"}
+    if cfg.baseline and packages["candidate"]["version"] == packages["baseline"]["version"]:
+        raise ValueError("An upgrade requires two different archive versions")
+    return packages
+
+
+def run(cfg):
+    for marker in ("horizon-prepare.json", "horizon-resources.json", "data"):
+        if not (cfg.resources / marker).exists():
+            raise ValueError(f"Missing prepared resource {marker}")
+    output = Path(tempfile.mkdtemp(prefix="lootr-winplay-", dir=cfg.output_dir))
+    print(f"Windows disposable fixture output: {output}", flush=True)
+    try:
+        # The Windows SDK uses the same entry executable for client and dedicated mode.
+        distribution = output if cfg.native else install_distribution(output)
+        args = SimpleNamespace(windows_runtime=distribution, candidate=cfg.candidate,
+                               resources=cfg.resources, native_builds={}, radius=cfg.radius)
+        packages = prepare_packages(cfg, args, output)
+        gameplay.scenario(args, output / "fresh")
+        passed = ["fresh"]
+        if cfg.baseline:
+            gameplay.scenario(args, output / "upgrade", cfg.baseline)
+            passed.append("upgrade")
+    except Exception:
+        for log in sorted(output.glob("*/*/*.log")):
+            print(f"\n{log.relative_to(output)}", flush=True)
+            print("\n".join(log.read_text(errors="replace").splitlines()[-100:]), flush=True)
+        raise
+    finally:
+        for folder in output.glob("*/*/.horizon-cache"):
+            shutil.rmtree(folder)
+    receipt = {"host": REV, "platform": "windows-x64", "package_type": "native" if cfg.native else "wasm",
+               "players": 2, "authentication": "offline-loopback", "passed": passed, "radius_checked": cfg.radius,
+               "packages": packages}
+    (output / "result.json").write_text(json.dumps(receipt, indent=2) + "\n")
+    print(json.dumps(receipt), flush=True)
+
+
+if __name__ == "__main__":
+    if os.name != "nt":
+        raise SystemExit("Run this fixture on the Windows runner")
+    parser = argparse.ArgumentParser(description=__doc__)
+    for key in ("candidate", "baseline", "resources", "output-dir"):
+        parser.add_argument("--" + key, type=Path, required=key != "baseline")
+    parser.add_argument("--native", action="store_true", help="install both archives as native")
+    parser.add_argument("--baseline-native", action="store_true",
+                        help="install the prior native release before upgrading to Wasm")
+    parser.add_argument("--radius", action="store_true",
+                        help="also run the operator radius and sparse loaded-chunk checks")
+    options = parser.parse_args()
+    if options.baseline_native and (options.baseline is None or options.native):
+        parser.error("--baseline-native requires --baseline and a Wasm candidate")
+    for key, path in vars(options).items():
+        if isinstance(path, Path):
+            setattr(options, key, path.resolve(strict=True))
+    run(options)

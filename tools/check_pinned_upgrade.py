@@ -265,11 +265,18 @@ if __name__ == "__main__":
                         help="Java world dimension in which to write the two test containers")
     parser.add_argument("--fixture-table",
                         choices=("simple_dungeon", "abandoned_mineshaft", "desert_pyramid", "ancient_city",
-                                 "end_city_treasure", "ruined_portal", "bastion_other",
+                                 "end_city_treasure", "jungle_temple", "ruined_portal", "bastion_other",
+                                 "bastion_treasure", "bastion_hoglin_stable",
                                  "buried_treasure", "shipwreck_supply", "shipwreck_map", "pillager_outpost",
                                  "underwater_ruin_big", "underwater_ruin_small",
-                                 "village/village_weaponsmith", "nether_bridge", "stronghold_library",
-                                 "stronghold_corridor", "trial_chambers/corridor", "trial_chambers/supply"),
+                                 "village/village_weaponsmith", "village/village_fisher", "village/village_snowy_house",
+                                 "village/village_shepherd",
+                                 "village/village_mason", "village/village_butcher",
+                                 "nether_bridge", "stronghold_library",
+                                 "stronghold_corridor", "trial_chambers/entrance", "trial_chambers/corridor",
+                                 "trial_chambers/intersection", "trial_chambers/intersection_barrel",
+                                 "trial_chambers/supply",
+                                 "woodland_mansion"),
                         default="simple_dungeon", help="pending loot table and saved stack fixture")
     parser.add_argument("--fixture-armor-trims", action="store_true",
                         help="give four saved End City armor stacks vanilla trims")

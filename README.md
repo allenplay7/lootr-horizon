@@ -2,11 +2,26 @@
 
 An unofficial native Rust port of Lootr's personal structure loot for Horizon's Minecraft 26.3 build. Each player gets their own copy of a converted container's loot, and a world restart preserves what each player left behind. [Lootr upstream](https://github.com/LootrMinecraft/Lootr)
 
-Chunk preparation and per-player appearances are in development for v0.4.5. The published v0.4.4 prerelease uses first-open conversion and static unclaimed artwork; its release notes describe the released behavior.
+**Downloads** · [GitHub Releases](https://github.com/allenplay7/lootr-horizon/releases)
+
+**Development** · [Completion checklist](docs/COMPLETION.md) · [Parity and test evidence](docs/PARITY.md)
+
+The current [v0.4.5 prerelease](https://github.com/allenplay7/lootr-horizon/releases/tag/v0.4.5)
+targets Horizon Nightly **2026-12-06 · 11cd443**, Minecraft **26.3**, and mod API **0.2**.
+Both native and WebAssembly packages were checked on the pinned host with a
+fresh world, a v0.4.4 save upgrade, two independent players, and restarts.
+The port still has [open parity work](docs/COMPLETION.md).
 
 ## Install and play
 
-Download the `.hmod` from Releases, add it to a Horizon instance, and build its native mods. Use Horizon revision `11cd4438f756aa5ed1fb90802dfde0cf7a9e38be` and mod API 0.2. Multiplayer clients and servers need the same mod and Horizon build. Back up an existing world before enabling the mod because converted containers use this mod's block and block-entity IDs. [Horizon mod guide](https://playhorizon.dev/docs/make-a-mod) · [Pinned SDK inputs](reference/horizon-sdk/README.md)
+Download **one** `.hmod` from a release that names your exact Horizon game
+build. For `lootr-0.4.5.hmod`, use the launcher's native mod build step after
+adding it to the instance. For `lootr-0.4.5-wasm.hmod`, install the compiled
+Wasm package without a native build. A launcher update does not change the
+target game build. Clients and servers should use the same Horizon build
+and Lootr variant. Back up your save and stop the server before installing
+or upgrading. Converted containers use Lootr-specific block and
+block-entity IDs. Do not install both variants together. [Horizon mod guide](https://playhorizon.dev/docs/make-a-mod) · [Development SDK pin](reference/horizon-sdk/README.md)
 
 An untouched, unlocked chest, trapped chest, barrel, or shulker box with a pending loot table converts after its chunk loads, on the next safe level tick. Automatic conversion leaves named, stocked, locked, malformed and custom-metadata containers untouched, honors the conversion filters, and creates no player claims or timer deadlines. The existing first-open conversion remains available. Eligible halves of a double chest convert individually when their matching partner is loaded. Waterlogged chests retain their water. Colored shulkers use the shared Lootr shulker block, which drops an empty undyed shulker box. A converted trapped chest emits redstone power equal to its number of open personal menus, capped at 15. Converted containers give comparators a signal of 1 by default, matching upstream Lootr.
 
@@ -112,12 +127,16 @@ python tools/package.py
 
 The package command writes `dist/lootr-0.4.5.hmod` and its SHA-256. Pass `--cli PATH` to use an existing build of the pinned CLI. The script validates the actual archive and checks the extracted source for native and WebAssembly builds.
 
-### Run gameplay checks without Windows
+### Run gameplay checks
 
 The [Linux headless fixture](docs/QA-LINUX.md) installs Lootr on a real
 Horizon dedicated server and drives two local clients. It checks a fresh world,
 private claims across restart, and a save upgrade when given an older package.
 It supports both Wasm and API-only Linux native source archives.
+Use the [Flowberry Windows fixtures](docs/QA-FLOWBERRY-WINDOWS.md) for
+executable preflight and installed dedicated-server gameplay. The
+[interactive LAN fixture](docs/QA-TRAPPED-MULTIPLAYER.md) separately tests
+an authenticated remote client and trapped-chest behavior.
 
 ### Verify assets after publication
 

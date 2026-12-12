@@ -106,12 +106,16 @@ def console(server, command):
 @contextmanager
 def launch(args, home, label, archive, *, port=None, name=None):
     client = name is not None
-    if native_builds := getattr(args, "native_builds", {}):
-        executable, deps, _ = native_builds[archive]["client" if client else "server"]
+    windows_runtime = getattr(args, "windows_runtime", None)
+    if builds := getattr(args, "native_builds", {}).get(archive):
+        executable, deps, _ = builds["client" if client else "server"]
         home.mkdir(parents=True, exist_ok=True)
     else:
-        distribution = runtime(args.runtime_dir, server=not client)
-        executable, deps = distribution / "bin/horizon-client", distribution / "deps"
+        if windows_runtime:
+            executable, deps = windows_runtime / "horizon-client.exe", windows_runtime
+        else:
+            distribution = runtime(args.runtime_dir, server=not client)
+            executable, deps = distribution / "bin/horizon-client", distribution / "deps"
         (home / "horizon-mods").mkdir(parents=True, exist_ok=True)
         shutil.copyfile(archive, home / "horizon-mods/lootr.hmod")
     (home / "horizon-mods.txt").write_text("mod.lootr:true\n")
@@ -123,8 +127,14 @@ def launch(args, home, label, archive, *, port=None, name=None):
     env = os.environ | {
         "HORIZON_HOME": str(home), "XDG_CONFIG_HOME": str(home / "xdg-config"),
         "XDG_DATA_HOME": str(home / "xdg-data"), "HORIZON_NO_AUDIO": "1",
-        "LD_LIBRARY_PATH": f"{deps}:{args.rust_lib}",
     }
+    if windows_runtime:
+        env.update({
+            "APPDATA": str(home / "appdata"), "LOCALAPPDATA": str(home / "localappdata"),
+            "PATH": os.pathsep.join((str(deps), env["PATH"])),
+        })
+    else:
+        env["LD_LIBRARY_PATH"] = f"{deps}:{args.rust_lib}"
     command = [executable, "--resources", args.resources,
                "--control-socket", endpoint]
     if client:
@@ -353,9 +363,13 @@ def exercise_radius(server, players):
 def phase(args, root, port, label, archive):
     with ExitStack() as stack:
         server = stack.enter_context(launch(args, root / "server", label, archive))
-        native_builds = getattr(args, "native_builds", {})
-        installed = native_builds[archive]["server"][2] if native_builds else version(archive)
-        require({"id": "lootr", "version": installed} in server.ask("server-mods")["mods"],
+        builds = getattr(args, "native_builds", {}).get(archive)
+        installed = builds["server"][2] if builds else version(archive)
+        # The control socket can briefly still be routed to the client
+        # startup dispatcher after the dedicated server logs "Done".
+        inventory = wait(lambda: (reply if "mods" in (reply := server.request("server-mods")) else None),
+                         f"{label} dedicated server mod inventory")
+        require({"id": "lootr", "version": installed} in inventory["mods"],
                 f"{archive.name} failed to load")
         players = {}
         for name in PLAYERS:
@@ -372,7 +386,7 @@ def phase(args, root, port, label, archive):
         console(server, "save-all flush")
 
 
-def scenario(args, root, old=None):
+def initialize_world(root):
     server_home = root / "server"
     shutil.copytree(ROOT / "tests/fixtures/custom-loot-pack", server_home / "Fixture/datapacks/lootr_qa")
     (server_home / "eula.txt").write_text("eula=true\n")
@@ -385,6 +399,12 @@ def scenario(args, root, old=None):
         "level-name=Fixture\nlevel-seed=42\nspawn-monsters=false\nwasm.compile_timeout_secs=120\n"
     )
     (server_home / "config").mkdir()
+    return port
+
+
+def scenario(args, root, old=None):
+    port = initialize_world(root)
+    server_home = root / "server"
     config = server_home / "config/lootr-server.conf"
     if not old:
         config.write_text("convert_on_chunk_load=false\n")
@@ -429,6 +449,28 @@ def scenario(args, root, old=None):
     print("PASS", "save upgrade" if old else "fresh world", "and process restart", flush=True)
 
 
+def prepare_package_inputs(args, root):
+    archives = {"candidate": args.candidate}
+    if args.baseline:
+        archives["baseline"] = args.baseline
+    args.native_builds = {}
+    inputs = {}
+    if args.native_sdk_dir:
+        from linux_native_fixture import Builder
+        builder = Builder(args.native_sdk_dir, root / "sdk")
+    for label, archive in archives.items():
+        if args.native_sdk_dir:
+            builds = builder.install(archive, root / "installed" / label)
+            args.native_builds[archive] = builds
+            release = builds["server"][2]
+        else:
+            release = version(archive)
+        inputs[label] = {"version": release, "sha256": digest(archive)}
+    if args.baseline:
+        require(inputs["baseline"]["version"] != inputs["candidate"]["version"], "Upgrade needs two distinct Lootr versions")
+    return inputs
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--candidate", type=Path, required=True)
@@ -455,24 +497,7 @@ def main():
     require(args.output_dir.is_dir(), "Output parent must be a directory")
     root = Path(tempfile.mkdtemp(prefix="lootr-linux-", dir=args.output_dir))
     print(f"Disposable output: {root}", flush=True)
-    archives = {"candidate": args.candidate}
-    if args.baseline:
-        archives["baseline"] = args.baseline
-    args.native_builds = {}
-    inputs = {}
-    if args.native_sdk_dir:
-        from linux_native_fixture import Builder
-        builder = Builder(args.native_sdk_dir, root / "sdk")
-    for label, archive in archives.items():
-        if args.native_sdk_dir:
-            builds = builder.install(archive, root / "installed" / label)
-            args.native_builds[archive] = builds
-            release = builds["server"][2]
-        else:
-            release = version(archive)
-        inputs[label] = {"version": release, "sha256": digest(archive)}
-    if args.baseline:
-        require(inputs["baseline"]["version"] != inputs["candidate"]["version"], "Upgrade needs two distinct Lootr versions")
+    inputs = prepare_package_inputs(args, root)
     modes = [("fresh", None)]
     if args.baseline:
         modes.append(("upgrade", args.baseline))

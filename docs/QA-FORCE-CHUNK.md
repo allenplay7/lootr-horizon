@@ -82,3 +82,7 @@ resident-chunk count must stay unchanged. The runner uses the count from
 `server-status` because the vanilla `execute if loaded` predicate only
 establishes readiness at the holder. After restart the corner holder's
 signed seed and lack of private claims or drops must still agree.
+
+The [Flowberry Windows driver](QA-FLOWBERRY-WINDOWS.md) accepts the same
+`--radius` flag. Use trusted packages containing this command. Keep the
+release and the fixture's prospective operator build separate.

@@ -43,10 +43,10 @@ for mode, wasm in (("native", False), ("wasm", True)):
     replace_version(stage / "horizon-mod.toml")
     lock = stage / "Cargo.lock"
     lock_text = lock.read_text()
-    old = 'name = "lootr"\nversion = "0.4.6"'
+    old = 'name = "lootr-horizon"\nversion = "0.4.6"'
     if lock_text.count(old) != 1:
         raise ValueError("Expected one Lootr package entry in Cargo.lock")
-    lock.write_text(lock_text.replace(old, f'name = "lootr"\nversion = "{version}"'))
+    lock.write_text(lock_text.replace(old, f'name = "lootr-horizon"\nversion = "{version}"'))
     package_sdk(stage)
     command = [cli, "build"] + (["--wasm"] if wasm else [])
     subprocess.run(command, cwd=stage, check=True)

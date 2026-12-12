@@ -13,8 +13,11 @@ mod ambient;
 mod appearance;
 mod appearance_light;
 mod area_reset;
+mod barrel_view;
 mod chunk_conversion;
 mod claim_feedback;
+mod claim_view;
+mod container_sounds;
 #[cfg(test)]
 mod drop_table_tests;
 mod lifecycle;
@@ -194,6 +197,7 @@ struct TimerPart {
     settings: Arc<Mutex<Settings>>,
     menus: MenuSessions,
     appearance: Arc<appearance::Appearance>,
+    barrel_view: Arc<barrel_view::BarrelView>,
 }
 
 #[api::horizon_part]
@@ -254,6 +258,10 @@ impl api::BlockEntityPart for TimerPart {
             && self
                 .appearance
                 .observe_tick(host, level, event.pos, &mut event.entity.nbt);
+        if !matches!(visit, Visit::Decayed) {
+            self.barrel_view
+                .observe(host, &self.menus, level, event.pos);
+        }
         // Wake comparators through Horizon's output-signal update. Merely
         // changing an analog hook's answer does not queue an evaluation.
         if power_changed
@@ -284,11 +292,14 @@ struct Lootr {
     ambient: Arc<ambient::Queue>,
     client_cues: Arc<claim_feedback::ClientCueSettings>,
     menus: MenuSessions,
+    claim_views: claim_view::Views,
     opening_awards: Mutex<HashMap<(LevelRef, u128), (Container, i32)>>,
     pending: Mutex<HashMap<u128, (Container, i64)>>,
     settings: Arc<Mutex<Settings>>,
     chunk_recheck: chunk_conversion::Recheck,
     appearance: Arc<appearance::Appearance>,
+    barrel_view: Arc<barrel_view::BarrelView>,
+    container_sounds: container_sounds::Sounds,
 }
 
 impl Lootr {
@@ -473,6 +484,7 @@ impl Hooks for Lootr {
                     settings: Arc::clone(&self.settings),
                     menus: Arc::clone(&self.menus),
                     appearance: Arc::clone(&self.appearance),
+                    barrel_view: Arc::clone(&self.barrel_view),
                 },
             )
             .expect("registered Lootr timer part");
@@ -513,6 +525,7 @@ impl Hooks for Lootr {
         event.commands.extend([
             api::Command::op("lootr status <pos:block_pos>", 2),
             api::Command::op("lootr inspect-claim <pos:block_pos> <uuid:word>", 2),
+            api::Command::op("lootr view-claim <pos:block_pos> <uuid:word>", 2),
             api::Command::op("lootr openers <pos:block_pos>", 2),
             api::Command::op("lootr openers <pos:block_pos> <after:word>", 2),
             api::Command::op("lootr reset-all <pos:block_pos>", 2),
@@ -528,6 +541,7 @@ impl Hooks for Lootr {
             ),
             api::Command::op("lootr prepare <pos:block_pos>", 2),
             api::Command::op("lootr force-chunk <pos:block_pos>", 2),
+            api::Command::op("lootr force-radius <pos:block_pos> <radius:integer>", 2),
             api::Command::op("lootr inspect-area <from:block_pos> <to:block_pos>", 2),
             api::Command::op("lootr prepare-area <from:block_pos> <to:block_pos>", 2),
             api::Command::op("lootr schedule-refresh <pos:block_pos>", 2),
@@ -554,6 +568,32 @@ impl Hooks for Lootr {
             respond(host, "Lootr commands require operator level 2.".into());
             return Flow::Cancel;
         }
+        let viewer = if action == "view-claim" {
+            let api::CommandSource::Player { player, .. } = event.source else {
+                respond(
+                    host,
+                    "Lootr claim views require an in-game operator.".into(),
+                );
+                return Flow::Cancel;
+            };
+            if player.permission_level(host).is_none_or(|level| level < 2) {
+                respond(
+                    host,
+                    "Lootr claim views require an in-game operator.".into(),
+                );
+                return Flow::Cancel;
+            }
+            if !self.settings.lock().unwrap().allow_claim_views() {
+                respond(
+                    host,
+                    "Lootr claim views are disabled on this server.".into(),
+                );
+                return Flow::Cancel;
+            }
+            Some(*player)
+        } else {
+            None
+        };
         // Command blocks and carts may retain their feedback in world data.
         // Do not disclose owner markers through automation or functions.
         let area_command = matches!(action.as_str(), "preview-reset-area" | "reset-area-uuid");
@@ -575,7 +615,7 @@ impl Hooks for Lootr {
             );
             return Flow::Cancel;
         }
-        if action == "force-chunk"
+        if matches!(action.as_str(), "force-chunk" | "force-radius")
             && !matches!(
                 event.source,
                 api::CommandSource::Player { .. } | api::CommandSource::Console { .. }
@@ -583,7 +623,7 @@ impl Hooks for Lootr {
         {
             respond(
                 host,
-                "Lootr force-chunk requires player chat or the server console.".into(),
+                format!("Lootr {action} requires player chat or the server console."),
             );
             return Flow::Cancel;
         }
@@ -668,6 +708,40 @@ impl Hooks for Lootr {
             respond(host, "A block position is required.".into());
             return Flow::Cancel;
         };
+        if action == "force-radius" {
+            let candidates = match event.command.argument("radius") {
+                Some(api::CommandArgumentValue::Integer(radius)) => {
+                    chunk_conversion::radius_chunks(*pos, *radius)
+                }
+                _ => None,
+            };
+            let message = if !self.settings.lock().unwrap().conversion_enabled() {
+                "Lootr conversion is disabled. Nothing was queued.".into()
+            } else if let Some(chunks) = candidates {
+                let loaded: Vec<_> = chunks
+                    .filter(|&at| {
+                        level
+                            .chunk_ref(host, at)
+                            .is_some_and(|chunk| chunk.loaded(host))
+                    })
+                    .collect();
+                if loaded.is_empty() {
+                    "No chunks in the radius are loaded. Nothing was queued.".into()
+                } else {
+                    let count = loaded.len();
+                    match self.chunk_recheck.queue_operator_batch(&dimension, loaded) {
+                        Ok(added) => format!(
+                            "Queued {added} new Lootr rechecks in {dimension} ({count} loaded in range). No claims were changed."
+                        ),
+                        Err(_) => "Lootr recheck queue is full. Nothing was queued.".into(),
+                    }
+                }
+            } else {
+                "Lootr force-radius requires a radius of 1 or 2 chunks.".into()
+            };
+            respond(host, message);
+            return Flow::Cancel;
+        }
         if action == "force-chunk" {
             let [x, z] = chunk_conversion::chunk_at(*pos);
             let message = if !self.settings.lock().unwrap().conversion_enabled() {
@@ -707,6 +781,10 @@ impl Hooks for Lootr {
             respond(host, message);
             return Flow::Cancel;
         }
+        if viewer.is_some() && !level.is_loaded(host, *pos) {
+            respond(host, "The target block is not loaded.".into());
+            return Flow::Cancel;
+        }
         let Some(block) = level.block(host, *pos) else {
             respond(host, "The target block is not loaded.".into());
             return Flow::Cancel;
@@ -736,6 +814,23 @@ impl Hooks for Lootr {
         };
         let location = format!("{dimension} {} {} {}", pos[0], pos[1], pos[2]);
         match action.as_str() {
+            "view-claim" => {
+                let Some(viewer) = viewer else {
+                    return Flow::Cancel;
+                };
+                let Some(api::CommandArgumentValue::String(input)) = event.command.argument("uuid")
+                else {
+                    respond(host, "A player UUID is required.".into());
+                    return Flow::Cancel;
+                };
+                let Some(owner) = parse_player_uuid(input) else {
+                    respond(host, "Enter a valid player UUID.".into());
+                    return Flow::Cancel;
+                };
+                if let Err(reason) = self.claim_views.open(host, viewer, container, owner, &data) {
+                    respond(host, reason.into());
+                }
+            }
             "inspect-claim" => {
                 let Some(api::CommandArgumentValue::String(input)) = event.command.argument("uuid")
                 else {
@@ -1056,12 +1151,40 @@ impl Hooks for Lootr {
                 advancements::opened(host, player, &kind);
             }
         }
+        self.barrel_view.flush(host, &self.menus, level);
         self.appearance.flush(host, level);
+        let candidates: Vec<_> = self
+            .menus
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, session)| session.redstone_live && session.container.level == level)
+            .map(|(&player, session)| (player, session.window, session.container))
+            .collect();
+        let viewed: Vec<_> = candidates
+            .into_iter()
+            .filter(|&(player, window, holder)| {
+                host.player(player).and_then(|player| player.level(host)) == Some(level)
+                    && host.menu(player, window).is_some()
+                    && host.block_entity(level, holder.pos) == Some(holder.entity)
+            })
+            .map(|(_, _, holder)| holder)
+            .collect();
+        self.container_sounds.flush(host, level, viewed);
+        let views_enabled = self.settings.lock().unwrap().allow_claim_views();
+        self.claim_views.tick(host, level, views_enabled);
         let policy = self.settings.lock().unwrap().ambient_policy();
         self.ambient.flush(host, level, tick, policy);
     }
 
     fn menu_clicked(&self, host: &mut dyn ServerHost, event: &mut MenuClickedEvent) {
+        let views_enabled = self.settings.lock().unwrap().allow_claim_views();
+        if self
+            .claim_views
+            .clicked(host, event.uuid, event.window, views_enabled)
+        {
+            return;
+        }
         let session = self.menus.lock().unwrap().get(&event.uuid).copied();
         let Some(session) = session.filter(|session| session.window == event.window) else {
             return;
@@ -1132,6 +1255,7 @@ impl Hooks for Lootr {
     }
 
     fn menu_closed(&self, host: &mut dyn ServerHost, event: &mut MenuClosedEvent) {
+        self.claim_views.closed(event.uuid, event.window);
         let mut menus = self.menus.lock().unwrap();
         let closed = if menus
             .get(&event.uuid)
@@ -1152,6 +1276,7 @@ impl Hooks for Lootr {
         host: &mut dyn ServerHost,
         event: &mut api::PlayerLoggedOutEvent<'_>,
     ) {
+        self.claim_views.left(event.player);
         self.appearance.player_left(event.player);
         let closed = self.menus.lock().unwrap().remove(&event.player);
         self.pending.lock().unwrap().remove(&event.player);
@@ -1164,9 +1289,12 @@ impl Hooks for Lootr {
         }
     }
 
-    fn level_unload(&self, _: &mut dyn ServerHost, event: &mut api::LevelUnloadEvent<'_>) {
+    fn level_unload(&self, host: &mut dyn ServerHost, event: &mut api::LevelUnloadEvent<'_>) {
+        self.claim_views.level_unload(host, event.dimension);
         self.chunk_recheck.clear_dimension(event.dimension);
         self.appearance.level_unload(event.dimension);
+        self.barrel_view.level_unload(event.dimension);
+        self.container_sounds.level_unload(event.dimension);
         self.ambient.unload(event.dimension);
         self.menus
             .lock()
@@ -1231,7 +1359,8 @@ fn conversion_state(
     } else {
         String::new()
     };
-    host.block_state_id(&format!("{target}[facing={facing}{waterlogged}]"))
+    let closed = if target == BARREL { ",open=false" } else { "" };
+    host.block_state_id(&format!("{target}[facing={facing}{waterlogged}{closed}]"))
 }
 
 fn convert(
@@ -1376,7 +1505,7 @@ mod command_tests {
                 commands: &mut commands,
             },
         );
-        assert_eq!(commands.len(), 16);
+        assert_eq!(commands.len(), 18);
         assert!(commands.iter().all(|command| command.level == 2));
         assert!(
             commands.iter().any(
@@ -1397,12 +1526,14 @@ mod command_tests {
         }
         for usage in [
             "lootr inspect-claim <pos:block_pos> <uuid:word>",
+            "lootr view-claim <pos:block_pos> <uuid:word>",
             "lootr openers <pos:block_pos>",
             "lootr openers <pos:block_pos> <after:word>",
             "lootr preview-reset-area <from:block_pos> <to:block_pos> <uuid:word>",
             "lootr reset-area-uuid <from:block_pos> <to:block_pos> <uuid:word>",
             "lootr prepare <pos:block_pos>",
             "lootr force-chunk <pos:block_pos>",
+            "lootr force-radius <pos:block_pos> <radius:integer>",
             "lootr inspect-area <from:block_pos> <to:block_pos>",
             "lootr prepare-area <from:block_pos> <to:block_pos>",
         ] {
@@ -1443,10 +1574,12 @@ mod command_tests {
         ] {
             for action in [
                 "inspect-claim",
+                "view-claim",
                 "openers",
                 "preview-reset-area",
                 "reset-area-uuid",
                 "force-chunk",
+                "force-radius",
             ] {
                 let command = api::CommandInvocation::new(
                     vec!["lootr".into(), action.into()],
@@ -1467,11 +1600,15 @@ mod command_tests {
                 ));
                 let denial = if matches!(source, api::CommandSource::CommandBlock { .. }) {
                     match action {
+                        "view-claim" => "Lootr claim views require an in-game operator.",
                         "preview-reset-area" | "reset-area-uuid" => {
                             "Lootr area reset requires player chat or the server console."
                         }
                         "force-chunk" => {
                             "Lootr force-chunk requires player chat or the server console."
+                        }
+                        "force-radius" => {
+                            "Lootr force-radius requires player chat or the server console."
                         }
                         _ => denial,
                     }

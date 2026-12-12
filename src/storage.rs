@@ -228,7 +228,7 @@ fn has_owner_alias(data: &Compound, key: &str) -> bool {
     })
 }
 
-fn decode(host: &dyn Host, inventory: &Compound) -> Result<Vec<Option<ItemStack>>, ()> {
+pub(super) fn decode(host: &dyn Host, inventory: &Compound) -> Result<Vec<Option<ItemStack>>, ()> {
     let mut slots = vec![None; SLOTS];
     for (key, value) in inventory {
         let key = key.to_string_lossy();
@@ -286,13 +286,19 @@ pub(crate) fn load_inventory(
     data: &Compound,
     player: u128,
 ) -> Result<Option<Vec<Option<ItemStack>>>, ()> {
+    claim_record(data, player)?
+        .map(|record| decode(host, record))
+        .transpose()
+}
+
+pub(super) fn claim_record(data: &Compound, player: u128) -> Result<Option<&Compound>, ()> {
     let key = player_key(player);
     if has_owner_alias(data, &key) {
         return Err(());
     }
     match data.get(&key.as_str().into()) {
         None => Ok(None),
-        Some(Tag::Compound(inventory)) => decode(host, inventory).map(Some),
+        Some(Tag::Compound(inventory)) => Ok(Some(inventory)),
         Some(_) => Err(()),
     }
 }

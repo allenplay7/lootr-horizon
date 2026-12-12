@@ -3,10 +3,8 @@ import argparse
 import json
 from pathlib import Path
 import re
-import runpy
 import shutil
 import struct
-import subprocess
 import tempfile
 import time
 
@@ -18,6 +16,7 @@ UNOPENED = "lootr:unopened"
 REFRESH = "lootr:refresh_hint"
 DECAY = "lootr:decay_hint"
 CUES = (UNOPENED, REFRESH, DECAY)
+PARTICLES = {UNOPENED: "enchant", REFRESH: "happy_villager", DECAY: "smoke"}
 CONFIG = (
     "convert_on_chunk_load=false\nambient_unopened_particles=true\n"
     "ambient_timer_particles=true\nrefresh_ticks=14400\ndecay_ticks=7200\n"
@@ -43,11 +42,24 @@ def parse_gametime(response):
     return int(match[1])
 
 
-def cue_window(server, root, label, expected):
+def rendered_window(client, before, expected):
+    status = client.ask("status")
+    game.require(status.get("renderer"), "Ambient particle probe requires an active renderer")
+    after = {key.removeprefix("minecraft:"): count for key, count in status["particles"].items()}
+    if before is None:
+        return after
+    increased = {kind for kind in PARTICLES.values() if after.get(kind, 0) > before.get(kind, 0)}
+    want = {PARTICLES[expected]} if expected else set()
+    game.require(increased == want, f"Local particle engine expected {want}, produced {increased}")
+    return after
+
+
+def cue_window(server, root, label, expected, *, graphical=None, muted_refresh=False):
     """Take a fresh window after the server and both clients settle."""
     time.sleep(0.5)
     paths = [root / name / f"{label}-packets.jsonl" for name in game.PLAYERS]
     starts = [len(path.read_bytes().rpartition(b"\n")[0].splitlines()) for path in paths]
+    before = {name: rendered_window(graphical[name][0], None, None) for name in game.PLAYERS} if graphical else {}
     def tick():
         return parse_gametime(game.console(server, "time query gametime"))
     until = tick() + 160  # Two complete sampling cycles, even on a slow host.
@@ -64,6 +76,10 @@ def cue_window(server, root, label, expected):
                 actual.add(cue)
         game.require(actual == ({want} if want else set()),
                      f"{label}, {name}: expected {want}, got {sorted(actual)}")
+        if graphical:
+            local = None if muted_refresh and name == game.PLAYERS[0] and want == REFRESH else want
+            rendered_window(graphical[name][0], before[name], local)
+            print(f"{label}: {name} packet={want}, local particle={PARTICLES.get(local)}", flush=True)
 
 
 def near(server, players):
@@ -79,6 +95,12 @@ def scenario(args, root, archive):
     a, b = game.PLAYERS
     port = game.initialize_world(root)
     config = root / "server/config/lootr-server.conf"
+    graphics = bool(getattr(args, "offscreen_players", ()))
+
+    def check(server, players, label, expected, *, muted_refresh=False):
+        cue_window(server, root, label, expected, graphical=players if graphics else None,
+                   muted_refresh=muted_refresh)
+
     if archive:
         with game.phase(args, root, port, "baseline", archive) as (server, players):
             game.setup(server)
@@ -89,13 +111,12 @@ def scenario(args, root, archive):
                          "The baseline should have exactly one spent claim")
     config.write_text(CONFIG)
     phase = "upgrade" if archive else "fresh"
-    with game.phase(args, root, port, phase, args.candidate,
-                    start_capture=args.start_capture) as (server, players):
+    with game.phase(args, root, port, phase, args.candidate, capture=True) as (server, players):
         if not archive:
             game.setup(server)
             game.console(server, f"lootr prepare {game.SITE}")
             near(server, players)
-            cue_window(server, root, phase, (UNOPENED, UNOPENED))
+            check(server, players, phase, (UNOPENED, UNOPENED))
             game.require(all(game.claim(server, name) is None for name in game.PLAYERS),
                          "Unopened cues created a claim")
             game.open_claim(server, players, a)
@@ -105,9 +126,9 @@ def scenario(args, root, archive):
         game.require("Scheduled Lootr refresh" in result, result)
         deadline = game.console(server, f"data get block {game.SITE} lootr_refresh_at")
         near(server, players)
-        cue_window(server, root, phase, (REFRESH, UNOPENED))
+        check(server, players, phase, (REFRESH, UNOPENED))
         game.console(server, f"gamemode spectator {a}")
-        cue_window(server, root, phase, (None, UNOPENED))
+        check(server, players, phase, (None, UNOPENED))
         game.console(server, f"gamemode survival {a}")
         # A is now next to ordinary storage and outside the private barrel's
         # range. That ordinary barrel must not acquire a Lootr hint or claim.
@@ -117,25 +138,28 @@ def scenario(args, root, archive):
             server, f"item replace block {DISTANT_VANILLA} container.0 with {game.CONTROL_LOOT}"),
             "Could not stock the distant ordinary barrel")
         game.console(server, f"tp {a} 13.5 100 3.5")
-        cue_window(server, root, phase, (None, UNOPENED))
+        check(server, players, phase, (None, UNOPENED))
         near(server, players)
         game.console(server, f'data merge block {game.SITE} {{lootr_generation:"fixture-invalid"}}')
-        cue_window(server, root, phase, (None, UNOPENED))
+        check(server, players, phase, (None, UNOPENED))
         game.open_claim(server, players, b)
         players[b][0].ask("close")
         game.check_state(server, second_spent=False)
 
-    with game.phase(args, root, port, "restart", args.candidate,
-                    start_capture=args.start_capture) as (server, players):
+    if graphics:
+        client_config = root / a / "config/lootr-client.conf"
+        client_config.parent.mkdir(exist_ok=True)
+        client_config.write_text("unopened_particles=true\nrefresh_particles=false\ndecay_particles=true\n")
+    with game.phase(args, root, port, "restart", args.candidate, capture=True) as (server, players):
         near(server, players)
-        cue_window(server, root, "restart", (None, None))
+        check(server, players, "restart", (None, None))
         game.require(game.console(server, f"data get block {game.SITE} lootr_generation")
                      .endswith('"fixture-invalid"'), "Unreadable generation was overwritten")
         game.console(server, f"data merge block {game.SITE} {{lootr_generation:42L}}")
-        cue_window(server, root, "restart", (REFRESH, REFRESH))
+        check(server, players, "restart", (REFRESH, REFRESH), muted_refresh=graphics)
         result = game.console(server, f"lootr schedule-decay {game.SITE}")
         game.require("Scheduled Lootr decay" in result, result)
-        cue_window(server, root, "restart", (DECAY, DECAY))
+        check(server, players, "restart", (DECAY, DECAY))
         game.require(game.console(server, f"data get block {game.SITE} lootr_refresh_at") == deadline,
                      "The saved refresh deadline was changed")
         game.check_state(server, second_spent=False)
@@ -176,12 +200,7 @@ def main():
     if args.runtime_dir:
         game.runtime(args.runtime_dir, server=True)
         game.runtime(args.runtime_dir, server=False)
-    git = ["git", "-C", args.capture_source]
-    head = subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip()
-    game.require(head == game.REV, "Packet capture must use the pinned Horizon source revision")
-    subprocess.run([*git, "diff", "--quiet", "HEAD", "--", "tools/net_capture.py",
-                    "crates/horizon-protocol/src/ids.rs"], check=True)
-    args.start_capture = runpy.run_path(str(args.capture_source / "tools/net_capture.py"))["start_background"]
+    args.start_capture = game.load_capture_decoder(args.capture_source)
     modes = [("fresh", None)]
     if args.baseline:
         modes.append(("upgrade", args.baseline))

@@ -24,6 +24,26 @@ const MODELS: [&str; 8] = [
     "lootr:block/lootr_shulker_unclaimed",
     "lootr:block/lootr_shulker_claimed",
 ];
+const OPEN_BARREL_MODELS: [&str; 2] = [
+    "lootr:block/lootr_barrel_unclaimed_open",
+    "lootr:block/lootr_barrel_claimed_open",
+];
+
+fn draw_models(kind: usize, claimed: bool, state: &str) -> impl Iterator<Item = &'static str> {
+    let index = kind * 2;
+    let open = KINDS[kind] == BARREL && property(state, "open") == Some("true");
+    // An incomplete resource pack can drop an open model. Prefer the
+    // viewer's closed style to silently replacing their sides with another
+    // style just to preserve the common open front.
+    [
+        open.then_some(OPEN_BARREL_MODELS[usize::from(claimed)]),
+        Some(MODELS[index + usize::from(claimed)]),
+        (open && claimed).then_some(OPEN_BARREL_MODELS[0]),
+        claimed.then_some(MODELS[index]),
+    ]
+    .into_iter()
+    .flatten()
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct Chunk {
@@ -242,7 +262,12 @@ impl Appearance {
     }
 
     pub(crate) fn standalone_models(event: &mut api::StandaloneModelsEvent<'_>) {
-        event.models.extend(MODELS.into_iter().map(str::to_owned));
+        event.models.extend(
+            MODELS
+                .into_iter()
+                .chain(OPEN_BARREL_MODELS)
+                .map(str::to_owned),
+        );
     }
 
     /// Call after timer/claim changes in the BE tick. A true return means the added
@@ -551,16 +576,14 @@ impl Appearance {
         });
         // RenderAssets is a published lookup, not a bake. Resolve against this
         // seat's current store rather than share opaque generations across Games.
-        let lookup = |index| {
-            api::Identifier::parse(MODELS[index])
+        let state = host.block_state_string(event.state).unwrap_or_default();
+        let Some(model) = draw_models(kind, claimed, &state).find_map(|id| {
+            api::Identifier::parse(id)
                 .ok()
                 .and_then(|name| host.render_assets().model(&name).ok())
-        };
-        let Some(model) = lookup(kind * 2 + usize::from(claimed)).or_else(|| lookup(kind * 2))
-        else {
+        }) else {
             return;
         };
-        let state = host.block_state_string(event.state).unwrap_or_default();
         let (x, y) = turns(property(&state, "facing").unwrap_or("north"));
         if let Some(level) = host.local_player().and_then(|player| player.level(host)) {
             let light = crate::appearance_light::sample(host, level, event.pos, event.draw.light());
@@ -974,6 +997,48 @@ mod tests {
         assert!(storage::has_inventory(&data, 0xab));
         assert!(!storage::has_inventory(&data, 0xac));
         assert_eq!(claimants(&data), BTreeSet::from([0xab]));
+    }
+
+    #[test]
+    fn public_open_front_does_not_replace_private_barrel_style() {
+        use serde_json::{Value, from_str};
+        let kind = KINDS.iter().position(|&kind| kind == BARREL).unwrap();
+        for (claimed, style, asset) in [
+            (
+                false,
+                "unclaimed",
+                include_str!("../assets/lootr/models/block/lootr_barrel_unclaimed_open.json"),
+            ),
+            (
+                true,
+                "claimed",
+                include_str!("../assets/lootr/models/block/lootr_barrel_claimed_open.json"),
+            ),
+        ] {
+            let asset: Value = from_str(asset).unwrap();
+            assert_eq!(asset["parent"], format!("lootr:block/lootr_barrel_{style}"));
+            assert_eq!(
+                asset["textures"]["front"],
+                "minecraft:block/barrel_top_open"
+            );
+            assert_eq!(asset["textures"].as_object().unwrap().len(), 1);
+            let mut open = draw_models(kind, claimed, "lootr:lootr_barrel[facing=east,open=true]");
+            let own_open = format!("lootr:block/lootr_barrel_{style}_open");
+            let own_closed = format!("lootr:block/lootr_barrel_{style}");
+            assert_eq!(open.next(), Some(own_open.as_str()));
+            assert_eq!(open.next(), Some(own_closed.as_str()));
+            if claimed {
+                assert_eq!(open.next(), Some(OPEN_BARREL_MODELS[0]));
+                assert_eq!(open.next(), Some(MODELS[kind * 2]));
+            }
+            assert_eq!(open.next(), None);
+            let mut legacy = draw_models(kind, claimed, "lootr:lootr_barrel[facing=east]");
+            assert_eq!(legacy.next(), Some(own_closed.as_str()));
+        }
+        assert_eq!(
+            draw_models(0, true, "lootr:lootr_chest[open=true]").next(),
+            Some(MODELS[1])
+        );
     }
 
     #[test]

@@ -1,7 +1,8 @@
 import struct
 import unittest
+from unittest.mock import Mock
 
-from check_linux_ambient import CUES, cue_payload, parse_gametime
+from check_linux_ambient import CUES, REFRESH, cue_payload, parse_gametime, rendered_window
 
 
 class AmbientCaptureTests(unittest.TestCase):
@@ -21,3 +22,16 @@ class AmbientCaptureTests(unittest.TestCase):
             for bad in ({"state": "configuration"}, {"dir": "c2s"}, {"name": "chat"}):
                 self.assertIsNone(cue_payload(entry | bad))
         self.assertIsNone(cue_payload(packet | {"data": b"\x0flootr:unopenedX".hex()}))
+
+    def test_local_render_counts_are_independent_of_packet_receipts(self):
+        client = Mock()
+        client.ask.return_value = {"renderer": {"backend": "Vulkan"},
+                                   "particles": {"minecraft:happy_villager": 3, "smoke": 1}}
+        before = rendered_window(client, None, None)
+        rendered_window(client, before, None)
+        with self.assertRaisesRegex(RuntimeError, "Local particle engine"):
+            rendered_window(client, before, REFRESH)
+        client.ask.return_value["particles"]["minecraft:happy_villager"] += 1
+        rendered_window(client, before, REFRESH)
+        with self.assertRaisesRegex(RuntimeError, "Local particle engine"):
+            rendered_window(client, before, None)

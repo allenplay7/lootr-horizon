@@ -86,6 +86,10 @@ diamond across both process restarts. With the v0.4.4 baseline argument the
 same checks also run after a stopped-save upgrade. Read `result.json` for
 the successful cases, package mode and exact hashes.
 
-This is packet receipt on offline loopback. Rendered particles, local
-mute settings in the graphical client and Windows native installation
-still need their own checks.
+This is packet receipt on offline loopback. For the Windows graphical replay,
+use `tools/check_windows_gameplay.py --ambient-probe <source-directory>` with
+the normal checked candidate and stopped-save baseline. The decoder files
+must match the pinned Horizon source. Two offscreen clients compare their
+local particle counters with the dedicated server's packets. After a restart,
+one client mutes only refresh and must still get decay. The scenario writes
+only inside its new temporary world and profiles.

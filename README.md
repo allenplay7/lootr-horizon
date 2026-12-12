@@ -2,11 +2,26 @@
 
 An unofficial native Rust port of Lootr's personal structure loot for Horizon's Minecraft 26.3 build. Each player gets their own copy of a converted container's loot, and a world restart preserves what each player left behind. [Lootr upstream](https://github.com/LootrMinecraft/Lootr)
 
-Chunk preparation and per-player appearances are in development for v0.4.5. The published v0.4.4 prerelease uses first-open conversion and static unclaimed artwork; its release notes describe the released behavior.
+**Downloads** · [GitHub Releases](https://github.com/allenplay7/lootr-horizon/releases)
+
+**Development** · [Completion checklist](docs/COMPLETION.md) · [Parity and test evidence](docs/PARITY.md)
+
+The current [v0.4.5 prerelease](https://github.com/allenplay7/lootr-horizon/releases/tag/v0.4.5)
+targets Horizon Nightly **2026-12-06 · 11cd443**, Minecraft **26.3**, and mod API **0.2**.
+Both native and WebAssembly packages were checked on the pinned host with a
+fresh world, a v0.4.4 save upgrade, two independent players, and restarts.
+The port still has [open parity work](docs/COMPLETION.md).
 
 ## Install and play
 
-Download the `.hmod` from Releases, add it to a Horizon instance, and build its native mods. Use Horizon revision `11cd4438f756aa5ed1fb90802dfde0cf7a9e38be` and mod API 0.2. Multiplayer clients and servers need the same mod and Horizon build. Back up an existing world before enabling the mod because converted containers use this mod's block and block-entity IDs. [Horizon mod guide](https://playhorizon.dev/docs/make-a-mod) · [Pinned SDK inputs](reference/horizon-sdk/README.md)
+Download **one** `.hmod` from a release that names your exact Horizon game
+build. For `lootr-0.4.5.hmod`, use the launcher's native mod build step after
+adding it to the instance. For `lootr-0.4.5-wasm.hmod`, install the compiled
+Wasm package without a native build. A launcher update does not change the
+target game build. Clients and servers should use the same Horizon build
+and Lootr variant. Back up your save and stop the server before installing
+or upgrading. Converted containers use Lootr-specific block and
+block-entity IDs. Do not install both variants together. [Horizon mod guide](https://playhorizon.dev/docs/make-a-mod) · [Development SDK pin](reference/horizon-sdk/README.md)
 
 An untouched, unlocked chest, trapped chest, barrel, or shulker box with a pending loot table converts after its chunk loads, on the next safe level tick. Automatic conversion leaves named, stocked, locked, malformed and custom-metadata containers untouched, honors the conversion filters, and creates no player claims or timer deadlines. The existing first-open conversion remains available. Eligible halves of a double chest convert individually when their matching partner is loaded. Waterlogged chests retain their water. Colored shulkers use the shared Lootr shulker block, which drops an empty undyed shulker box. A converted trapped chest emits redstone power equal to its number of open personal menus, capped at 15. Converted containers give comparators a signal of 1 by default, matching upstream Lootr.
 
@@ -33,6 +48,7 @@ These commands require operator level 2. The position is in the command's execut
 ```text
 /lootr status <pos>
 /lootr inspect-claim <pos> <player-uuid>
+/lootr view-claim <pos> <player-uuid>
 /lootr openers <pos> [after-uuid]
 /lootr reset-all <pos>
 /lootr reset-player <pos> <online-player>
@@ -41,6 +57,7 @@ These commands require operator level 2. The position is in the command's execut
 /lootr reset-area-uuid <from> <to> <player-uuid>
 /lootr prepare <pos>
 /lootr force-chunk <pos>
+/lootr force-radius <pos> <1|2>
 /lootr inspect-area <from> <to>
 /lootr prepare-area <from> <to>
 /lootr schedule-refresh <pos>
@@ -50,13 +67,15 @@ These commands require operator level 2. The position is in the command's execut
 
 `inspect-claim` reads whether a UUID has a saved claim marker, including an offline or spent claim. `openers` lists up to eight canonical UUID markers at a time. Use the last shown UUID to fetch the next page. Neither command identifies players by name, reads item contents, changes a claim, or opens a menu. [Disposable inspection check](docs/QA-CLAIM-INSPECTION.md).
 
+On the development branch, `view-claim` is disabled by default. It is not in the v0.4.5 prerelease. Set `allow_claim_views = true` in the server configuration only if you want in-game level-2 operators to be able to see other players' saved items. The operator must be near the loaded holder. The command opens one read-only snapshot to the requesting player. It does not work from the console, functions, or command blocks, and it never rolls loot, changes a claim, starts a timer, or counts as opening a trapped chest. An empty spent claim can be viewed. A missing or unreadable claim is refused. The window closes if the saved claim changes, the holder becomes unreachable, or access is revoked. [Disposable claim-view check](docs/QA-CLAIM-INSPECTION.md#test-the-opt-in-saved-claim-view).
+
 `status` reports the number of players who claimed loot and the saved timer deadlines in game ticks. `reset-all` clears all personal inventories; `reset-player` clears one online player's claim; `reset-uuid` accepts a canonical or 32-digit hex UUID so an offline player's claim can be cleared. A successful reset closes only the affected menus. A targeted reset refuses an unreadable or ambiguous saved claim without deleting it or closing its menu. See the [disposable targeted-reset check](docs/QA-TARGETED-RESET.md). Reset commands keep the container's loot table and existing timer deadlines. The next open rolls fresh loot. `decay` removes the block without dropping its private inventories; a waterlogged chest leaves water behind.
 
 Use `preview-reset-area` from operator chat or the server console to count one player's resettable claims in the current dimension. The two corners are inclusive and may be given in either order. `reset-area-uuid` removes those claims together. Both commands refuse areas larger than 4,096 positions or containing more than 32 matching claims, an unloaded position, or an unreadable or ambiguous claim for that UUID. The preview changes nothing. The reset leaves ordinary containers, other players’ claims, stored loot tables and deadlines alone. It does not drop or grant items. Only the selected player's affected menu closes, and new loot rolls on their next open. See the [disposable area reset check](docs/QA-CLAIM-INSPECTION.md#bounded-area-reset).
 
 Use `prepare` to convert a supported loaded vanilla container that still has its pending loot table. It preserves the signed seed, facing, supported state and any literal custom title without rolling loot or creating a claim. Stocked, locked, paired, styled-name and otherwise unsupported containers stay vanilla. `inspect-area` lists up to eight candidates without changing anything. `prepare-area` rechecks and converts up to 32 eligible blocks across at most 4,096 loaded positions. An unexpected write failure stops the batch and reports any earlier conversions. The host does not roll back earlier block swaps. [Disposable preparation fixture](docs/QA-CLAIM-INSPECTION.md#prepare-pending-vanilla-storage).
 
-Use `force-chunk` to queue one already-loaded chunk for a conservative recheck on the next level tick. This is an explicit operator action and works with automatic conversion on chunk load off. It still honors the global conversion switch and dimension, table and namespace filters. It never loads or generates chunks, rolls loot, resets claims or converts stocked storage. [Disposable queue fixture](docs/QA-FORCE-CHUNK.md).
+Use `force-chunk` to queue one already-loaded chunk for a conservative recheck. On the development branch, use `force-radius` to include loaded chunks up to one or two chunks away, including diagonals. This command is not in the v0.4.5 prerelease. The queue processes up to four operator requests per level tick and refuses an entire request if it would exceed 25 outstanding operator chunks. This is an explicit operator action and works with automatic conversion on chunk load off. It still honors the global conversion switch and dimension, table and namespace filters. It never loads or generates chunks, rolls loot, resets claims or converts stocked storage. [Disposable queue fixture](docs/QA-FORCE-CHUNK.md).
 
 `schedule-refresh` and `schedule-decay` save or replace just the selected deadline using the current `refresh_ticks` or `decay_ticks` duration. The command is refused when that duration is zero. Scheduling does not change any loot or close any menus before the deadline. The existing `decay` command remains immediate.
 
@@ -113,12 +132,16 @@ python tools/package.py
 
 The package command writes `dist/lootr-0.4.5.hmod` and its SHA-256. Pass `--cli PATH` to use an existing build of the pinned CLI. The script validates the actual archive and checks the extracted source for native and WebAssembly builds.
 
-### Run gameplay checks without Windows
+### Run gameplay checks
 
 The [Linux headless fixture](docs/QA-LINUX.md) installs Lootr on a real
 Horizon dedicated server and drives two local clients. It checks a fresh world,
 private claims across restart, and a save upgrade when given an older package.
 It supports both Wasm and API-only Linux native source archives.
+Use the [Flowberry Windows fixtures](docs/QA-FLOWBERRY-WINDOWS.md) for
+executable preflight and installed dedicated-server gameplay. The
+[interactive LAN fixture](docs/QA-TRAPPED-MULTIPLAYER.md) separately tests
+an authenticated remote client and trapped-chest behavior.
 
 ### Verify assets after publication
 

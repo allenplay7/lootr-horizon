@@ -18,6 +18,9 @@ decay_loot_tables =
 decay_modids =
 # Upstream Lootr powers a comparator on a private container by default.
 power_comparators = true
+# Allows an in-game level-2 operator to view another UUID's saved loot.
+allow_claim_views = false
+
 # Opt-in nearby hints sent only to each intended viewer.
 ambient_unopened_particles = false
 ambient_timer_particles = false
@@ -44,6 +47,7 @@ pub struct Settings {
     refresh_ticks: i64,
     decay_ticks: i64,
     power_comparators: bool,
+    allow_claim_views: bool,
     ambient_unopened_particles: bool,
     ambient_timer_particles: bool,
     conversion_enabled: bool,
@@ -113,6 +117,7 @@ impl Default for Settings {
             refresh_ticks: 0,
             decay_ticks: 0,
             power_comparators: true,
+            allow_claim_views: false,
             ambient_unopened_particles: false,
             ambient_timer_particles: false,
             conversion_enabled: true,
@@ -137,6 +142,10 @@ pub enum Timer {
 }
 
 impl Settings {
+    pub(super) fn allow_claim_views(&self) -> bool {
+        self.allow_claim_views
+    }
+
     pub fn invalid_config() -> Self {
         Self {
             conversion_enabled: false,
@@ -168,6 +177,7 @@ impl Settings {
                         _ => return None,
                     };
                 }
+                "allow_claim_views" => settings.allow_claim_views = value.parse().ok()?,
                 "ambient_unopened_particles" => {
                     settings.ambient_unopened_particles = value.parse().ok()?;
                 }
@@ -365,8 +375,16 @@ pub fn generation(data: &Compound) -> i64 {
     read_tick(data, GENERATION).unwrap_or_default()
 }
 
+pub(super) fn read_generation(data: &Compound) -> Result<i64, ()> {
+    match data.get(&GENERATION.into()) {
+        None => Ok(0),
+        Some(Tag::Long(value)) => Ok(*value),
+        _ => Err(()),
+    }
+}
+
 pub(crate) fn generation_is_readable(data: &Compound) -> bool {
-    matches!(data.get(&GENERATION.into()), None | Some(Tag::Long(_)))
+    read_generation(data).is_ok()
 }
 
 pub(super) fn try_reset_claims(host: &dyn Host, data: &mut Compound) -> bool {

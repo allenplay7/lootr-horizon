@@ -57,7 +57,7 @@ def run(cfg):
     except Exception:
         for log in sorted(output.glob("*/*/*.log")):
             print(f"\n{log.relative_to(output)}", flush=True)
-            print("\n".join(log.read_text(errors="replace").splitlines()[-16:]), flush=True)
+            print("\n".join(log.read_text(errors="replace").splitlines()[-100:]), flush=True)
         raise
     finally:
         for folder in output.glob("*/*/.horizon-cache"):

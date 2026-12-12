@@ -55,12 +55,7 @@ impl CriterionTest for LootedScore {
 /// Fire in the owner's server context after their personal menu opens. The
 /// host owns advancement progress and awards each advancement only once.
 /// Reopening an old claim can earn a new advancement without rerolling loot.
-pub(crate) fn opened(
-    host: &mut dyn ServerHost,
-    player: PlayerRef,
-    block: &str,
-    first_claim: bool,
-) {
+pub(crate) fn opened(host: &mut dyn ServerHost, player: PlayerRef, block: &str, first_claim: bool) {
     if let Some(trigger) = opened_trigger(block) {
         // Feedback is best-effort. It must not change or roll back a saved claim.
         let _ = player.trigger_criterion(host, &trigger, Arc::new(Opened));
@@ -202,10 +197,7 @@ mod tests {
             ten.test(&Conditions(r#"{"score":{"min":10,"max":25}}"#)),
             Ok(true)
         );
-        assert_eq!(
-            ten.test(&Conditions(r#"{"score":{"min":11}}"#)),
-            Ok(false)
-        );
+        assert_eq!(ten.test(&Conditions(r#"{"score":{"min":11}}"#)), Ok(false));
         assert_eq!(ten.test(&Conditions("{}")), Ok(false));
         assert_eq!(
             ten.test(&Conditions("not-json")),

@@ -352,13 +352,10 @@ impl Lootr {
                 // Newly converted holders already open from the level tick.
                 // Wait for that same server context when use opens an existing
                 // holder during a remote player's action.
-                self.opening_awards
-                    .lock()
-                    .unwrap()
-                    .insert(
-                        (container.level, player.uuid()),
-                        (container, window, first_claim),
-                    );
+                self.opening_awards.lock().unwrap().insert(
+                    (container.level, player.uuid()),
+                    (container, window, first_claim),
+                );
             }
             Ok(None) => {}
             Err(()) => {

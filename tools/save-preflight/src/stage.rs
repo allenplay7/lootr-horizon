@@ -207,6 +207,7 @@ pub(super) const PORTABLE_STACK_LIMITS: &[(&str, i32)] = &[
     ("minecraft:wheat", 64),
     ("minecraft:wheat_seeds", 64),
     ("minecraft:white_wool", 64),
+    ("minecraft:wild_armor_trim_smithing_template", 64),
     ("minecraft:wooden_axe", 1),
     ("minecraft:yellow_dye", 64),
 ];

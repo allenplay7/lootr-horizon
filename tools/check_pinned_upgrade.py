@@ -265,7 +265,7 @@ if __name__ == "__main__":
                         help="Java world dimension in which to write the two test containers")
     parser.add_argument("--fixture-table",
                         choices=("simple_dungeon", "abandoned_mineshaft", "desert_pyramid", "ancient_city",
-                                 "end_city_treasure", "ruined_portal", "bastion_other",
+                                 "end_city_treasure", "jungle_temple", "ruined_portal", "bastion_other",
                                  "bastion_treasure", "bastion_hoglin_stable",
                                  "buried_treasure", "shipwreck_supply", "shipwreck_map", "pillager_outpost",
                                  "underwater_ruin_big", "underwater_ruin_small",

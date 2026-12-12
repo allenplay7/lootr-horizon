@@ -142,6 +142,9 @@ public final class JavaLootrFixture implements FabricGameTest {
             case "abandoned_mineshaft" -> new String[]{"activator_rail", "detector_rail",
                 "glow_berries", "iron_pickaxe", "lapis_lazuli", "powered_rail", "rail", "torch"};
             case "desert_pyramid" -> new String[]{"dune_armor_trim_smithing_template", "sand", "spider_eye"};
+            case "jungle_temple" -> new String[]{"wild_armor_trim_smithing_template", "bamboo",
+                "gold_ingot", "iron_ingot", "bone", "rotten_flesh", "emerald", "saddle",
+                "iron_horse_armor", "golden_horse_armor", "diamond_horse_armor"};
             case "buried_treasure" -> new String[]{"cooked_cod", "cooked_salmon", "heart_of_the_sea",
                 "iron_sword", "leather_chestplate", "potion", "prismarine_crystals", "tnt"};
             case "nether_bridge" -> new String[]{"flint_and_steel", "golden_chestplate", "golden_sword",
@@ -406,6 +409,17 @@ public final class JavaLootrFixture implements FabricGameTest {
                         default -> 1;
                     };
                 }
+                if (table.equals("jungle_temple")) {
+                    count = switch (extras[i]) {
+                        case "wild_armor_trim_smithing_template", "emerald" -> 2;
+                        case "bamboo" -> 7;
+                        case "gold_ingot" -> 5;
+                        case "iron_ingot" -> 4;
+                        case "bone" -> 6;
+                        case "rotten_flesh" -> 3;
+                        default -> 1;
+                    };
+                }
                 if (table.equals("village/village_fisher")) {
                     count = switch (extras[i]) {
                         // The loot table's three unstackable buckets occupy three slots.
@@ -661,6 +675,9 @@ public final class JavaLootrFixture implements FabricGameTest {
                 }
                 if (table.equals("village/village_mason") || table.equals("village/village_butcher")) {
                     stackCap = 64;
+                }
+                if (table.equals("jungle_temple")) {
+                    stackCap = extras[i].equals("saddle") || extras[i].endsWith("_horse_armor") ? 1 : 64;
                 }
                 if (table.equals("bastion_treasure") || table.equals("bastion_hoglin_stable")) {
                     var sword = extras[i].equals("diamond_sword");

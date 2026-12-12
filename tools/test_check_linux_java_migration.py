@@ -80,19 +80,19 @@ class JavaMigrationFixtureTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "diamond_chestplate changed"):
                 migration.check_end_city_gear(f"[{diamond}, {iron}]", trimmed=False)
 
-    def test_end_city_private_menu_checks_occupied_holder_slots_without_player_slots(self):
+    def test_private_menu_checks_occupied_holder_slots_without_player_slots(self):
         outside = {"slot": 8, "stack": {"item": "minecraft:diamond", "count": 5}}
         inside = {"slot": 300, "stack": {"item": "minecraft:iron_sword", "count": 1}}
         menu = {"screen": "inventory", "carried": None, "slots": [outside]}
-        self.assertTrue(migration.end_city_menu_matches(menu, Counter()))
+        self.assertTrue(migration.private_menu_matches(menu, Counter()))
         menu["slots"].append(inside)
-        self.assertFalse(migration.end_city_menu_matches(menu, Counter()))
+        self.assertFalse(migration.private_menu_matches(menu, Counter()))
         stocked = Counter({"minecraft:iron_sword": 1})
-        self.assertTrue(migration.end_city_menu_matches(menu, stocked))
-        self.assertFalse(migration.end_city_menu_matches(
+        self.assertTrue(migration.private_menu_matches(menu, stocked))
+        self.assertFalse(migration.private_menu_matches(
             {**menu, "slots": [outside, inside, inside]}, Counter({"minecraft:iron_sword": 2})))
-        self.assertFalse(migration.end_city_menu_matches({**menu, "screen": "other"}, stocked))
-        self.assertFalse(migration.end_city_menu_matches({**menu, "carried": inside["stack"]}, stocked))
+        self.assertFalse(migration.private_menu_matches({**menu, "screen": "other"}, stocked))
+        self.assertFalse(migration.private_menu_matches({**menu, "carried": inside["stack"]}, stocked))
 
     def test_refuses_wrong_export_tag_table_or_offline_identity(self):
         manifest = {
@@ -119,15 +119,15 @@ class JavaMigrationFixtureTests(unittest.TestCase):
                 valid = {**manifest, "loot_table": table}
                 path.write_text(json.dumps(valid))
                 self.assertEqual(migration.read_fixture(root), valid)
-            for kind in ("chest", "barrel"):
-                selected = {**manifest, "loot_table": migration.TRIAL_INTERSECTION_CHEST,
-                            "lootr_kind": kind}
-                path.write_text(json.dumps(selected))
-                if kind == "chest":
-                    self.assertEqual(migration.read_fixture(root), selected)
-                else:
-                    with self.assertRaisesRegex(RuntimeError, "unedited disposable"):
-                        migration.read_fixture(root)
+            for table in (migration.TRIAL_INTERSECTION_CHEST, migration.JUNGLE_TEMPLE):
+                for kind in ("chest", "barrel"):
+                    selected = {**manifest, "loot_table": table, "lootr_kind": kind}
+                    path.write_text(json.dumps(selected))
+                    if kind == "chest":
+                        self.assertEqual(migration.read_fixture(root), selected)
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, "unedited disposable"):
+                            migration.read_fixture(root)
             for table in (migration.BASTION_TREASURE, migration.BASTION_STABLE):
                 nether = {**manifest, "loot_table": table, "dimension": migration.NETHER}
                 path.write_text(json.dumps(nether))

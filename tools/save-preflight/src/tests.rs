@@ -3110,6 +3110,43 @@ const BASTION_STABLE_SAMPLE: &[(&str, i32)] = &[
     ("minecraft:gold_nugget", 8),
 ];
 
+const JUNGLE_TEMPLE_SAMPLE: &[(&str, i32)] = &[
+    ("minecraft:wild_armor_trim_smithing_template", 2),
+    ("minecraft:bamboo", 7),
+    ("minecraft:gold_ingot", 5),
+    ("minecraft:iron_ingot", 4),
+    ("minecraft:bone", 6),
+    ("minecraft:rotten_flesh", 3),
+    ("minecraft:emerald", 2),
+    ("minecraft:saddle", 1),
+    ("minecraft:iron_horse_armor", 1),
+    ("minecraft:golden_horse_armor", 1),
+    ("minecraft:diamond_horse_armor", 1),
+];
+
+#[test]
+fn jungle_temple_keeps_plain_wild_templates_and_rejects_oversized_or_newer_gear() {
+    for &(id, count) in JUNGLE_TEMPLE_SAMPLE {
+        let plain = plain_stack(id, count);
+        assert_eq!(stage::portable_stack(&plain), Ok(plain));
+    }
+    let id = "minecraft:wild_armor_trim_smithing_template";
+    assert!(stage::portable_stack(&plain_stack(id, 65)).is_err());
+    let edited = Tag::compound([
+        ("id", text(id)),
+        ("count", Tag::Int(2)),
+        (
+            "components",
+            Tag::compound([("minecraft:custom_data", Tag::Compound(Compound::new()))]),
+        ),
+    ]);
+    assert!(stage::portable_stack(&edited).is_err());
+    for &(id, _) in &JUNGLE_TEMPLE_SAMPLE[7..] {
+        assert!(stage::portable_stack(&plain_stack(id, 2)).is_err());
+    }
+    assert!(stage::portable_stack(&plain_stack("minecraft:copper_horse_armor", 1)).is_err());
+}
+
 #[test]
 fn bastion_treasure_and_stable_keep_plain_templates_and_materials_without_patches() {
     for &(id, count) in BASTION_TREASURE_SAMPLE.iter().chain(BASTION_STABLE_SAMPLE) {
@@ -6335,6 +6372,7 @@ fn upstream_java_gametest_then_lootr_overlay() {
     let (table, extra_stacks) = match std::env::var("LOOTR_FIXTURE_TABLE").as_deref() {
         Ok("simple_dungeon") => (TABLE, &[][..]),
         Ok("ancient_city") => ("minecraft:chests/ancient_city", ANCIENT_CITY_SAMPLE),
+        Ok("jungle_temple") => ("minecraft:chests/jungle_temple", JUNGLE_TEMPLE_SAMPLE),
         Ok("end_city_treasure") => ("minecraft:chests/end_city_treasure", END_CITY_SAMPLE),
         Ok("ruined_portal") => ("minecraft:chests/ruined_portal", RUINED_PORTAL_SAMPLE),
         Ok("bastion_other") => ("minecraft:chests/bastion_other", BASTION_SAMPLE),

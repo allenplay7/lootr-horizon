@@ -1,0 +1,53 @@
+name: Verify private ambient feedback on Flowberry Windows
+on:
+  push:
+    branches: [qa/flowberry-lootr]
+    paths:
+      - .github/workflows/flowberry-ambient.yml
+      - tools/stage_flowberry_ambient.py
+permissions:
+  contents: read
+concurrency:
+  group: lootr-flowberry-windows
+  cancel-in-progress: false
+jobs:
+  windows-native-ambient:
+    runs-on: [self-hosted, windows, flowberry-windows]
+    timeout-minutes: 28
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          path: qa-transfer
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: 889bf632f25f2d1ac427bb2dd64cbd1b7c1b6e8a
+          path: gameplay
+      - name: Stage checked native package and pinned two-file decoder
+        shell: cmd
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python qa-transfer/tools/stage_flowberry_ambient.py
+      - name: Verify the prior published native package
+        shell: cmd
+        working-directory: gameplay
+        env:
+          LOOTR_AMBIENT_STAGE: ${{ runner.temp }}\lootr-ambient-${{ github.run_id }}-${{ github.run_attempt }}
+        run: >-
+          python -c "from pathlib import Path; import os,sys; sys.path.insert(0,'tools'); from check_windows_runtime import fetch;
+          fetch('https://github.com/allenplay7/lootr-horizon/releases/download/v0.4.4/lootr-0.4.4.hmod',
+          Path(os.environ['LOOTR_AMBIENT_STAGE'])/'lootr-0.4.4.hmod',
+          78020, '07fcb290928a3b1b1f6d41d9bcdf214afebf0185808c4c66518b78bfb949d0a0')"
+      - name: Compare two players' packets and local particles through save and restart
+        shell: cmd
+        working-directory: gameplay
+        env:
+          LOOTR_AMBIENT_STAGE: ${{ runner.temp }}\lootr-ambient-${{ github.run_id }}-${{ github.run_attempt }}
+        run: >-
+          python tools/check_windows_gameplay.py --native
+          --candidate "%LOOTR_AMBIENT_STAGE%\lootr-ambient-fixture.hmod"
+          --baseline "%LOOTR_AMBIENT_STAGE%\lootr-0.4.4.hmod"
+          --ambient-probe "%LOOTR_AMBIENT_STAGE%\capture"
+          --resources "%GITHUB_WORKSPACE%\..\lootr-fixtures\nightly-2026-12-06-11cd443-resources"
+          --output-dir "%RUNNER_TEMP%"

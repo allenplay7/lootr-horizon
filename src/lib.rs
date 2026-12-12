@@ -1432,7 +1432,7 @@ mod command_tests {
                 commands: &mut commands,
             },
         );
-        assert_eq!(commands.len(), 17);
+        assert_eq!(commands.len(), 18);
         assert!(commands.iter().all(|command| command.level == 2));
         assert!(
             commands.iter().any(
@@ -1501,6 +1501,7 @@ mod command_tests {
         ] {
             for action in [
                 "inspect-claim",
+                "view-claim",
                 "openers",
                 "preview-reset-area",
                 "reset-area-uuid",
@@ -1526,6 +1527,7 @@ mod command_tests {
                 ));
                 let denial = if matches!(source, api::CommandSource::CommandBlock { .. }) {
                     match action {
+                        "view-claim" => "Lootr claim views require an in-game operator.",
                         "preview-reset-area" | "reset-area-uuid" => {
                             "Lootr area reset requires player chat or the server console."
                         }

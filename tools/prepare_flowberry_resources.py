@@ -31,9 +31,17 @@ def prepare():
     output = persistent / (NIGHTLY + "-resources")
     if output.exists():
         raise RuntimeError("A previous resource directory exists. It will not be overwritten.")
-    subprocess.run(["java", "-version"], check=True)
     with tempfile.TemporaryDirectory(prefix="lootr-prep-", dir=os.environ["RUNNER_TEMP"]) as w:
         work = Path(w)
+        java_archive = work / "jdk25.zip"
+        fetch("https://github.com/adoptium/temurin25-binaries/releases/download/"
+              "jdk-25.0.5.1%2B2/OpenJDK25U-jdk_x64_windows_hotspot_25.0.5.1_2.zip",
+              java_archive, "849d380ab0a64d9098e7d3a2de28beb73841c3b255c8284f019ccd8748c5eb5b", "sha256")
+        java_dir = work / "jdk"
+        with ZipFile(java_archive) as package:
+            package.extractall(java_dir)
+        java_home, = (p for p in java_dir.iterdir() if (p / "bin/java.exe").is_file())
+        subprocess.run([str(java_home / "bin/java.exe"), "-version"], check=True)
         artifact = work / "horizon-windows-x64.zip"
         fetch(f"https://dl.playhorizon.dev/{NIGHTLY}/{artifact.name}", artifact, WINDOWS_SHA, "sha256")
         with ZipFile(artifact) as package:
@@ -83,8 +91,9 @@ def prepare():
             subprocess.run([str(release / "horizon-prepare.exe"), "--prepare", "--root", release,
                             "--version-json", meta, "--client-jar", home / "client.jar",
                             "--server-jar", home / "server.jar", "--libraries-dir", home / "libraries",
-                            "--assets-dir", assets, "--output", prepared],
-                           cwd=release, timeout=660, check=True)
+                            "--assets-dir", assets, "--java-home", java_home, "--output", prepared],
+                           cwd=release, timeout=660, check=True,
+                           env=os.environ | {"JAVA_HOME": str(java_home)})
             if not all((prepared / name).exists() for name in
                        ("horizon-resources.json", "horizon-prepare.json", "data")):
                 raise RuntimeError("Expected prepared resource outputs are missing")

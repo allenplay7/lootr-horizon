@@ -64,7 +64,7 @@ def run(cfg):
         # The Windows SDK uses the same entry executable for client and dedicated mode.
         distribution = output if cfg.native else install_distribution(output)
         args = SimpleNamespace(windows_runtime=distribution, candidate=cfg.candidate,
-                               resources=cfg.resources, native_builds={})
+                               resources=cfg.resources, native_builds={}, radius=cfg.radius)
         packages = prepare_packages(cfg, args, output)
         gameplay.scenario(args, output / "fresh")
         passed = ["fresh"]
@@ -80,7 +80,7 @@ def run(cfg):
         for folder in output.glob("*/*/.horizon-cache"):
             shutil.rmtree(folder)
     receipt = {"host": REV, "platform": "windows-x64", "package_type": "native" if cfg.native else "wasm",
-               "players": 2, "authentication": "offline-loopback", "passed": passed,
+               "players": 2, "authentication": "offline-loopback", "passed": passed, "radius_checked": cfg.radius,
                "packages": packages}
     (output / "result.json").write_text(json.dumps(receipt, indent=2) + "\n")
     print(json.dumps(receipt), flush=True)
@@ -95,6 +95,8 @@ if __name__ == "__main__":
     parser.add_argument("--native", action="store_true", help="install both archives as native")
     parser.add_argument("--baseline-native", action="store_true",
                         help="install the prior native release before upgrading to Wasm")
+    parser.add_argument("--radius", action="store_true",
+                        help="also run the operator radius and sparse loaded-chunk checks")
     options = parser.parse_args()
     if options.baseline_native and (options.baseline is None or options.native):
         parser.error("--baseline-native requires --baseline and a Wasm candidate")

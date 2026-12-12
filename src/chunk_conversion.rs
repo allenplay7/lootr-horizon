@@ -3,7 +3,7 @@
 //! pre-tick, as the pinned host's chunk-load contract requires.
 use crate::api::{Compound, LevelRef, ServerHost};
 use crate::{Settings, storage};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Mutex;
 
 fn eligible(
@@ -120,12 +120,21 @@ fn convert_chunk(
 }
 
 /// Cap the outstanding operator requests, independently of normal streaming.
-const MAX_OPERATOR_CHUNKS: usize = 16;
+const MAX_OPERATOR_RADIUS: i32 = 2;
+const MAX_OPERATOR_CHUNKS: usize = (2 * MAX_OPERATOR_RADIUS as usize + 1).pow(2);
+const OPERATOR_CHUNKS_PER_TICK: usize = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Request {
     Load,
     Operator,
+    Both,
+}
+
+impl Request {
+    fn has_operator(self) -> bool {
+        matches!(self, Self::Operator | Self::Both)
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -134,6 +143,9 @@ pub enum QueueResult {
     AlreadyQueued,
     Full,
 }
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct QueueFull;
 
 /// Only chunk identities cross the hook. No block entities or world writes are retained.
 #[derive(Default)]
@@ -145,32 +157,72 @@ pub fn chunk_at(pos: [i32; 3]) -> [i32; 2] {
     [pos[0].div_euclid(16), pos[2].div_euclid(16)]
 }
 
+/// A square of chunks, like Java Lootr's force_radius. Validate before enumerating.
+pub fn radius_chunks(pos: [i32; 3], radius: i32) -> Option<impl Iterator<Item = [i32; 2]>> {
+    if !(1..=MAX_OPERATOR_RADIUS).contains(&radius) {
+        return None;
+    }
+    let [x, z] = chunk_at(pos);
+    // Block positions are i32 and the chunk coordinates are sixteen times smaller.
+    Some(
+        (x - radius..=x + radius).flat_map(move |x| (z - radius..=z + radius).map(move |z| [x, z])),
+    )
+}
+
 impl Recheck {
     pub fn add(&self, dimension: &str, chunk: [i32; 2]) {
         self.chunks
             .lock()
             .unwrap()
             .entry((dimension.to_owned(), chunk))
+            .and_modify(|request| {
+                if *request == Request::Operator {
+                    *request = Request::Both;
+                }
+            })
             .or_insert(Request::Load);
     }
 
     pub fn queue_operator(&self, dimension: &str, chunk: [i32; 2]) -> QueueResult {
+        match self.queue_operator_batch(dimension, [chunk]) {
+            Ok(0) => QueueResult::AlreadyQueued,
+            Ok(_) => QueueResult::Added,
+            Err(QueueFull) => QueueResult::Full,
+        }
+    }
+
+    pub fn queue_operator_batch(
+        &self,
+        dimension: &str,
+        chunks: impl IntoIterator<Item = [i32; 2]>,
+    ) -> Result<usize, QueueFull> {
         let mut queued = self.chunks.lock().unwrap();
-        let key = (dimension.to_owned(), chunk);
-        if queued.get(&key) == Some(&Request::Operator) {
-            return QueueResult::AlreadyQueued;
-        }
-        if queued
+        let outstanding = queued
             .values()
-            .filter(|request| **request == Request::Operator)
-            .count()
-            >= MAX_OPERATOR_CHUNKS
-        {
-            return QueueResult::Full;
+            .filter(|request| request.has_operator())
+            .count();
+        let mut additions = BTreeSet::new();
+        for chunk in chunks {
+            let key = (dimension.to_owned(), chunk);
+            if !queued
+                .get(&key)
+                .is_some_and(|request| request.has_operator())
+            {
+                additions.insert(key);
+                if outstanding + additions.len() > MAX_OPERATOR_CHUNKS {
+                    return Err(QueueFull);
+                }
+            }
         }
-        // Upgrade a pending automatic request without adding a second scan.
-        queued.insert(key, Request::Operator);
-        QueueResult::Added
+        // Admission is all-or-nothing, including upgrades of automatic entries.
+        let added = additions.len();
+        for key in additions {
+            queued
+                .entry(key)
+                .and_modify(|request| *request = Request::Both)
+                .or_insert(Request::Operator);
+        }
+        Ok(added)
     }
 
     pub fn forget(&self, dimension: &str, chunk: [i32; 2]) {
@@ -189,12 +241,27 @@ impl Recheck {
 
     fn take(&self, dimension: &str, automatic: bool) -> Vec<[i32; 2]> {
         let mut queue = self.chunks.lock().unwrap();
+        // If streaming already asked for a scan, it takes precedence over
+        // the operator budget. The same scan satisfies both requests.
         let mut chunks: Vec<_> = queue
-            .extract_if(|(id, _), _| id == dimension)
-            .filter_map(|((_, pos), request)| {
-                (automatic || request == Request::Operator).then_some(pos)
+            .extract_if(|(id, _), request| {
+                id == dimension
+                    && (*request == Request::Load || automatic && *request == Request::Both)
+            })
+            .filter_map(|((_, pos), _)| automatic.then_some(pos))
+            .collect();
+        let mut operators: Vec<_> = queue
+            .iter()
+            .filter_map(|((id, pos), request)| {
+                (id == dimension && request.has_operator()).then_some(*pos)
             })
             .collect();
+        operators.sort_unstable();
+        operators.truncate(OPERATOR_CHUNKS_PER_TICK);
+        for pos in operators {
+            queue.remove(&(dimension.to_owned(), pos));
+            chunks.push(pos);
+        }
         chunks.sort_unstable();
         chunks
     }
@@ -207,11 +274,11 @@ impl Recheck {
         level: LevelRef,
         settings: &Settings,
     ) -> usize {
-        let chunks = self.take(level.dimension_id(), settings.convert_on_chunk_load());
         if !settings.conversion_enabled() {
+            self.clear_dimension(level.dimension_id());
             return 0;
         }
-        chunks
+        self.take(level.dimension_id(), settings.convert_on_chunk_load())
             .into_iter()
             .filter_map(|chunk| {
                 level
@@ -410,6 +477,106 @@ mod tests {
         assert_eq!(q.queue_operator("nether", [0, 0]), QueueResult::Added);
         q.clear_dimension("nether");
         assert!(q.take("nether", false).is_empty());
-        assert_eq!(q.take("overworld", false).len(), MAX_OPERATOR_CHUNKS - 1);
+        let mut drained = Vec::new();
+        loop {
+            let batch = q.take("overworld", false);
+            if batch.is_empty() {
+                break;
+            }
+            assert!(batch.len() <= OPERATOR_CHUNKS_PER_TICK);
+            drained.extend(batch);
+        }
+        assert_eq!(drained.len(), MAX_OPERATOR_CHUNKS - 1);
+    }
+
+    #[test]
+    fn radius_is_a_bounded_square_across_negative_chunk_edges() {
+        let center = [-1, 100, -17];
+        let ring: Vec<_> = radius_chunks(center, 1).unwrap().collect();
+        assert_eq!(ring.len(), 9);
+        assert_eq!(ring[0], [-2, -3]);
+        assert_eq!(ring[4], [-1, -2]);
+        assert_eq!(ring[8], [0, -1]);
+        assert_eq!(radius_chunks(center, 2).unwrap().count(), 25);
+        for invalid in [i32::MIN, -1, 0, 3, i32::MAX] {
+            assert!(radius_chunks(center, invalid).is_none());
+        }
+        assert_eq!(
+            radius_chunks([i32::MIN, 0, i32::MAX], 2).unwrap().count(),
+            25
+        );
+    }
+
+    #[test]
+    fn duplicate_coordinates_consume_one_slot_but_other_dimensions_are_distinct() {
+        let queue = Recheck::default();
+        assert_eq!(
+            queue.queue_operator_batch("overworld", (0..24).map(|x| [x, -1])),
+            Ok(24)
+        );
+        assert_eq!(
+            queue.queue_operator_batch("nether", std::iter::repeat_n([0, -1], 32)),
+            Ok(1)
+        );
+        assert_eq!(
+            queue.queue_operator("overworld", [0, -1]),
+            QueueResult::AlreadyQueued
+        );
+        assert_eq!(queue.queue_operator("nether", [1, -1]), QueueResult::Full);
+        assert_eq!(queue.take("nether", false), [[0, -1]]);
+        assert_eq!(queue.queue_operator("nether", [1, -1]), QueueResult::Added);
+    }
+
+    #[test]
+    fn overlapping_batches_coalesce_and_refusal_does_not_upgrade_loads() {
+        let q = Recheck::default();
+        assert_eq!(
+            q.queue_operator_batch("nether", (0..24).map(|x| [x, 0])),
+            Ok(24)
+        );
+        q.add("overworld", [0, 0]);
+        assert_eq!(
+            q.queue_operator_batch("overworld", [[0, 0], [1, 0]]),
+            Err(QueueFull)
+        );
+        assert_eq!(q.take("overworld", false), Vec::<[i32; 2]>::new());
+        q.add("overworld", [0, 0]);
+        assert_eq!(q.queue_operator_batch("overworld", [[0, 0], [0, 0]]), Ok(1));
+        assert_eq!(q.queue_operator_batch("overworld", [[0, 0], [0, 0]]), Ok(0));
+        assert_eq!(q.take("overworld", false), [[0, 0]]);
+        assert_eq!(q.take("nether", false), [[0, 0], [1, 0], [2, 0], [3, 0]]);
+    }
+
+    #[test]
+    fn deferred_operator_work_keeps_automatic_processing_and_unload_cancellation() {
+        let q = Recheck::default();
+        assert_eq!(
+            q.queue_operator_batch("overworld", (0..6).map(|x| [x, 0])),
+            Ok(6)
+        );
+        q.add("overworld", [10, 0]);
+        assert_eq!(
+            q.take("overworld", true),
+            [[0, 0], [1, 0], [2, 0], [3, 0], [10, 0]]
+        );
+        q.forget("overworld", [4, 0]);
+        assert_eq!(q.take("overworld", false), [[5, 0]]);
+    }
+    #[test]
+    fn overlapping_operator_requests_do_not_delay_or_repeat_automatic_scans() {
+        let q = Recheck::default();
+        let dimension = "overworld";
+        q.add(dimension, [6, 0]);
+        assert_eq!(
+            q.queue_operator_batch(dimension, (0..7).map(|x| [x, 0])),
+            Ok(7)
+        );
+        q.add(dimension, [5, 0]);
+        assert_eq!(
+            q.take(dimension, true),
+            [[0, 0], [1, 0], [2, 0], [3, 0], [5, 0], [6, 0]]
+        );
+        assert_eq!(q.take(dimension, true), [[4, 0]]);
+        assert!(q.take(dimension, true).is_empty());
     }
 }

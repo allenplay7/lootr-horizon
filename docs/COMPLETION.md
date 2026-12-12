@@ -8,14 +8,15 @@ linked and any relevant PRs are resolved.
 
 ## Current checked prerelease
 
-[v0.4.5](https://github.com/allenplay7/lootr-horizon/releases/tag/v0.4.5)
+[v0.4.6](https://github.com/allenplay7/lootr-horizon/releases/tag/v0.4.6)
 targets Horizon Nightly 2026-12-06 · `11cd4438f756aa5ed1fb90802dfde0cf7a9e38be`
 with Minecraft 26.3 and mod API 0.2. The released native and Wasm packages
-passed [Flowberry Windows dedicated gameplay](https://github.com/allenplay7/lootr-horizon/actions/runs/48913813602)
-with two independent players, fresh and upgraded disposable worlds, and
-restarts. The upgrade started with the published native v0.4.4 package.
-[Release-source CI](https://github.com/allenplay7/lootr-horizon/actions/runs/48911170542)
-was green, and [the published packages and checksum files were re-downloaded and verified](https://github.com/allenplay7/lootr-horizon/actions/runs/48914699789).
+passed [Flowberry Windows dedicated gameplay](https://github.com/allenplay7/lootr-horizon/actions/runs/48933153824)
+with two independent players, fresh disposable worlds, and a stopped upgrade
+from the published native v0.4.5 package. Private claims, ordinary storage,
+bounded chunk rechecks, and barrel state passed across restart.
+[Release-source CI](https://github.com/allenplay7/lootr-horizon/actions/runs/48932775467)
+was green at `0d8aa2ab7542`, and [both published asset pairs were re-downloaded and verified](https://github.com/allenplay7/lootr-horizon/actions/runs/48934030539).
 These results do not satisfy authenticated integrated LAN or close any
 remaining parity items.
 
@@ -38,11 +39,11 @@ open with the exact missing behavior and the change that would unblock it.
 
 ## Open PRs to resolve
 
-- [x] [#39 Barrel viewer state](https://github.com/allenplay7/lootr-horizon/pull/39) — merged after [Flowberry native](https://github.com/allenplay7/lootr-horizon/actions/runs/48922490706), [Wasm](https://github.com/allenplay7/lootr-horizon/actions/runs/48923076644), and [graphical](https://github.com/allenplay7/lootr-horizon/actions/runs/48923354489) fixtures. Not in v0.4.5. The wider #16 issue stays open.
-- [x] [#52 Private ambient feedback](https://github.com/allenplay7/lootr-horizon/pull/52) — verified with [native](https://github.com/allenplay7/lootr-horizon/actions/runs/48931099772) and [Wasm](https://github.com/allenplay7/lootr-horizon/actions/runs/48931445917) Flowberry graphical clients. Not in v0.4.5. The wider #16 issue stays open.
-- [x] [#58 Positional container sounds](https://github.com/allenplay7/lootr-horizon/pull/58) — merged after [native](https://github.com/allenplay7/lootr-horizon/actions/runs/48926091678) and [Wasm](https://github.com/allenplay7/lootr-horizon/actions/runs/48926576849) Windows two-player fixtures and the [integrated local listener](https://github.com/allenplay7/lootr-horizon/actions/runs/48926855173) passed. Not in v0.4.5. The wider #16 issue stays open.
-- [x] [#59 Bounded chunk rechecks](https://github.com/allenplay7/lootr-horizon/pull/59) — merged after the [Flowberry Windows fixture](https://github.com/allenplay7/lootr-horizon/actions/runs/48915849163) and Linux replay passed. Not in v0.4.5. The wider #17 issue stays open.
-- [x] [#68 Read-only saved claim inspection](https://github.com/allenplay7/lootr-horizon/pull/68) — opt-in snapshots passed [native Flowberry Windows checks](https://github.com/allenplay7/lootr-horizon/actions/runs/48920029075), including revocation and advanced client gestures. Not in v0.4.5. The wider #17 issue stays open.
+- [x] [#39 Barrel viewer state](https://github.com/allenplay7/lootr-horizon/pull/39) — merged after [Flowberry native](https://github.com/allenplay7/lootr-horizon/actions/runs/48922490706), [Wasm](https://github.com/allenplay7/lootr-horizon/actions/runs/48923076644), and [graphical](https://github.com/allenplay7/lootr-horizon/actions/runs/48923354489) fixtures. Included in v0.4.6. The wider #16 issue stays open.
+- [x] [#52 Private ambient feedback](https://github.com/allenplay7/lootr-horizon/pull/52) — verified with [native](https://github.com/allenplay7/lootr-horizon/actions/runs/48931099772) and [Wasm](https://github.com/allenplay7/lootr-horizon/actions/runs/48931445917) Flowberry graphical clients. Included in v0.4.6. The wider #16 issue stays open.
+- [x] [#58 Positional container sounds](https://github.com/allenplay7/lootr-horizon/pull/58) — merged after [native](https://github.com/allenplay7/lootr-horizon/actions/runs/48926091678) and [Wasm](https://github.com/allenplay7/lootr-horizon/actions/runs/48926576849) Windows two-player fixtures and the [integrated local listener](https://github.com/allenplay7/lootr-horizon/actions/runs/48926855173) passed. Included in v0.4.6. The wider #16 issue stays open.
+- [x] [#59 Bounded chunk rechecks](https://github.com/allenplay7/lootr-horizon/pull/59) — merged after the [Flowberry Windows fixture](https://github.com/allenplay7/lootr-horizon/actions/runs/48915849163) and Linux replay passed. Included in v0.4.6. The wider #17 issue stays open.
+- [x] [#68 Read-only saved claim inspection](https://github.com/allenplay7/lootr-horizon/pull/68) — opt-in snapshots passed [native Flowberry Windows checks](https://github.com/allenplay7/lootr-horizon/actions/runs/48920029075), including revocation and advanced client gestures. Included in v0.4.6. The wider #17 issue stays open.
 
 Check the linked PRs against current main before starting replacements.
 Verify and merge them, supersede them with linked evidence, or close them

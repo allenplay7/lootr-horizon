@@ -130,7 +130,7 @@ cargo install --locked --debug --git https://gitlab.com/horizon-rust/horizon --r
 python tools/package.py
 ```
 
-The package command writes `dist/lootr-0.4.5.hmod` and its SHA-256. Pass `--cli PATH` to use an existing build of the pinned CLI. The script validates the actual archive and checks the extracted source for native and WebAssembly builds.
+The package command writes `dist/lootr-<version>.hmod` and its SHA-256. Pass `--cli PATH` to use an existing build of the pinned CLI. The script validates the actual archive and checks the extracted source for native and WebAssembly builds.
 
 ### Run gameplay checks
 

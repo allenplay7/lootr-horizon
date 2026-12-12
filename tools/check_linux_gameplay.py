@@ -437,6 +437,7 @@ RADIUS_CHESTS = (("-2 100 0", -1002), ("-18 100 -1", -1018), ("18 100 0", -12341
 # An independently ticketed chest at the far-away radius-two square's corner.
 SPARSE_CENTER = "1056 100 1056"
 SPARSE_CHEST = ("1024 100 1024", -10241024)
+LOOTED_SITES = tuple(f"{x} 100 -3" for x in range(-3, 7))
 
 
 
@@ -520,6 +521,73 @@ def exercise_radius(server, players):
     wait(lambda: block_is(server, outer[0][0], "lootr:lootr_chest"), "radius-two outer conversion")
     radius_state(server, RADIUS_CHESTS)
     print("Radius one and two selected the expected loaded holders without rolling loot", flush=True)
+
+
+def score(server, holder, objective):
+    result = console(server, f"scoreboard players get {holder} {objective}")
+    match = re.search(r" has (-?\d+) ", result)
+    return int(match[1]) if match else 0
+
+
+def advancement(server, player, name):
+    result = console(server, f"execute as {player} if entity @s[advancements={{lootr:{name}=true}}]")
+    return "Test passed" in result
+
+
+def exercise_looted_advancements(server, players):
+    a, b = PLAYERS
+    console(server, "scoreboard objectives add lootr_qa_looted minecraft.custom:lootr.looted")
+    initial_a = score(server, a, "lootr_qa_looted")
+    initial_b = score(server, b, "lootr_qa_looted")
+    require(initial_a in (0, 1) and initial_b in (0, 1),
+            f"Unexpected initial Lootr counts: {initial_a}, {initial_b}")
+    created = 10 - initial_a
+    for index, site in enumerate(LOOTED_SITES[:created]):
+        result = console(server, f'setblock {site} minecraft:barrel[facing=east]'
+                                 f'{{LootTable:"lootr_qa:chests/sample",LootTableSeed:{7000 + index}L}}')
+        require("Changed" in result, result)
+        open_claim(server, players, a, site=site)
+        players[a][0].ask("close")
+        claim_a = claim(server, a, site)
+        require(claim_a is not None and claim_a.count(LOOT) == 1 and "count: 1" in claim_a,
+                f"Milestone claim was not retained at {site}: {claim_a}")
+        require(claim(server, b, site) is None, f"Milestone open created {b}'s claim at {site}")
+    require(score(server, a, "lootr_qa_looted") == 10, "The first owner did not reach 10 claims")
+    require(score(server, b, "lootr_qa_looted") == initial_b, "Another player's score changed")
+    require(advancement(server, a, "10loot"), "The 10-container advancement was not awarded")
+    require(not advancement(server, b, "10loot"), "The 10-container advancement leaked to another player")
+    require("Test failed" in console(server, f"execute positioned {LOOTED_SITES[0]} "
+                                             "if entity @e[type=minecraft:item,distance=..15]"),
+            "Milestone opens dropped an item")
+    print(f"{a} reached 10 first claims while {b} stayed at {initial_b}", flush=True)
+
+
+def check_looted_advancements_after_restart(server, players):
+    a, b = PLAYERS
+    require(score(server, a, "lootr_qa_looted") == 10, "Lootr score did not survive restart")
+    require(advancement(server, a, "10loot"), "Lootr milestone did not survive restart")
+    before_b = score(server, b, "lootr_qa_looted")
+    require(before_b in (0, 1) and not advancement(server, b, "10loot"),
+            "Another player gained the saved milestone")
+    site = LOOTED_SITES[0]
+    open_claim(server, players, a, site=site)
+    withdraw(players[a])
+    players[a][0].ask("close")
+    require(claim(server, a, site) == "{}", "The selected milestone claim was not exhausted")
+    open_claim(server, players, a, site=site)
+    withdraw(players[a])
+    players[a][0].ask("close")
+    require(score(server, a, "lootr_qa_looted") == 10,
+            "Reopening an existing claim incremented the Lootr score")
+    console(server, "scoreboard objectives add lootr_qa_result dummy")
+    console(server, f"execute store result score #items lootr_qa_result run clear {a} {LOOT} 0")
+    require(score(server, "#items", "lootr_qa_result") == 2,
+            "The milestone claim duplicated or lost the withdrawn emerald")
+    require("Test failed" in console(server, f"execute positioned {site} "
+                                             "if entity @e[type=minecraft:item,distance=..15]"),
+            "Milestone restart left a dropped item")
+    print("The 10-claim milestone, score and one exact payout survived restart without duplication",
+          flush=True)
 
 
 def client_message(client, snippet):
@@ -788,6 +856,8 @@ def scenario(args, root, old=None):
                 withdraw(players[name])
                 players[name][0].ask("close")
             check_state(server, second_spent=True)
+        if args.looted_advancements:
+            exercise_looted_advancements(server, players)
     if args.radius:
         config.write_text("convert_on_chunk_load=false\ndisable_conversion=true\n"
                           + ("allow_claim_views=true\n" if args.claim_view else ""))
@@ -812,6 +882,8 @@ def scenario(args, root, old=None):
             withdraw(players[name])
             players[name][0].ask("close")
         check_state(server, second_spent=True)
+        if args.looted_advancements:
+            check_looted_advancements_after_restart(server, players)
     print("PASS", "save upgrade" if old else "fresh world", "and process restart", flush=True)
 
 
@@ -853,6 +925,8 @@ def main():
     parser.add_argument("--claim-gestures", action="store_true",
                         help="attach a native test-only client for advanced snapshot gestures")
     parser.add_argument("--barrel-viewers", action="store_true", help="Check public barrel occupancy with two private viewers")
+    parser.add_argument("--looted-advancements", action="store_true",
+                        help="check first-claim statistics and the 10-container advancement")
     parser.add_argument("--only", choices=("fresh", "upgrade"), help="Run just one case")
     parser.add_argument("--output-dir", type=Path, default=Path(tempfile.gettempdir()),
                         help="Existing parent for a new disposable fixture directory")
@@ -860,8 +934,10 @@ def main():
     for key, path in vars(args).items():
         if isinstance(path, Path):
             setattr(args, key, path.resolve(strict=True))
-    if args.barrel_viewers and args.claim_view:
-        parser.error("check barrel viewers and claim views in separate disposable worlds")
+    optional = sum(bool(value) for value in (args.barrel_viewers, args.claim_view,
+                                              args.looted_advancements, args.sound_probe))
+    if optional > 1:
+        parser.error("check barrel viewers, claim views, sounds and milestones separately")
     if args.claim_gestures and (not args.claim_view or not args.native_sdk_dir):
         parser.error("--claim-gestures requires --claim-view and --native-sdk-dir")
     if args.only == "upgrade" and not args.baseline:
@@ -894,7 +970,8 @@ def main():
               "container_sound_receipts_checked": bool(args.sound_probe),
               "radius_checked": args.radius,
               "claim_view_checked": args.claim_view, "claim_gestures_checked": args.claim_gestures,
-              "barrel_viewers_checked": args.barrel_viewers}
+              "barrel_viewers_checked": args.barrel_viewers,
+              "looted_advancements_checked": args.looted_advancements}
     (root / "result.json").write_text(json.dumps(result, indent=2) + "\n")
     print(root / "result.json", flush=True)
 

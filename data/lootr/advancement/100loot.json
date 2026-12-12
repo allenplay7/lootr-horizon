@@ -1,0 +1,26 @@
+{
+  "parent": "lootr:50loot",
+  "display": {
+    "icon": {
+      "id": "minecraft:netherite_block",
+      "count": 1
+    },
+    "title": {
+      "translate": "lootr.advancements.100loot.title"
+    },
+    "description": {
+      "translate": "lootr.advancements.100loot.description"
+    },
+    "frame": "challenge",
+    "show_toast": true,
+    "announce_to_chat": false
+  },
+  "criteria": {
+    "opened": {
+      "trigger": "lootr:score",
+      "conditions": {
+        "score": 100
+      }
+    }
+  }
+}

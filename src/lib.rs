@@ -287,13 +287,19 @@ impl api::BlockEntityPart for TimerPart {
     }
 }
 
+struct OpeningAward {
+    holder: Container,
+    window: i32,
+    first_claim: bool,
+}
+
 #[derive(Default)]
 struct Lootr {
     ambient: Arc<ambient::Queue>,
     client_cues: Arc<claim_feedback::ClientCueSettings>,
     menus: MenuSessions,
     claim_views: claim_view::Views,
-    opening_awards: Mutex<HashMap<(LevelRef, u128), (Container, i32)>>,
+    opening_awards: Mutex<HashMap<(LevelRef, u128), OpeningAward>>,
     pending: Mutex<HashMap<u128, (Container, i64)>>,
     settings: Arc<Mutex<Settings>>,
     chunk_recheck: chunk_conversion::Recheck,
@@ -335,7 +341,7 @@ impl Lootr {
     fn open_for(&self, host: &mut dyn ServerHost, player: PlayerRef, container: Container) {
         let settings = self.settings.lock().unwrap().clone();
         match open(host, container, player.uuid(), &settings) {
-            Ok(Some((window, generation))) => {
+            Ok(Some((window, generation, first_claim))) => {
                 let previous = self.menus.lock().unwrap().insert(
                     player.uuid(),
                     Session {
@@ -352,10 +358,14 @@ impl Lootr {
                 // Newly converted holders already open from the level tick.
                 // Wait for that same server context when use opens an existing
                 // holder during a remote player's action.
-                self.opening_awards
-                    .lock()
-                    .unwrap()
-                    .insert((container.level, player.uuid()), (container, window));
+                self.opening_awards.lock().unwrap().insert(
+                    (container.level, player.uuid()),
+                    OpeningAward {
+                        holder: container,
+                        window,
+                        first_claim,
+                    },
+                );
             }
             Ok(None) => {}
             Err(()) => {
@@ -472,6 +482,9 @@ impl Hooks for Lootr {
     fn register(&self, registrar: &mut dyn Registrar, _: &RegistrationContext) {
         self.appearance.register(registrar);
         claim_feedback::register(registrar, Arc::clone(&self.client_cues));
+        registrar
+            .register_custom_stat("looted")
+            .expect("registered Lootr looted statistic");
         let kind = registrar
             .block_entity_type("lootr:personal_loot")
             .blocks(&[CHEST, TRAPPED_CHEST, BARREL, SHULKER])
@@ -1129,7 +1142,12 @@ impl Hooks for Lootr {
             .unwrap()
             .extract_if(|(candidate, _), _| *candidate == level)
             .collect();
-        for ((_, uuid), (holder, window)) in earned {
+        for ((_, uuid), award) in earned {
+            let OpeningAward {
+                holder,
+                window,
+                first_claim,
+            } = award;
             let matching_session = self
                 .menus
                 .lock()
@@ -1148,7 +1166,7 @@ impl Hooks for Lootr {
                 && let Some(block) = level.block(host, holder.pos)
             {
                 let kind = block.id(host);
-                advancements::opened(host, player, &kind);
+                advancements::opened(host, player, &kind, first_claim);
             }
         }
         self.barrel_view.flush(host, &self.menus, level);
@@ -1439,7 +1457,7 @@ fn open(
     container: Container,
     player: u128,
     settings: &Settings,
-) -> Result<Option<(i32, i64)>, ()> {
+) -> Result<Option<(i32, i64, bool)>, ()> {
     let Some(block) = container.level.block(host, container.pos) else {
         return Ok(None);
     };
@@ -1486,7 +1504,7 @@ fn open(
         slots,
         MenuReplace::CloseFirst,
     )
-    .map(|window| window.map(|id| (id, generation)))
+    .map(|window| window.map(|id| (id, generation, !claimed)))
     .map_err(|_| ())
 }
 

@@ -22,14 +22,19 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-          ref: b4bded1e4707283000e270d745cd81e846f59ed7
+          ref: 283cbcde940737316575234d1ee3513e55cabdc0
           path: gameplay
-      - name: Check the pinned Windows build tools
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+        with:
+          toolchain: 1.99.1
+          targets: wasm32-unknown-unknown
+      - name: Build the pinned Horizon packaging CLI
         shell: cmd
-        run: |
-          python --version
-          where cargo-horizon-mod
-          if errorlevel 1 exit /b 1
+        run: >-
+          cargo install --locked --debug
+          --git https://gitlab.com/horizon-rust/horizon
+          --rev 11cd4438f756aa5ed1fb90802dfde0cf7a9e38be
+          cargo-horizon-mod
       - name: Build checked native and Wasm candidates from PR 113
         shell: cmd
         run: python qa-transfer/tools/build_flowberry_milestones.py gameplay

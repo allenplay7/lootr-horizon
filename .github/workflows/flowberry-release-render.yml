@@ -1,0 +1,48 @@
+name: Capture the published Lootr v0.4.6 native barrel UI on Flowberry
+on:
+  push:
+    branches: [qa/flowberry-lootr]
+    paths:
+      - .github/workflows/flowberry-release-render.yml
+permissions:
+  contents: read
+concurrency:
+  group: lootr-flowberry-windows
+  cancel-in-progress: false
+jobs:
+  native-barrel-render:
+    runs-on: [self-hosted, windows, flowberry-windows]
+    timeout-minutes: 20
+    env:
+      LOOTR_RENDER_ID: v046-render-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 0d8aa2ab75428a42667c150249f81d77d09e1fbd
+          persist-credentials: false
+          path: gameplay
+      - name: Download and verify the published native archive into runner scratch
+        shell: cmd
+        working-directory: gameplay
+        run: >-
+          python -c "import os,sys; from pathlib import Path; sys.path.insert(0,'tools');
+          from check_windows_runtime import fetch;
+          root=Path(os.environ['RUNNER_TEMP'])/os.environ['LOOTR_RENDER_ID'];
+          root.mkdir(); fetch('https://github.com/allenplay7/lootr-horizon/releases/download/v0.4.6/lootr-0.4.6.hmod',
+          root/'lootr-0.4.6.hmod',144117,'e4a2fe8fce1566fd81bc0a99fc3abde9fe1a03cbc8bcaa3d00a46bc27b8dc600')"
+      - name: Render two players' barrel views in a fresh disposable world
+        shell: cmd
+        working-directory: gameplay
+        run: >-
+          python tools/check_windows_barrel_render.py
+          --candidate "%RUNNER_TEMP%\%LOOTR_RENDER_ID%\lootr-0.4.6.hmod"
+          --resources "%GITHUB_WORKSPACE%\..\lootr-fixtures\nightly-2026-12-06-11cd443-resources"
+          --output "%RUNNER_TEMP%\%LOOTR_RENDER_ID%\render"
+      - name: Keep screenshots and capture receipt only
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: lootr-v046-native-offscreen-barrel
+          path: ${{ runner.temp }}/${{ env.LOOTR_RENDER_ID }}/render/screenshots/*
+          if-no-files-found: warn
+          retention-days: 14

@@ -93,3 +93,20 @@ must match the pinned Horizon source. Two offscreen clients compare their
 local particle counters with the dedicated server's packets. After a restart,
 one client mutes only refresh and must still get decay. The scenario writes
 only inside its new temporary world and profiles.
+
+### Windows verification, 12 December 2026
+
+Replay against the pinned Horizon Nightly using the
+[native](https://github.com/allenplay7/lootr-horizon/actions/runs/48931099772)
+and [Wasm](https://github.com/allenplay7/lootr-horizon/actions/runs/48931445917)
+receipts. The scenarios use two real offscreen clients, with a separate fresh
+world and a stopped save created using published native v0.4.4. With different
+claims at the same holder, the clients create different local particles.
+After a restart, A receives refresh but creates no refresh particle, B
+still creates one, and both create decay. The receipt compares actual
+particle-engine counts, not screenshots or physical display output.
+
+The packet and save checks also cover Spectator, out-of-range silence,
+unreadable saved generations, restart and repair, timer precedence,
+unchanged ordinary storage, and exact one-item payouts without duplication.
+This is offline loopback, not authenticated integrated LAN.

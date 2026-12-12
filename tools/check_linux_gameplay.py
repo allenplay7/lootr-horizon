@@ -684,7 +684,7 @@ def exercise_barrel_viewers(server, players):
 
 
 @contextmanager
-def phase(args, root, port, label, archive, *, capture=False):
+def phase(args, root, port, label, archive, *, capture=False, player_names=PLAYERS):
     with ExitStack() as stack:
         server = stack.enter_context(launch(args, root / "server", label, archive))
         builds = getattr(args, "native_builds", {}).get(archive)
@@ -696,7 +696,7 @@ def phase(args, root, port, label, archive, *, capture=False):
         require({"id": "lootr", "version": installed} in inventory["mods"],
                 f"{archive.name} failed to load")
         players = {}
-        for name in PLAYERS:
+        for name in player_names:
             home = root / name
             client_port = port
             if capture:

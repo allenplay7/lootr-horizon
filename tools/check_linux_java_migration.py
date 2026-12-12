@@ -1,4 +1,4 @@
-"""Verify a checked upstream-Java save export on pinned Linux Horizon."""
+"""Verify a checked upstream-Java save export on pinned Horizon."""
 import argparse
 from collections import Counter
 from functools import partial
@@ -218,8 +218,20 @@ def read_fixture(folder):
 
 def fingerprint(folder):
     paths = sorted(folder.rglob("*"))
-    game.require(not any(path.is_symlink() for path in paths), "Fixture export contains a link")
+    game.require(not any(is_link(path) for path in [folder, *paths]), "Fixture export contains a link")
     return {str(path.relative_to(folder)): game.digest(path) for path in paths if path.is_file()}
+
+
+def is_link(path):
+    return path.is_symlink() or path.is_junction()
+
+
+def checked_export(folder, output_dir):
+    game.require(not output_dir.is_relative_to(folder), "Output must be outside the retained export")
+    before = fingerprint(folder)
+    game.require("fixture.json" in before and str(Path("test-world/level.dat")) in before,
+                 "The generated export must contain fixture.json and test-world/level.dat")
+    return read_fixture(folder), before
 
 
 def coords(pos):
@@ -452,36 +464,38 @@ def main():
     loader.add_argument("--native-sdk-dir", type=Path)
     parser.add_argument("--output-dir", type=Path, default=Path(tempfile.gettempdir()))
     args = parser.parse_args()
+    game.require(not is_link(args.fixture), "Fixture export contains a link")
     for key, path in vars(args).items():
         if path is not None:
             setattr(args, key, path.resolve(strict=True))
-    manifest = read_fixture(args.fixture)
-    original = args.fixture / "test-world"
-    before = fingerprint(original)
-    game.require("level.dat" in before, "The generated export has no level.dat")
+    manifest, before = checked_export(args.fixture, args.output_dir)
     root = Path(tempfile.mkdtemp(prefix="lootr-java-migration-", dir=args.output_dir))
     print(f"Disposable output: {root}", flush=True)
     args.baseline = None
     packages = game.prepare_package_inputs(args, root)
-    game.PLAYERS = OFFLINE_NAMES
+    replay(args, root, args.fixture, manifest, before, packages,
+           package_type="native" if args.native_sdk_dir else "wasm", platform="linux-x64")
+
+
+def replay(args, root, fixture, manifest, before, packages, *, package_type, platform):
     world = root / "world"
     port = game.initialize_world(world)
     # The exported Java test world can spawn players above an unsafe column.
     with (world / "server/server.properties").open("a") as props:
         props.write("gamemode=creative\nforce-gamemode=true\n")
-    shutil.copytree(original, world / "server/Fixture", dirs_exist_ok=True)
+    shutil.copytree(fixture / "test-world", world / "server/Fixture", dirs_exist_ok=True)
     (world / "server/config/lootr-server.conf").write_text("convert_on_chunk_load=false\n")
     table = manifest["loot_table"]
     consume = table == VILLAGE_SNOWY_HOUSE
     carve = table == VILLAGE_SHEPHERD
     hoppers = table == JUNGLE_TEMPLE
     if table == END_CITY:
-        with game.phase(args, world, port, "view-only", args.candidate) as (server, players):
+        with game.phase(args, world, port, "view-only", args.candidate, player_names=OFFLINE_NAMES) as (server, players):
             load_holders(server, manifest)
             check_state(server, manifest, unopened=True)
             open_both(server, players, manifest, withdraw=False, stocked=True)
             check_state(server, manifest, unopened=True)
-    with game.phase(args, world, port, "withdraw", args.candidate) as (server, players):
+    with game.phase(args, world, port, "withdraw", args.candidate, player_names=OFFLINE_NAMES) as (server, players):
         load_holders(server, manifest)
         check_state(server, manifest, unopened=True)
         if hoppers:
@@ -495,18 +509,19 @@ def main():
             try_shepherd_pumpkin(server, manifest, players, first=True)
         if consume or carve:
             check_state(server, manifest, unopened=False, used=True)
-    with game.phase(args, world, port, "restart", args.candidate) as (server, players):
+    with game.phase(args, world, port, "restart", args.candidate, player_names=OFFLINE_NAMES) as (server, players):
         load_holders(server, manifest)
         check_state(server, manifest, unopened=False, used=consume or carve, hoppers=hoppers)
         open_both(server, players, manifest, withdraw=True)
         if carve:
             try_shepherd_pumpkin(server, manifest, players, first=False)
         check_state(server, manifest, unopened=False, used=consume or carve, hoppers=hoppers)
-    game.require(fingerprint(original) == before, "The retained fixture input changed")
+    game.require(fingerprint(fixture) == before, "The retained fixture input changed")
     report = {"host": game.REV, "packages": packages, "players": 2, "fixture_source": manifest["source"],
               "loot_table": table, "dimension": manifest["dimension"],
               "stocked_owner_inventory": dict(EXPECTED[table]), "restart": True,
-              "package_type": "native" if args.native_sdk_dir else "wasm"}
+              "package_type": package_type, "platform": platform,
+              "source_export_unchanged": True, "authentication": "offline-loopback"}
     if consume:
         report["beetroot_soup_consumed"] = True
         report["vanilla_bowl_retained_after_restart"] = True
@@ -530,6 +545,7 @@ def main():
         if cache.is_dir():
             shutil.rmtree(cache)
     print("PASS exact migrated private inventories, ordinary chest and restart", flush=True)
+    return report
 
 
 if __name__ == "__main__":

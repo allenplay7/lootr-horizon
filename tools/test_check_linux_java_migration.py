@@ -9,6 +9,34 @@ import check_linux_java_migration as migration
 
 
 class JavaMigrationFixtureTests(unittest.TestCase):
+    def test_disposable_export_preflight_checks_output_separation_and_manifest(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            source, output = root / "generated", root / "output"
+            (source / "test-world").mkdir(parents=True)
+            output.mkdir()
+            (source / "test-world/level.dat").write_bytes(b"sample")
+            with self.assertRaisesRegex(RuntimeError, "outside the retained export"):
+                migration.checked_export(source, source / "test-world")
+            with self.assertRaisesRegex(RuntimeError, "must contain fixture.json"):
+                migration.checked_export(source, output)
+            manifest = source / "fixture.json"
+            manifest.write_text('{}')
+            with self.assertRaisesRegex(RuntimeError, "unedited disposable"):
+                migration.checked_export(source, output)
+            before = migration.fingerprint(source)
+            manifest.write_text('{"edited": true}')
+            self.assertNotEqual(before, migration.fingerprint(source))
+
+    def test_disposable_export_preflight_rejects_reparse_links(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder)
+            child = source / "test-world"
+            child.mkdir()
+            with mock.patch.object(Path, "is_junction", new=lambda path: path == child):
+                with self.assertRaisesRegex(RuntimeError, "contains a link"):
+                    migration.fingerprint(source)
+
     def test_stack_totals_count_each_slot_and_refuse_unreadable_items(self):
         snbt = ('Fixture has the following entity data: '
                 '[{count: 2, Slot: 0b, id: "minecraft:stick"}, '

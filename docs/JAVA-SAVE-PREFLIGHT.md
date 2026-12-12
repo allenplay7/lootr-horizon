@@ -1239,6 +1239,26 @@ The export omits the stale Java `level.dat_old`, its session lock, and the
 old Java claim files under `data/lootr`. The checked region contains the
 Horizon claims. The harness does not remove anything from either input.
 
+### Replay a checked export on Flowberry Windows
+
+Use the [Flowberry Windows fixture setup](QA-FLOWBERRY-WINDOWS.md) and a
+generated export whose `fixture.json` names the pinned Horizon host, tested
+loot table and offline identities. Pass the export directory, not a player
+save or the raw Java source. The fixture opens a separate temporary copy
+and verifies that the retained manifest and world files did not change.
+
+```powershell
+python tools/check_windows_gameplay.py --native --candidate $package --java-migration-fixture $export --resources $resources --output-dir $env:RUNNER_TEMP
+```
+
+Use the compiled WebAssembly archive and omit `--native` for a separate
+Wasm replay. The Jungle Temple exports exercise both private menus and
+ordinary versus private hoppers. The End City exports check the two
+inventories and exact equipment stacks, including supported armor trims,
+after a read-only open, withdrawal and full process restarts. This runs
+with two offline loopback clients. It does not cover general save import
+or authenticated LAN.
+
 ```powershell
 python tools/check_pinned_upgrade.py "C:\Path\To\Pinned Horizon Source" --java-fixture-inputs "C:\Fixtures\Java Fixture Jars" --export-fixture "C:\Fixtures\Lootr Migration LAN"
 ```

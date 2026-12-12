@@ -11,7 +11,7 @@ concurrency:
   group: lootr-flowberry-windows
   cancel-in-progress: false
 jobs:
-  windows-native-barrel-sounds:
+  windows-native-container-sounds:
     runs-on: [self-hosted, windows, flowberry-windows]
     timeout-minutes: 25
     steps:
@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-          ref: 6b29c51f3adf7af568404b34ca5062c95b57f5ae
+          ref: acf39e75cec186447c59ac5fe821c311305c6b65
           path: gameplay
       - name: Stage checked native package and pinned two-file decoder
         shell: cmd
@@ -39,7 +39,7 @@ jobs:
           fetch('https://github.com/allenplay7/lootr-horizon/releases/download/v0.4.4/lootr-0.4.4.hmod',
           Path(os.environ['LOOTR_SOUND_STAGE'])/'lootr-0.4.4.hmod',
           78020, '07fcb290928a3b1b1f6d41d9bcdf214afebf0185808c4c66518b78bfb949d0a0')"
-      - name: Replay two-player native barrel sounds on fresh and upgraded disposable saves
+      - name: Replay native sounds for four converted holders on fresh and upgraded disposable saves
         shell: cmd
         working-directory: gameplay
         env:

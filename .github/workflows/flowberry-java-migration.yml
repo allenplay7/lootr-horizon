@@ -38,12 +38,11 @@ jobs:
           ref: a29037e73dabae37cddf716c5141bf097d9e8fa1
           path: gameplay
       - name: Select a new runner scratch directory
-        shell: pwsh
+        shell: cmd
         env:
           LOOTR_STAGE_NAME: lootr-java-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.fixture }}-${{ matrix.package.name }}
         run: |
-          $stage = Join-Path $env:RUNNER_TEMP $env:LOOTR_STAGE_NAME
-          "LOOTR_JAVA_STAGE=$stage" >> $env:GITHUB_ENV
+          python -c "import os; from pathlib import Path; env=os.environ; path=Path(env['RUNNER_TEMP'])/env['LOOTR_STAGE_NAME']; Path(env['GITHUB_ENV']).open('a',encoding='utf-8').write('LOOTR_JAVA_STAGE='+str(path)+'\n')"
       - name: Verify and stage the generated Java GameTest export
         shell: cmd
         env:

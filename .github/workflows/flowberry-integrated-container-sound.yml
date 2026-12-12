@@ -1,0 +1,40 @@
+name: Verify integrated local Lootr sound on Flowberry Windows
+on:
+  push:
+    branches: [qa/flowberry-lootr]
+    paths:
+      - .github/workflows/flowberry-integrated-container-sound.yml
+permissions:
+  contents: read
+concurrency:
+  group: lootr-flowberry-windows
+  cancel-in-progress: false
+jobs:
+  windows-native-local-listener:
+    runs-on: [self-hosted, windows, flowberry-windows]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          path: qa-transfer
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: 8cddf9ee519da32f5bf64580cc773713ef0eda84
+          path: gameplay
+      - name: Stage checked native source package
+        shell: cmd
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python qa-transfer/tools/stage_flowberry_container_sounds.py
+      - name: Verify the native integrated host's local sound events
+        shell: cmd
+        working-directory: gameplay
+        env:
+          LOOTR_SOUND_STAGE: ${{ runner.temp }}\lootr-sound-${{ github.run_id }}-${{ github.run_attempt }}
+        run: >-
+          python tools/check_windows_integrated_sound.py
+          --candidate "%LOOTR_SOUND_STAGE%\lootr-container-sounds-fixture.hmod"
+          --resources "%GITHUB_WORKSPACE%\..\lootr-fixtures\nightly-2026-12-06-11cd443-resources"
+          --output-dir "%RUNNER_TEMP%"

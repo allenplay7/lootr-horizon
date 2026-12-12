@@ -26,6 +26,8 @@ WOODLAND_MANSION = "minecraft:chests/woodland_mansion"
 BASTION_TREASURE = "minecraft:chests/bastion_treasure"
 BASTION_STABLE = "minecraft:chests/bastion_hoglin_stable"
 END_CITY = "minecraft:chests/end_city_treasure"
+JUNGLE_TEMPLE = "minecraft:chests/jungle_temple"
+SINGLE_CHESTS = (TRIAL_INTERSECTION_CHEST, JUNGLE_TEMPLE)
 OVERWORLD, NETHER, END = "minecraft:overworld", "minecraft:the_nether", "minecraft:the_end"
 WATER_BUCKET = "minecraft:water_bucket"
 CAKE = "minecraft:cake"
@@ -117,6 +119,13 @@ EXPECTED = {
         "minecraft:diamond_horse_armor": 1, "minecraft:iron_horse_armor": 1,
         "minecraft:golden_horse_armor": 1,
     }),
+    JUNGLE_TEMPLE: COMMON_CLAIM + Counter({
+        "minecraft:wild_armor_trim_smithing_template": 2, "minecraft:bamboo": 7,
+        "minecraft:gold_ingot": 5, "minecraft:iron_ingot": 4, "minecraft:bone": 6,
+        "minecraft:rotten_flesh": 3, "minecraft:emerald": 2, "minecraft:saddle": 1,
+        "minecraft:iron_horse_armor": 1, "minecraft:golden_horse_armor": 1,
+        "minecraft:diamond_horse_armor": 1,
+    }),
 }
 
 
@@ -185,7 +194,7 @@ def check_end_city_gear(snbt, *, trimmed):
 def read_fixture(folder):
     manifest = json.loads((folder / "fixture.json").read_text())
     table = manifest.get("loot_table")
-    expected_kind = "chest" if table == TRIAL_INTERSECTION_CHEST else "barrel"
+    expected_kind = "chest" if table in SINGLE_CHESTS else "barrel"
     expected_dimension = END if table == END_CITY else (
         NETHER if table in (BASTION_TREASURE, BASTION_STABLE) else OVERWORLD)
     game.require(manifest.get("disposable_fixture") is True
@@ -232,12 +241,28 @@ def load_holders(server, manifest):
                   f"upgraded {key} chunk loads", 45)
 
 
-def check_state(server, manifest, *, unopened, used=False):
+def jungle_hoppers(manifest):
+    x, y, z = manifest["lootr_container"]
+    vx, vy, vz = manifest["vanilla_chest"]
+    return coords((x, y - 1, z)), coords((x, y + 1, z)), coords((vx, vy - 1, vz))
+
+
+def setup_jungle_hoppers(console, manifest):
+    extract, insert, control = jungle_hoppers(manifest)
+    for pos in (extract, insert, control):
+        console(f"setblock {pos} minecraft:hopper[facing=down]")
+    game.require("Replaced" in console(f"item replace block {insert} container.0 with minecraft:lapis_lazuli"),
+                 "The insertion probe must carry one marker towards the private chest")
+    game.wait(lambda: all_stacks(console(f"data get block {control} Items")) == {"minecraft:iron_ingot": 2},
+              "the vanilla hopper transfers both of the ordinary chest's ingots", 30)
+
+
+def check_state(server, manifest, *, unopened, used=False, hoppers=False):
     console = partial(fixture_console, server, manifest["dimension"])
     site, vanilla = (coords(manifest[k]) for k in ("lootr_container", "vanilla_chest"))
     table = manifest["loot_table"]
     stocked = EXPECTED[table]
-    if table == TRIAL_INTERSECTION_CHEST:
+    if table in SINGLE_CHESTS:
         for pos, block in ((site, "lootr:lootr_chest"), (vanilla, "minecraft:chest")):
             game.require("Test passed" in console(f"execute if block {pos} {block}[type=single]"),
                          "The migrated and ordinary chests must stay separate and single")
@@ -279,19 +304,27 @@ def check_state(server, manifest, *, unopened, used=False):
                                    [(f'"minecraft:damage": {98 if used else 97}',)])
     game.require(console(f"data get block {site} lootr_table_seed").endswith("-4000000000L"),
                  "Migrated signed seed changed")
-    if table == END_CITY:
+    if table in (END_CITY, JUNGLE_TEMPLE):
         game.require(console(f"data get block {site} lootr_table").endswith(f'"{table}"'),
-                     "Migrated End City table changed")
+                     "Migrated loot table changed")
     vanilla_items = console(f"data get block {vanilla} Items")
-    game.require(all_stacks(vanilla_items) == {"minecraft:iron_ingot": 2}
+    vanilla_expected = {} if hoppers else {"minecraft:iron_ingot": 2}
+    game.require(all_stacks(vanilla_items) == vanilla_expected
                  and "Test passed" in console(f"execute if block {vanilla} minecraft:chest"),
                  "The adjacent vanilla chest changed")
+    if hoppers:
+        extract, insert, control = jungle_hoppers(manifest)
+        for pos, expected in ((extract, Counter()), (insert, Counter({"minecraft:lapis_lazuli": 1})),
+                              (control, Counter({"minecraft:iron_ingot": 2}))):
+            reply = console(f"data get block {pos} Items")
+            game.require("block data: [" in reply and all_stacks(reply) == expected,
+                         f"Wrong hopper inventory at {pos}: {reply}")
     game.require("Test failed" in console(
         f"execute positioned {site} if entity @e[type=minecraft:item,distance=..10]"),
         "Unexpected loose items at the migrated holder")
 
 
-def end_city_menu_matches(menu, expected):
+def private_menu_matches(menu, expected):
     # The headless menu inspector returns only occupied slots.
     if menu.get("screen") != "inventory" or menu.get("carried") is not None:
         return False
@@ -313,7 +346,9 @@ def open_both(server, players, manifest, *, withdraw, stocked=False):
     x, y, z = pos = manifest["lootr_container"]
     site = coords(pos)
     kind = manifest["lootr_kind"]
-    console(f"fill {x-2} {y-1} {z-2} {x+2} {y-1} {z+3} minecraft:stone")
+    # Do not fill over the Jungle Temple extraction hoppers under the chest row.
+    floor_start = z + 1 if manifest["loot_table"] == JUNGLE_TEMPLE else z - 2
+    console(f"fill {x-2} {y-1} {floor_start} {x+2} {y-1} {z+3} minecraft:stone")
     console(f"fill {x-2} {y} {z+1} {x+2} {y+2} {z+3} minecraft:air")
     for name in OFFLINE_NAMES:
         client, _ = players[name]
@@ -343,10 +378,11 @@ def open_both(server, players, manifest, *, withdraw, stocked=False):
             return False
 
         game.wait(open_menu, f"{name} opens their migrated private claim")
-        if manifest["loot_table"] == END_CITY:
-            expected = EXPECTED[END_CITY] if name == STOCKED and stocked else Counter()
-            game.wait(lambda: end_city_menu_matches(client.ask("menu"), expected),
-                      f"{name} sees only the expected private End City stacks")
+        table = manifest["loot_table"]
+        if table in (END_CITY, JUNGLE_TEMPLE):
+            expected = EXPECTED[table] if name == STOCKED and stocked else Counter()
+            game.wait(lambda: private_menu_matches(client.ask("menu"), expected),
+                      f"{name} sees only the expected private stacks")
         if withdraw:
             game.withdraw(players[name])
         client.ask("close")
@@ -438,6 +474,7 @@ def main():
     table = manifest["loot_table"]
     consume = table == VILLAGE_SNOWY_HOUSE
     carve = table == VILLAGE_SHEPHERD
+    hoppers = table == JUNGLE_TEMPLE
     if table == END_CITY:
         with game.phase(args, world, port, "view-only", args.candidate) as (server, players):
             load_holders(server, manifest)
@@ -447,8 +484,11 @@ def main():
     with game.phase(args, world, port, "withdraw", args.candidate) as (server, players):
         load_holders(server, manifest)
         check_state(server, manifest, unopened=True)
+        if hoppers:
+            setup_jungle_hoppers(partial(fixture_console, server, manifest["dimension"]), manifest)
+            check_state(server, manifest, unopened=True, hoppers=True)
         open_both(server, players, manifest, withdraw=True, stocked=True)
-        check_state(server, manifest, unopened=False)
+        check_state(server, manifest, unopened=False, hoppers=hoppers)
         if consume:
             consume_snowy_house_soup(server, players[STOCKED])
         if carve:
@@ -457,11 +497,11 @@ def main():
             check_state(server, manifest, unopened=False, used=True)
     with game.phase(args, world, port, "restart", args.candidate) as (server, players):
         load_holders(server, manifest)
-        check_state(server, manifest, unopened=False, used=consume or carve)
+        check_state(server, manifest, unopened=False, used=consume or carve, hoppers=hoppers)
         open_both(server, players, manifest, withdraw=True)
         if carve:
             try_shepherd_pumpkin(server, manifest, players, first=False)
-        check_state(server, manifest, unopened=False, used=consume or carve)
+        check_state(server, manifest, unopened=False, used=consume or carve, hoppers=hoppers)
     game.require(fingerprint(original) == before, "The retained fixture input changed")
     report = {"host": game.REV, "packages": packages, "players": 2, "fixture_source": manifest["source"],
               "loot_table": table, "dimension": manifest["dimension"],
@@ -479,6 +519,10 @@ def main():
         report["view_only_restart"] = True
         report["armor_trims_checked"] = len(END_CITY_TRIMS) if manifest["armor_trims"] else 0
         report["exact_gear_stacks_checked"] = 2 * len(END_CITY_GEAR)
+    if hoppers:
+        report["vanilla_hopper_iron_ingots"] = 2
+        report["private_hoppers_unchanged_after_restart"] = True
+    if table in (END_CITY, JUNGLE_TEMPLE):
         report["client_private_menu_counts_checked"] = True
     (root / "result.json").write_text(json.dumps(report, indent=2) + "\n")
     for profile in ("server", *OFFLINE_NAMES):

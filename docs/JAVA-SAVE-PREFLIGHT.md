@@ -101,7 +101,7 @@ Staging accepts supported plain items from the 1.21.1 `simple_dungeon`,
 `stronghold_library`, `stronghold_corridor`, `trial_chambers/entrance`,
 `trial_chambers/corridor`, `trial_chambers/intersection`,
 `trial_chambers/intersection_barrel`, and the checked
-`woodland_mansion`, `ancient_city`, `end_city_treasure`, `ruined_portal`,
+`woodland_mansion`, `ancient_city`, `end_city_treasure`, `jungle_temple`, `ruined_portal`,
 `bastion_other`, `bastion_treasure`, and `bastion_hoglin_stable`
 subsets, the standard Water Breathing potion from
 buried treasure, single-effect shipwreck stew, standard enchanted books, plain emeralds
@@ -1111,6 +1111,27 @@ It also checks the signed seed, exact table ID, neighboring ordinary chest,
 absence of loose items, and the stopped export's file hashes. The receipt
 identifies the local archive and loading mode. This is not a Windows or
 authenticated multiplayer result.
+
+### Generate a Jungle Temple claim fixture
+
+Use `--fixture-table jungle_temple --fixture-container chest` with the
+pinned Java GameTest and a new `--export-fixture` directory. The fixture
+writes a stocked and a depleted claim with the Java 1.21.1 Jungle Temple
+table ID and signed seed. It includes two Wild armor trim smithing
+templates, bamboo, metals, a saddle, and the three original horse armor
+types. It does not generate a temple or reproduce a random roll. The
+exporter refuses oversized or edited Wild templates and newer copper
+horse armor in this Java 1.21.1 profile.
+
+Run the [same two-client Linux replay](#replay-the-end-city-fixture-with-two-linux-clients)
+with this export. The replay places hoppers below the migrated chest
+and the neighboring ordinary chest, plus a hopper pointing into the
+private chest from above. The ordinary hopper takes both iron ingots.
+The private extraction hopper must stay empty and the insertion hopper
+must retain its lapis marker. Only the stocked owner sees and takes the
+14 saved stacks. After a full restart the ordinary chest is still
+vanilla, the hoppers keep those exact contents, neither menu pays again,
+and the stopped fixture remains untouched.
 
 ### Generate a ruined portal claim fixture
 

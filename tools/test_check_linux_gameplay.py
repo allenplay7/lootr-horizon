@@ -3,12 +3,37 @@ from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 from zipfile import ZipFile
 
-from check_linux_gameplay import REV, TARGET, digest, runtime, version, prepare_package_inputs
+from check_linux_gameplay import (
+    REV,
+    TARGET,
+    advancement,
+    digest,
+    prepare_package_inputs,
+    runtime,
+    score,
+    version,
+)
 
 
 class LinuxFixtureInputs(unittest.TestCase):
+    def test_saved_score_and_advancement_read_console_results(self):
+        with patch("check_linux_gameplay.console", return_value="LootrPlayer has 10 [lootr_qa_looted]") as call:
+            self.assertEqual(score(object(), "LootrPlayer", "lootr_qa_looted"), 10)
+            call.assert_called_once_with(
+                unittest.mock.ANY,
+                "scoreboard players get LootrPlayer lootr_qa_looted",
+            )
+        with patch("check_linux_gameplay.console", return_value="Unknown score holder"):
+            self.assertEqual(score(object(), "LootrOther", "lootr_qa_looted"), 0)
+        with patch("check_linux_gameplay.console", return_value="Test passed") as call:
+            self.assertTrue(advancement(object(), "LootrPlayer", "10loot"))
+            self.assertIn("lootr:10loot=true", call.call_args.args[1])
+        with patch("check_linux_gameplay.console", return_value="Test failed"):
+            self.assertFalse(advancement(object(), "LootrOther", "10loot"))
+
     def test_runtime_checks_revision_platform_and_side(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

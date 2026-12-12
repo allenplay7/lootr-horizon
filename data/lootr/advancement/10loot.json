@@ -1,0 +1,25 @@
+{
+  "parent": "lootr:1chest",
+  "display": {
+    "icon": {
+      "id": "minecraft:gold_block",
+      "count": 1
+    },
+    "title": {
+      "translate": "lootr.advancements.10loot.title"
+    },
+    "description": {
+      "translate": "lootr.advancements.10loot.description"
+    },
+    "show_toast": true,
+    "announce_to_chat": false
+  },
+  "criteria": {
+    "opened": {
+      "trigger": "lootr:score",
+      "conditions": {
+        "score": 10
+      }
+    }
+  }
+}

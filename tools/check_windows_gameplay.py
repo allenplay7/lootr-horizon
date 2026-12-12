@@ -71,7 +71,9 @@ def run(cfg):
         args = SimpleNamespace(windows_runtime=distribution, candidate=cfg.candidate,
                                resources=cfg.resources, native_builds={}, radius=cfg.radius,
                                claim_view=cfg.claim_view, claim_gestures=cfg.claim_gestures,
-                               barrel_viewers=cfg.barrel_viewers, sound_probe=cfg.sound_probe)
+                               barrel_viewers=cfg.barrel_viewers,
+                               looted_advancements=getattr(cfg, "looted_advancements", False),
+                               sound_probe=cfg.sound_probe)
         gameplay.configure_sound_probe(args)
         scenario = gameplay.scenario
         if cfg.ambient_probe:
@@ -102,6 +104,7 @@ def run(cfg):
                "players": 2, "authentication": "offline-loopback", "passed": passed, "radius_checked": cfg.radius,
                "claim_view_checked": cfg.claim_view, "claim_gestures_checked": cfg.claim_gestures,
                "barrel_viewers_checked": cfg.barrel_viewers,
+               "looted_advancements_checked": getattr(cfg, "looted_advancements", False),
                "private_ambient_particles_checked": bool(cfg.ambient_probe),
                "container_sound_receipts_checked": bool(cfg.sound_probe), "packages": packages}
     (output / "result.json").write_text(json.dumps(receipt, indent=2) + "\n")
@@ -125,6 +128,8 @@ if __name__ == "__main__":
                         help="attach a native test-only client for advanced snapshot gestures")
     parser.add_argument("--barrel-viewers", action="store_true",
                         help="verify public barrel occupancy with two independent players")
+    parser.add_argument("--looted-advancements", action="store_true",
+                        help="verify first-claim statistics and the 10-container milestone")
     parser.add_argument("--sound-probe", type=Path,
                         help="directory with the pinned Horizon sound capture inputs")
     parser.add_argument("--ambient-probe", type=Path,
@@ -133,14 +138,19 @@ if __name__ == "__main__":
                         help="replay a generated disposable Java upgrade export instead of a new world")
     options = parser.parse_args()
     if options.java_migration_fixture and any((options.baseline, options.sound_probe, options.ambient_probe,
-                                               options.radius, options.claim_view, options.barrel_viewers)):
+                                               options.radius, options.claim_view, options.barrel_viewers,
+                                               options.looted_advancements)):
         parser.error("replay a Java migration export separately from other optional fixtures")
     if options.java_migration_fixture and migration.is_link(options.java_migration_fixture):
         parser.error("fixture export must not be a symlink or junction")
-    if options.ambient_probe and any((options.sound_probe, options.radius, options.claim_view, options.barrel_viewers)):
+    if options.ambient_probe and any((options.sound_probe, options.radius, options.claim_view,
+                                      options.barrel_viewers, options.looted_advancements)):
         parser.error("check ambient particles in separate disposable worlds from other optional fixtures")
-    if options.barrel_viewers and options.claim_view:
-        parser.error("check barrel viewers and claim views in separate disposable worlds")
+    optional = sum(bool(value) for value in (options.barrel_viewers, options.claim_view,
+                                              options.looted_advancements, options.sound_probe,
+                                              options.ambient_probe))
+    if optional > 1:
+        parser.error("check barrel viewers, claim views, sounds, ambient cues and milestones separately")
     if options.claim_gestures and (not options.claim_view or not options.native):
         parser.error("--claim-gestures requires --claim-view and --native")
     if options.baseline_native and (options.baseline is None or options.native):

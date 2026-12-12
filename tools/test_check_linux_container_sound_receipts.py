@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from check_linux_gameplay import CAPTURE_INPUTS, configure_sound_probe
-from container_sound_receipts import BLOCK_CATEGORY, barrel_receipts, decode_sound
+from container_sound_receipts import BLOCK_CATEGORY, container_receipts, decode_sound
 
 
 class SoundReceiptsTests(unittest.TestCase):
@@ -29,8 +29,9 @@ class SoundReceiptsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "capture.jsonl"
             path.write_text(json.dumps(packet) + "\n")
-            self.assertFalse(barrel_receipts(path, registry, (36, 804, 4)))
-            self.assertEqual(barrel_receipts(path, registry, None), {("open", BLOCK_CATEGORY): 1})
+            self.assertFalse(container_receipts(path, registry, (36, 804, 4)))
+            self.assertEqual(container_receipts(path, registry, None), {("open", BLOCK_CATEGORY): 1})
+            self.assertFalse(container_receipts(path, registry, None, "chest"))
 
     def test_capture_configuration_checks_both_inputs_before_running_the_decoder(self):
         with tempfile.TemporaryDirectory() as directory, patch("check_linux_gameplay.runpy.run_path") as load:

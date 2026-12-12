@@ -87,7 +87,7 @@ def run(cfg):
                "players": 2, "authentication": "offline-loopback", "passed": passed, "radius_checked": cfg.radius,
                "claim_view_checked": cfg.claim_view, "claim_gestures_checked": cfg.claim_gestures,
                "barrel_viewers_checked": cfg.barrel_viewers,
-               "barrel_sound_receipts_checked": bool(cfg.sound_probe), "packages": packages}
+               "container_sound_receipts_checked": bool(cfg.sound_probe), "packages": packages}
     (output / "result.json").write_text(json.dumps(receipt, indent=2) + "\n")
     print(json.dumps(receipt), flush=True)
 

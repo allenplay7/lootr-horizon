@@ -55,7 +55,7 @@ command is issued on the authority's level tick, outside a guest's turn,
 so it can target nearby remote players and the integrated local player
 through the game's normal positional playback path.
 
-## Replay the barrel sound checks on Linux
+## Replay positional sound checks on Linux
 
 Follow the [headless runner setup](QA-LINUX.md), then add
 `--sound-probe /path/to/pinned/horizon/source`. This uses the exact host
@@ -64,16 +64,16 @@ profiles. Use `--native-sdk-dir` with native archives or `--runtime-dir`
 with Wasm archives. Pass the candidate and matching v0.4.4 baseline for
 a separate stopped-save upgrade.
 
-The runner checks first-open and last-close packets for both nearby
-clients, ordinary barrel cues, silence after a same-position holder
-replacement, and no playback from saved occupancy on restart. It moves
-one client out of range, then checks the nearby client still gets cues
-at the source position and the distant client gets none at any position.
+The runner checks first-open and last-close packets for chests, trapped
+chests, barrels and shulkers for both nearby clients. It also checks ordinary
+barrel cues, silence after a same-position barrel replacement, and no
+playback from saved occupancy on restart. It moves one client out of barrel
+sound range, then checks the nearby client still gets cues at the source
+position and the distant client gets none at any position.
 
-This is a barrel packet receipt, not a physical audio or GUI test and not
-a replacement for the four-family fixture above.
+This is a packet receipt, not a physical audio or GUI test.
 
-## Replay the barrel sound checks on Flowberry Windows
+## Replay positional sound checks on Flowberry Windows
 
 Follow the [Windows fixture](QA-FLOWBERRY-WINDOWS.md), adding
 `--sound-probe <pinned-Horizon-source-directory>` to either package mode.
@@ -82,4 +82,4 @@ and `crates/horizon-protocol/src/ids.rs` from the pinned Horizon source,
 keeping their relative paths. Both hashes are checked before loading the
 decoder. The fixture places the packet capture on
 loopback around the disposable clients, and the result reports
-`barrel_sound_receipts_checked` separately from visual occupancy.
+`container_sound_receipts_checked` separately from visual occupancy.

@@ -16,12 +16,17 @@ import time
 import tomllib
 from zipfile import ZipFile
 
-from container_sound_receipts import BLOCK_CATEGORY, barrel_receipts, load_sound_ids
+from container_sound_receipts import BLOCK_CATEGORY, container_receipts, load_sound_ids
 from sdk import REV, ROOT
 
 PLAYERS = ("LootrA", "LootrB")
 SITE = "4 100 0"
 VANILLA = "8 100 0"
+SOUND_HOLDERS = (
+    ("1 100 6", "minecraft:chest", "facing=east", "lootr:lootr_chest", "chest", -711),
+    ("4 100 6", "minecraft:trapped_chest", "facing=east", "lootr:lootr_trapped_chest", "chest", -712),
+    ("7 100 6", "minecraft:shulker_box", "facing=up", "lootr:lootr_shulker", "shulker_box", -713),
+)
 SEED = -1234567890123
 LOOT = "minecraft:emerald"
 CONTROL_LOOT = "minecraft:diamond"
@@ -211,7 +216,8 @@ def script_step(pair, steps, ticks):
     wait(lambda: script.with_suffix(".done").read_text().strip() == receipt, f"client input in {home}")
 
 
-def open_claim(server, players, name, *, side_by_side=False, site=SITE, private=True):
+def open_claim(server, players, name, *, side_by_side=False, site=SITE, private=True,
+               blocks=("minecraft:barrel", "lootr:lootr_barrel")):
     other = next(p for p in PLAYERS if p != name)
     # For the occupancy check, place the second viewer on the east side so
     # the original viewer stays within reach without blocking the click.
@@ -229,8 +235,8 @@ def open_claim(server, players, name, *, side_by_side=False, site=SITE, private=
                 and abs(pos[0] - px) < .4 and abs(pos[2] - pz) < .4)
 
     wait(arrived, f"{name} near test container")
-    wait(lambda: client.request(f"block {site}").get("block") in
-         {"minecraft:barrel", "lootr:lootr_barrel"}, f"{name} received the barrel")
+    wait(lambda: client.request(f"block {site}").get("block") in blocks,
+         f"{name} received the container at {site}")
 
     def open_menu():
         if client.ask("state").get("screen") == "container":
@@ -303,40 +309,47 @@ def check_state(server, second_spent):
             "Unexpected dropped items")
 
 
-def captured_barrel_sounds(args, root, label, site, *, near=PLAYERS):
+def captured_container_sounds(args, root, label, site, *, near=PLAYERS, family="barrel"):
     # Sound coordinates are fixed-point eighths of blocks, at the holder center.
     point = tuple(8 * int(axis) + 4 for axis in site.split())
     if site == VANILLA:
         # The pinned vanilla east-facing barrel plays at its front face.
         point = (point[0] + 4, point[1], point[2])
     return {
-        name: barrel_receipts(root / name / f"{label}-packets.jsonl", args.sound_ids, point if name in near else None)
+        name: container_receipts(root / name / f"{label}-packets.jsonl", args.sound_ids,
+                                 point if name in near else None, family)
         for name in PLAYERS
     }
 
 
-def verify_sound_step(args, root, label, site, action, edge=None, *, near=PLAYERS):
-    before = captured_barrel_sounds(args, root, label, site, near=near)
+def verify_sound_step(args, root, label, site, action, edge=None, *, near=PLAYERS, family="barrel"):
+    def receipts():
+        return captured_container_sounds(args, root, label, site, near=near, family=family)
+
+    before = receipts()
     action()
     wanted = {
         name: count + Counter({(edge, BLOCK_CATEGORY): 1}) if edge and name in near else count
         for name, count in before.items()
     }
     if edge:
-        wait(lambda: captured_barrel_sounds(args, root, label, site, near=near) == wanted,
-             f"one {edge} sound on each nearby client at {site}", 6)
+        wait(lambda: receipts() == wanted, f"one {family} {edge} on each nearby client at {site}", 6)
     time.sleep(0.5)
-    actual = captured_barrel_sounds(args, root, label, site, near=near)
+    actual = receipts()
     require(actual == wanted, f"Unexpected {edge or 'silent step'} sounds at {site}: {actual}, expected {wanted}")
+
+
+def close_claim(players, name):
+    client = players[name][0]
+    client.ask("close")
+    wait(lambda: client.ask("state")["screen"] == "playing", f"{name} closes their menu")
 
 
 def exercise_barrel_sounds(args, root, label, server, players):
     a, b = PLAYERS
 
     def close(name):
-        client = players[name][0]
-        client.ask("close")
-        wait(lambda: client.ask("state")["screen"] == "playing", f"{name} closes their menu")
+        close_claim(players, name)
 
     def step(site, action, edge=None, *, near=PLAYERS):
         verify_sound_step(args, root, label, site, action, edge, near=near)
@@ -370,6 +383,48 @@ def exercise_barrel_sounds(args, root, label, server, players):
     require("Test passed" in console(server, f"execute if block {replacement} minecraft:stone"),
             "The replacement did not remain stone")
     print("Both clients received the expected barrel edges, distance silence, vanilla cues, and no stale replacement close", flush=True)
+
+
+def check_extra_sound_claims(server):
+    for site, _, _, converted, _, seed in SOUND_HOLDERS:
+        require("Test passed" in console(server, f"execute if block {site} {converted}"),
+                f"Sound fixture holder changed at {site}")
+        require(console(server, f"data get block {site} lootr_table_seed").endswith(f"{seed}L"),
+                f"Sound fixture seed changed at {site}")
+        for name in PLAYERS:
+            personal = claim(server, name, site)
+            require(personal and personal.count(LOOT) == 1 and "count: 1" in personal,
+                    f"Unexpected saved {name} claim at {site}: {personal}")
+
+
+def setup_extra_sound_claims(server, players):
+    for site, vanilla, props, converted, _, seed in SOUND_HOLDERS:
+        result = console(server, f'setblock {site} {vanilla}[{props}]'
+                                 f'{{LootTable:"lootr_qa:chests/sample",LootTableSeed:{seed}L}}')
+        require("Changed" in result, result)
+        for name in PLAYERS:
+            open_claim(server, players, name, site=site, blocks=(vanilla, converted))
+            close_claim(players, name)
+    check_extra_sound_claims(server)
+
+
+def exercise_extra_container_sounds(args, root, label, server, players):
+    a, b = PLAYERS
+    for site, _, _, converted, family, _ in SOUND_HOLDERS:
+        # Stale occupancy must not replay across the save and process restart.
+        require(not any(captured_container_sounds(args, root, label, site, family=family).values()),
+                f"Unexpected {family} sound on login at {site}")
+        def step(action, edge=None):
+            verify_sound_step(args, root, label, site, action, edge, family=family)
+
+        step(lambda: open_claim(server, players, a, site=site, blocks=(converted,)), "open")
+        step(lambda: open_claim(server, players, b, site=site, side_by_side=True, blocks=(converted,)))
+        require(all(players[name][0].ask("state")["screen"] == "container" for name in PLAYERS),
+                f"Viewers did not overlap at {site}")
+        step(lambda: close_claim(players, a))
+        step(lambda: close_claim(players, b), "close")
+        print(f"Both clients received exactly one {family} open and close at {site} ({converted})", flush=True)
+    check_extra_sound_claims(server)
 
 
 # The center is in chunk (-1, 0). The outer chest is two chunks east.
@@ -682,6 +737,7 @@ def scenario(args, root, old=None):
     if not old:
         config.write_text("convert_on_chunk_load=false\n")
     a, b = PLAYERS
+    capture = bool(getattr(args, "sound_probe", None))
     with phase(args, root, port, "baseline" if old else "fresh", old or args.candidate) as (server, players):
         setup(server)
         open_claim(server, players, a)
@@ -690,6 +746,8 @@ def scenario(args, root, old=None):
         players[a][0].ask("close")
         open_claim(server, players, b)
         players[b][0].ask("close")
+        if capture:
+            setup_extra_sound_claims(server, players)
         check_state(server, second_spent=False)
         if args.claim_view and not old:
             console(server, f"op {a}")
@@ -704,13 +762,13 @@ def scenario(args, root, old=None):
     if args.claim_view:
         config.write_text("convert_on_chunk_load=false\nallow_claim_views=true\n")
     label = "upgrade" if old else "first-restart"
-    capture = bool(getattr(args, "sound_probe", None))
     with phase(args, root, port, label, args.candidate, capture=capture) as (server, players):
         check_state(server, second_spent=False)
         if capture:
-            require(not any(captured_barrel_sounds(args, root, label, SITE).values()),
+            require(not any(captured_container_sounds(args, root, label, SITE).values()),
                     "Saved occupancy produced a sound on login")
             exercise_barrel_sounds(args, root, label, server, players)
+            exercise_extra_container_sounds(args, root, label, server, players)
             check_state(server, second_spent=False)
         if args.radius:
             exercise_radius(server, players)
@@ -731,8 +789,12 @@ def scenario(args, root, old=None):
                           + ("allow_claim_views=true\n" if args.claim_view else ""))
     with phase(args, root, port, "final-restart", args.candidate, capture=capture) as (server, players):
         if capture:
-            require(not any(captured_barrel_sounds(args, root, "final-restart", SITE).values()),
+            require(not any(captured_container_sounds(args, root, "final-restart", SITE).values()),
                     "Saved occupancy produced a sound on restart")
+            for site, _, _, _, family, _ in SOUND_HOLDERS:
+                require(not any(captured_container_sounds(args, root, "final-restart", site, family=family).values()),
+                        f"Saved {family} occupancy produced a sound on restart at {site}")
+            check_extra_sound_claims(server)
         if args.radius:
             wait(lambda: "Test passed" in console(server, f"execute if loaded {SPARSE_CHEST[0]}"),
                  "sparse corner ticket after restart")
@@ -825,7 +887,7 @@ def main():
     result = {"host": REV, "packages": inputs, "passed": [name for name, _ in modes],
               "players": 2, "authentication": "offline-loopback",
               "package_type": "native" if args.native_sdk_dir else "wasm",
-              "barrel_sound_receipts_checked": bool(args.sound_probe),
+              "container_sound_receipts_checked": bool(args.sound_probe),
               "radius_checked": args.radius,
               "claim_view_checked": args.claim_view, "claim_gestures_checked": args.claim_gestures,
               "barrel_viewers_checked": args.barrel_viewers}

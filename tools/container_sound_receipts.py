@@ -40,7 +40,7 @@ def load_sound_ids(resources):
     return {row["protocol_id"]: key for key, row in data["minecraft:sound_event"]["entries"].items()}
 
 
-def barrel_receipts(path: Path, registry, coordinates):
+def container_receipts(path: Path, registry, coordinates, family="barrel"):
     data = path.read_bytes()
     complete = data.rpartition(b"\n")[0]
     events = Counter()
@@ -49,6 +49,8 @@ def barrel_receipts(path: Path, registry, coordinates):
         if packet.get("state") != "play" or packet.get("dir") != "s2c" or packet.get("name") != "sound":
             continue
         name, category, position = decode_sound(bytes.fromhex(packet["data"]), registry)
-        if (coordinates is None or position == coordinates) and name in ("minecraft:block.barrel.open", "minecraft:block.barrel.close"):
+        if (coordinates is None or position == coordinates) and name in (
+            f"minecraft:block.{family}.open", f"minecraft:block.{family}.close"
+        ):
             events[(name.split(".")[-1], category)] += 1
     return events

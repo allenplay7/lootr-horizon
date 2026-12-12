@@ -1,17 +1,17 @@
-name: Verify Lootr container sounds on Flowberry Windows
+name: Verify Lootr Wasm container sounds on Flowberry Windows
 on:
   push:
     branches: [qa/flowberry-lootr]
     paths:
       - .github/workflows/flowberry-container-sounds.yml
-      - tools/stage_flowberry_container_sounds.py
+      - tools/stage_flowberry_container_sounds_wasm.py
 permissions:
   contents: read
 concurrency:
   group: lootr-flowberry-windows
   cancel-in-progress: false
 jobs:
-  windows-native-container-sounds:
+  windows-wasm-container-sounds:
     runs-on: [self-hosted, windows, flowberry-windows]
     timeout-minutes: 25
     steps:
@@ -24,11 +24,11 @@ jobs:
           persist-credentials: false
           ref: acf39e75cec186447c59ac5fe821c311305c6b65
           path: gameplay
-      - name: Stage checked native package and pinned two-file decoder
+      - name: Stage checked WebAssembly package and pinned two-file decoder
         shell: cmd
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python qa-transfer/tools/stage_flowberry_container_sounds.py
+        run: python qa-transfer/tools/stage_flowberry_container_sounds_wasm.py
       - name: Verify the prior published native package
         shell: cmd
         working-directory: gameplay
@@ -39,14 +39,14 @@ jobs:
           fetch('https://github.com/allenplay7/lootr-horizon/releases/download/v0.4.4/lootr-0.4.4.hmod',
           Path(os.environ['LOOTR_SOUND_STAGE'])/'lootr-0.4.4.hmod',
           78020, '07fcb290928a3b1b1f6d41d9bcdf214afebf0185808c4c66518b78bfb949d0a0')"
-      - name: Replay native sounds for four converted holders on fresh and upgraded disposable saves
+      - name: Replay WebAssembly sounds for four converted holders on fresh and upgraded disposable saves
         shell: cmd
         working-directory: gameplay
         env:
           LOOTR_SOUND_STAGE: ${{ runner.temp }}\lootr-sound-${{ github.run_id }}-${{ github.run_attempt }}
         run: >-
-          python tools/check_windows_gameplay.py --native --barrel-viewers
-          --candidate "%LOOTR_SOUND_STAGE%\lootr-container-sounds-fixture.hmod"
+          python tools/check_windows_gameplay.py --baseline-native --barrel-viewers
+          --candidate "%LOOTR_SOUND_STAGE%\lootr-container-sounds-wasm-fixture.hmod"
           --baseline "%LOOTR_SOUND_STAGE%\lootr-0.4.4.hmod"
           --sound-probe "%LOOTR_SOUND_STAGE%\capture"
           --resources "%GITHUB_WORKSPACE%\..\lootr-fixtures\nightly-2026-12-06-11cd443-resources"

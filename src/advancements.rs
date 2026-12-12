@@ -32,23 +32,58 @@ impl CriterionTest for Opened {
 
 struct LootedScore(i32);
 
+fn integer_field(json: &str, key: &str) -> Result<Option<i64>, ()> {
+    let needle = format!("\"{key}\"");
+    let Some(offset) = json.find(&needle) else {
+        return Ok(None);
+    };
+    let value = json[offset + needle.len()..]
+        .trim_start()
+        .strip_prefix(':')
+        .ok_or(())?
+        .trim_start();
+    let length = value
+        .char_indices()
+        .take_while(|(index, character)| {
+            character.is_ascii_digit() || (*index == 0 && *character == '-')
+        })
+        .map(|(index, character)| index + character.len_utf8())
+        .last()
+        .ok_or(())?;
+    value[..length].parse().map(Some).map_err(|_| ())
+}
+
+fn score_matches(json: &str, actual: i64) -> Result<bool, ()> {
+    let json = json.trim();
+    if !json.starts_with('{') || !json.ends_with('}') {
+        return Err(());
+    }
+    let needle = "\"score\"";
+    let Some(offset) = json.find(needle) else {
+        return Ok(false);
+    };
+    let value = json[offset + needle.len()..]
+        .trim_start()
+        .strip_prefix(':')
+        .ok_or(())?
+        .trim_start();
+    if value.starts_with('{') {
+        let end = value.find('}').ok_or(())?;
+        let range = &value[..=end];
+        let min = integer_field(range, "min")?;
+        let max = integer_field(range, "max")?;
+        return Ok(
+            min.is_none_or(|min| actual >= min) && max.is_none_or(|max| actual <= max)
+        );
+    }
+    let exact = integer_field(json, "score")?.ok_or(())?;
+    Ok(actual == exact)
+}
+
 impl CriterionTest for LootedScore {
     fn test(&self, criterion: &dyn CriterionContext) -> Result<bool, CriterionTestError> {
-        let conditions: serde_json::Value = serde_json::from_str(&criterion.conditions_json())
-            .map_err(|_| CriterionTestError::Unavailable)?;
-        let Some(score) = conditions.get("score") else {
-            return Ok(false);
-        };
-        Ok(match score {
-            serde_json::Value::Number(value) => value.as_i64() == Some(i64::from(self.0)),
-            serde_json::Value::Object(range) => {
-                let min = range.get("min").and_then(serde_json::Value::as_i64);
-                let max = range.get("max").and_then(serde_json::Value::as_i64);
-                min.is_none_or(|min| i64::from(self.0) >= min)
-                    && max.is_none_or(|max| i64::from(self.0) <= max)
-            }
-            _ => false,
-        })
+        score_matches(&criterion.conditions_json(), i64::from(self.0))
+            .map_err(|()| CriterionTestError::Unavailable)
     }
 }
 

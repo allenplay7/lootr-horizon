@@ -1,0 +1,46 @@
+name: Capture Lootr barrel artwork on Windows
+on:
+  push:
+    branches: [qa/flowberry-lootr]
+    paths:
+      - .github/workflows/flowberry-barrel-render.yml
+permissions:
+  contents: read
+concurrency:
+  group: lootr-flowberry-windows
+  cancel-in-progress: false
+jobs:
+  windows-native-barrel-render:
+    runs-on: [self-hosted, windows, flowberry-windows]
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          path: qa-transfer
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: 9a00c352d434533498f12862e5012be487ead5c5
+          path: gameplay
+      - name: Retrieve and verify the operator draft package
+        shell: cmd
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python qa-transfer/tools/stage_flowberry_barrel_view.py
+      - name: Render the common front and private sides offscreen
+        shell: cmd
+        working-directory: gameplay
+        run: >-
+          python tools/check_windows_barrel_render.py
+          --candidate "%RUNNER_TEMP%\verified-lootr-candidate\lootr-barrel-fixture.hmod"
+          --resources "%GITHUB_WORKSPACE%\..\lootr-fixtures\nightly-2026-12-06-11cd443-resources"
+          --output "%RUNNER_TEMP%\barrel-render-${{ github.run_id }}-${{ github.run_attempt }}"
+      - name: Preserve only disposable screenshot evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: lootr-barrel-windows-views
+          path: ${{ runner.temp }}/barrel-render-${{ github.run_id }}-${{ github.run_attempt }}/screenshots/*
+          if-no-files-found: warn
+          retention-days: 14

@@ -158,3 +158,18 @@ jobs:
               .addLink("Release", release.html_url)
               .addRaw("\nExact checked artifact: Flowberry run 48948149611")
               .write();
+
+      - name: Check out verified v0.4.7 source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ec799f52467b1132d476dab119be7ac16e7d15db
+          persist-credentials: false
+
+      - name: Re-download and verify published package pairs
+        shell: cmd
+        run: >-
+          python tools/check_published_release.py
+          --download
+          --version 0.4.7
+          --native-sha256 107da4bf62e3be1c2e5c7a66324addb76fd94a1507919dea4af86e92d689e04d
+          --wasm-sha256 03e10739ff814b0e402f69b99d645c62608486e60594f5f1eda25143ccc7d37b

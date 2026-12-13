@@ -31,29 +31,7 @@ jobs:
           repository: allenplay7/lootr-horizon
           run-id: 48948149611
 
-      - name: Verify exact packages and sidecars
-        shell: powershell
-        run: |
-          $ErrorActionPreference = "Stop"
-          $expected = @{
-            "lootr-0.4.7.hmod" = "107da4bf62e3be1c2e5c7a66324addb76fd94a1507919dea4af86e92d689e04d"
-            "lootr-0.4.7-wasm.hmod" = "03e10739ff814b0e402f69b99d645c62608486e60594f5f1eda25143ccc7d37b"
-          }
-          foreach ($name in $expected.Keys) {
-            $path = Join-Path "release" $name
-            $sidecar = "$path.sha256"
-            if (-not (Test-Path $path) -or -not (Test-Path $sidecar)) {
-              throw "Missing checked release asset pair: $name"
-            }
-            $actual = (Get-FileHash -Algorithm SHA256 $path).Hash.ToLowerInvariant()
-            $recorded = ((Get-Content -Raw $sidecar).Trim() -split "\s+")[0].ToLowerInvariant()
-            if ($actual -ne $expected[$name] -or $recorded -ne $expected[$name]) {
-              throw "SHA-256 mismatch for $name: expected $($expected[$name]), got $actual / $recorded"
-            }
-            Write-Host "$name $actual"
-          }
-
-      - name: Publish checked prerelease
+      - name: Verify and publish checked prerelease
         uses: actions/github-script@v8
         env:
           RELEASE_DIR: release
@@ -62,6 +40,7 @@ jobs:
           script: |
             const fs = require("fs");
             const path = require("path");
+            const crypto = require("crypto");
             const owner = context.repo.owner;
             const repo = context.repo.repo;
             const tag = "v0.4.7";
@@ -72,6 +51,28 @@ jobs:
               ["lootr-0.4.7-wasm.hmod", { sha: "03e10739ff814b0e402f69b99d645c62608486e60594f5f1eda25143ccc7d37b", size: 3339220 }],
               ["lootr-0.4.7-wasm.hmod.sha256", { sha: "39de3ca5545c316c7280b21f6048d008688fea5c7308b9992b5aa4215f4a5e4d", size: 89 }],
             ]);
+
+            for (const [name, identity] of expected) {
+              const file = path.join(process.env.RELEASE_DIR, name);
+              if (!fs.existsSync(file)) {
+                throw new Error(`Missing checked release asset: ${name}`);
+              }
+              const data = fs.readFileSync(file);
+              const actual = crypto.createHash("sha256").update(data).digest("hex");
+              if (data.length !== identity.size || actual !== identity.sha) {
+                throw new Error(`${name} identity mismatch: ${data.length} bytes / ${actual}`);
+              }
+              core.info(`Verified ${name} (${data.length} bytes, ${actual})`);
+            }
+            for (const name of ["lootr-0.4.7.hmod", "lootr-0.4.7-wasm.hmod"]) {
+              const recorded = fs.readFileSync(
+                path.join(process.env.RELEASE_DIR, `${name}.sha256`), "utf8"
+              ).trim().split(/\s+/)[0].toLowerCase();
+              if (recorded !== expected.get(name).sha) {
+                throw new Error(`${name} sidecar records ${recorded}, expected ${expected.get(name).sha}`);
+              }
+            }
+
             const body = [
               "## Lootr Horizon v0.4.7",
               "",

@@ -6,18 +6,19 @@ An unofficial native Rust port of Lootr's personal structure loot for Horizon's 
 
 **Development** · [Completion checklist](docs/COMPLETION.md) · [Parity and test evidence](docs/PARITY.md)
 
-The current [v0.4.6 prerelease](https://github.com/allenplay7/lootr-horizon/releases/tag/v0.4.6)
+The current [v0.4.7 prerelease](https://github.com/allenplay7/lootr-horizon/releases/tag/v0.4.7)
 targets Horizon Nightly **2026-12-06 · 11cd443**, Minecraft **26.3**, and mod API **0.2**.
 Both native and WebAssembly packages were checked on the pinned host with a
-fresh world, a v0.4.5 save upgrade, two independent players, and restarts.
-[Flowberry gameplay](https://github.com/allenplay7/lootr-horizon/actions/runs/48933153824) · [Downloaded checksum verification](https://github.com/allenplay7/lootr-horizon/actions/runs/48934030539)
+fresh disposable world, a stopped v0.4.6 save upgrade, two independent players,
+private first-claim milestones, process restarts, and no duplicate payout.
+[Flowberry gameplay](https://github.com/allenplay7/lootr-horizon/actions/runs/48948149611) · [Downloaded checksum verification](https://github.com/allenplay7/lootr-horizon/actions/runs/49054831273)
 The port still has [open parity work](docs/COMPLETION.md).
 
 ## Install and play
 
 Download **one** `.hmod` from a release that names your exact Horizon game
-build. For `lootr-0.4.6.hmod`, use the launcher's native mod build step after
-adding it to the instance. For `lootr-0.4.6-wasm.hmod`, install the compiled
+build. For `lootr-0.4.7.hmod`, use the launcher's native mod build step after
+adding it to the instance. For `lootr-0.4.7-wasm.hmod`, install the compiled
 Wasm package without a native build. A launcher update does not change the
 target game build. Clients and servers should use the same Horizon build
 and Lootr variant. Back up your save and stop the server before installing

@@ -1,0 +1,159 @@
+name: Publish Lootr v0.4.7
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - .github/workflows/publish-v047.yml
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: publish-lootr-v0.4.7
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish checked v0.4.7 packages
+    runs-on: [self-hosted, windows, flowberry-windows]
+    timeout-minutes: 20
+    steps:
+      - name: Download exact checked release artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: lootr-v047-checked-release
+          path: release
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: allenplay7/lootr-horizon
+          run-id: 48948149611
+
+      - name: Verify exact packages and sidecars
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+          $expected = @{
+            "lootr-0.4.7.hmod" = "107da4bf62e3be1c2e5c7a66324addb76fd94a1507919dea4af86e92d689e04d"
+            "lootr-0.4.7-wasm.hmod" = "03e10739ff814b0e402f69b99d645c62608486e60594f5f1eda25143ccc7d37b"
+          }
+          foreach ($name in $expected.Keys) {
+            $path = Join-Path "release" $name
+            $sidecar = "$path.sha256"
+            if (-not (Test-Path $path) -or -not (Test-Path $sidecar)) {
+              throw "Missing checked release asset pair: $name"
+            }
+            $actual = (Get-FileHash -Algorithm SHA256 $path).Hash.ToLowerInvariant()
+            $recorded = ((Get-Content -Raw $sidecar).Trim() -split "\s+")[0].ToLowerInvariant()
+            if ($actual -ne $expected[$name] -or $recorded -ne $expected[$name]) {
+              throw "SHA-256 mismatch for $name: expected $($expected[$name]), got $actual / $recorded"
+            }
+            Write-Host "$name $actual"
+          }
+
+      - name: Publish checked prerelease
+        uses: actions/github-script@v8
+        env:
+          RELEASE_DIR: release
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const fs = require("fs");
+            const path = require("path");
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const tag = "v0.4.7";
+            const target = "ec799f52467b1132d476dab119be7ac16e7d15db";
+            const expected = new Map([
+              ["lootr-0.4.7.hmod", { sha: "107da4bf62e3be1c2e5c7a66324addb76fd94a1507919dea4af86e92d689e04d", size: 147039 }],
+              ["lootr-0.4.7.hmod.sha256", { sha: "5304ffe38db8372d7035a9b1b2dd4b0d61d70200dd48432e2fa67021afe92604", size: 84 }],
+              ["lootr-0.4.7-wasm.hmod", { sha: "03e10739ff814b0e402f69b99d645c62608486e60594f5f1eda25143ccc7d37b", size: 3339220 }],
+              ["lootr-0.4.7-wasm.hmod.sha256", { sha: "39de3ca5545c316c7280b21f6048d008688fea5c7308b9992b5aa4215f4a5e4d", size: 89 }],
+            ]);
+            const body = [
+              "## Lootr Horizon v0.4.7",
+              "",
+              "Checked prerelease for Minecraft 26.3 on Horizon host `11cd4438f756aa5ed1fb90802dfde0cf7a9e38be` and API 0.2.",
+              "",
+              "### What changed",
+              "",
+              "- Adds per-player `lootr:looted` first-claim statistics.",
+              "- Adds private 10, 25, 50, and 100 first-claim advancement milestones.",
+              "- Preserves owner-only progress and payouts across restarts and v0.4.6 save upgrades.",
+              "",
+              "### Verification",
+              "",
+              "The exact native and WebAssembly packages passed real installation, fresh-world, v0.4.6 save-upgrade, two-player private isolation, process-restart, and exactly-one-payout/no-duplication checks on the self-hosted Flowberry Windows runner.",
+              "",
+              "Evidence: https://github.com/allenplay7/lootr-horizon/actions/runs/48948149611",
+              "",
+              "### SHA-256",
+              "",
+              "- `lootr-0.4.7.hmod`: `107da4bf62e3be1c2e5c7a66324addb76fd94a1507919dea4af86e92d689e04d`",
+              "- `lootr-0.4.7-wasm.hmod`: `03e10739ff814b0e402f69b99d645c62608486e60594f5f1eda25143ccc7d37b`",
+              "",
+              "Install exactly one backend. The native package targets the pinned Windows host above. The WebAssembly package targets Horizon API 0.2. Back up worlds before upgrades; verification used only disposable fixtures.",
+            ].join("\n");
+
+            let release;
+            try {
+              release = (await github.rest.repos.getReleaseByTag({ owner, repo, tag })).data;
+              if (release.target_commitish !== target) {
+                throw new Error(`Existing ${tag} targets ${release.target_commitish}, expected ${target}`);
+              }
+            } catch (error) {
+              if (error.status !== 404) throw error;
+              release = (await github.rest.repos.createRelease({
+                owner,
+                repo,
+                tag_name: tag,
+                target_commitish: target,
+                name: "Lootr Horizon v0.4.7",
+                body,
+                prerelease: true,
+                make_latest: "false",
+              })).data;
+            }
+
+            const existing = new Map((await github.rest.repos.listReleaseAssets({
+              owner, repo, release_id: release.id, per_page: 100,
+            })).data.map(asset => [asset.name, asset]));
+
+            for (const [name, identity] of expected) {
+              const file = path.join(process.env.RELEASE_DIR, name);
+              const data = fs.readFileSync(file);
+              if (data.length !== identity.size) {
+                throw new Error(`${name} size ${data.length}, expected ${identity.size}`);
+              }
+              const current = existing.get(name);
+              if (current) {
+                if (current.size !== identity.size || (current.digest && current.digest !== `sha256:${identity.sha}`)) {
+                  throw new Error(`Existing asset ${name} does not match the checked artifact`);
+                }
+                core.info(`Keeping verified existing asset ${name}`);
+                continue;
+              }
+              const uploaded = (await github.rest.repos.uploadReleaseAsset({
+                owner,
+                repo,
+                release_id: release.id,
+                name,
+                data,
+                headers: {
+                  "content-type": "application/octet-stream",
+                  "content-length": data.length,
+                },
+              })).data;
+              if (uploaded.size !== identity.size || (uploaded.digest && uploaded.digest !== `sha256:${identity.sha}`)) {
+                throw new Error(`Uploaded asset identity mismatch for ${name}`);
+              }
+              core.info(`Uploaded ${name} (${uploaded.size} bytes, ${uploaded.digest || "digest pending"})`);
+            }
+
+            core.summary
+              .addHeading("Lootr v0.4.7 published")
+              .addLink("Release", release.html_url)
+              .addRaw("\nExact checked artifact: Flowberry run 48948149611")
+              .write();

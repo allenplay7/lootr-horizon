@@ -9,10 +9,10 @@ import tarfile
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-REV = "11cd4438f756aa5ed1fb90802dfde0cf7a9e38be"
-SHA256 = "0699894c505dcabcc6e56b473c132d5763583d2bc08c58cb4e91a511de29985c"
+REV = "0342a42bd8279d6d5ba4b06ef6f3271b797f5667"
+SHA256 = "1c1ed1d37aa239dabb06b13a310479afb714c967159b1f50823a1214c84a39bd"
 SDK_INPUTS = ROOT / "reference/horizon-sdk"
-INDEX_SHA256 = "6667c0cf727dc13950513dfb473ecb5c3b4fc82522fcb21114426a13692ec673"
+INDEX_SHA256 = "71eecbca0599a1aa042d04e66567a86277bc8ac87f4be35560a899c335634a47"
 
 
 def verified(data, expected, name):

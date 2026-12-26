@@ -1,12 +1,12 @@
-# Pinned Horizon Mod SDK inputs
+# Horizon SDK for Minecraft 26.4.1
 
-Lootr 0.4.4 targets the December 6 Horizon build `11cd4438f756aa5ed1fb90802dfde0cf7a9e38be` for Minecraft 26.3, mod API 0.2 and Rust 1.99.1. The Windows launcher's signed release catalog pins the SHA-256 of `sdk.json`. That index supplies the size and digest of each SDK input.
+The project targets [Horizon 0342a42](https://github.com/horizon-rust/horizon/releases/tag/sdk-0342a42bd8279d6d5ba4b06ef6f3271b797f5667) with Rust 1.99.1 and mod API 0.2. Run `python tools/sdk.py` to install the pinned API. The package builder verifies both archives and the decompressed surface against the SDK index.
 
 | File | Bytes | SHA-256 |
 | --- | ---: | --- |
-| `sdk.json` | 5,407 | `6667c0cf727dc13950513dfb473ecb5c3b4fc82522fcb21114426a13692ec673` |
-| `api-source.tar.xz` | 1,678,540 | `0699894c505dcabcc6e56b473c132d5763583d2bc08c58cb4e91a511de29985c` |
-| `build-data.tar.xz` | 2,095,244 | `deb9c560d285b7a731fd48d45ada9021a68fe480c2130e40080febdf265ba6dc` |
-| `surface.json` | 7,586,809 | `6a64c07622e6852a7f448657c4092ba3a074b7eeffce2d835fb277c0acbbe2e2` |
+| `sdk.json` | 24,982 | `71eecbca0599a1aa042d04e66567a86277bc8ac87f4be35560a899c335634a47` |
+| `api-source.tar.xz` | 2,324,256 | `1c1ed1d37aa239dabb06b13a310479afb714c967159b1f50823a1214c84a39bd` |
+| `build-data.tar.xz` | 2,731,200 | `adfbb052ba9446c3ccd503aefea2b928eb546cf2cc82cfaaafb6aa4a20b1b965` |
+| `surface.json` | 9,823,878 | `04d4a61635e125057c8e72dbb7e7350ebc5f20b800c850f7f9fd1597a5e0460f` |
 
-The API and build-data archives contain the upstream release bytes. The surface digest applies to the decompressed JSON. The upstream license texts are in `LICENSE` and `COPYING.GPL`. [SDK release index](https://dl.playhorizon.dev/sdk-11cd4438f756aa5ed1fb90802dfde0cf7a9e38be/sdk.json) · [Horizon source](https://gitlab.com/horizon-rust/horizon/-/commit/11cd4438f756aa5ed1fb90802dfde0cf7a9e38be)
+The upstream license texts are in [LICENSE](LICENSE) and [COPYING.GPL](COPYING.GPL). The surface is stored as `surface.json.xz`.

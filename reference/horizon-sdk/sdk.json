@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "build": {
-    "commit": "11cd4438f756aa5ed1fb90802dfde0cf7a9e38be",
-    "game": "26.3",
-    "date": "2026-12-06"
+    "commit": "0342a42bd8279d6d5ba4b06ef6f3271b797f5667",
+    "game": "26.4.1",
+    "date": "2026-12-25"
   },
   "package_format": 6,
   "toolchain": {
@@ -11,100 +11,422 @@
   },
   "content_api": "0.2",
   "surface": {
-    "hash": "c29e23458b3acddd87c25a24d7699b97"
+    "hash": "6c7d10915db25493c8e57cc45df70d8e",
+    "previous": "ee172b7b26ebc080a62d0914363e5e3c4de68c84",
+    "source": "breaking",
+    "changes": [
+      "type:BlockProviderOf",
+      "type:EntityProviderOf",
+      "type:ItemProviderOf",
+      "type:StructureTemplateSnapshot",
+      "call:ClientHost::client_display_text",
+      "call:ClientHost::client_entity_flags",
+      "call:ClientHost::client_item_entity_stack",
+      "call:ClientHost::create_dynamic_texture_with",
+      "call:ClientHost::map_revision",
+      "call:ClientHost::open_pause_screen",
+      "call:ClientHost::set_local_player_position",
+      "call:Host::item_modify_damage",
+      "call:ServerHost::world_gen_dimensions",
+      "handle:CapabilityKey::extension",
+      "handle:ClientEntityFlags::new",
+      "handle:ClientSidebar::new",
+      "handle:ClientSidebarLine::new",
+      "handle:DynamicTextureSampler::new",
+      "handle:EntityCapabilityKey::extension",
+      "handle:GoalContext::attack",
+      "handle:ItemCapabilityKey::extension",
+      "handle:KineticGraph::link",
+      "handle:KineticGraph::unlink",
+      "handle:KineticLink::new",
+      "handle:MinimapMarker::new",
+      "hook:client_local_hurt",
+      "hook:client_menu_contents_synced",
+      "hook:minimap_markers",
+      "hook:player_death_message",
+      "macro:extension",
+      "method:BlockExtensionProvider::provide",
+      "method:ClientSession::client_sidebar",
+      "method:DrawContext::sprite_quad",
+      "method:EntityExtensionProvider::provide",
+      "method:ExtensionHandler::call",
+      "method:Hooks::client_local_hurt",
+      "method:Hooks::client_menu_contents_synced",
+      "method:Hooks::minimap_markers",
+      "method:Hooks::player_death_message",
+      "method:ItemExtensionProvider::provide",
+      "method:KineticHandler::kinetic_links",
+      "method:prelude::ClientRenderClientHost::create_dynamic_texture_with",
+      "method:prelude::ClientViewClientHost::client_display_text",
+      "method:prelude::ClientViewClientHost::client_entity_flags",
+      "method:prelude::ClientViewClientHost::client_item_entity_stack",
+      "method:prelude::ClientViewClientHost::map_revision",
+      "method:prelude::ConfigServerHost::world_gen_dimensions",
+      "method:prelude::ItemsHost::item_modify_damage",
+      "method:prelude::PlayersClientHost::set_local_player_position",
+      "method:prelude::ScreensClientHost::open_pause_screen",
+      "trait:BlockExtensionProvider",
+      "trait:EntityExtensionProvider",
+      "trait:Extension",
+      "trait:ExtensionHandler",
+      "trait:ItemExtensionProvider",
+      "type:BlockExtension",
+      "type:ClientEntityFlags",
+      "type:ClientLocalHurtEvent",
+      "type:ClientMenuContentsSyncedEvent",
+      "type:ClientSidebar",
+      "type:ClientSidebarLine",
+      "type:DynamicTextureAddress",
+      "type:DynamicTextureFilter",
+      "type:DynamicTextureSampler",
+      "type:EntityExtension",
+      "type:ItemExtension",
+      "type:KineticLink",
+      "type:KineticLinkError",
+      "type:MinimapMarker",
+      "type:MinimapMarkersEvent",
+      "type:PlayerDeathMessageEvent",
+      "type:Screen",
+      "type:ScreenWithSlots",
+      "type:StructureTemplateSnapshot.entities",
+      "type:wire::published::Screen"
+    ],
+    "notes": [
+      {
+        "ids": [
+          "type:BlockProviderOf",
+          "type:EntityProviderOf",
+          "type:ItemProviderOf",
+          "macro:extension",
+          "trait:BlockExtensionProvider",
+          "trait:EntityExtensionProvider",
+          "trait:Extension",
+          "trait:ExtensionHandler",
+          "trait:ItemExtensionProvider",
+          "type:BlockExtension",
+          "type:EntityExtension",
+          "type:ItemExtension"
+        ],
+        "why": "Additive (#27537, second part): a capability whose handler trait a mod defines (Mekanism's chemical handler) is answered across native and wasm mods. The trait is marked #[mod_api::extension] and its key made with CapabilityKey::extension (or the item or entity form); the macro writes the trait's Extension form (an identity from its name, methods and Wire layouts, a proxy encoding each call, and a server making it). A provider registered with such a key is kept as itself, for its own target and wasm group, and in a crossing form (BlockExtensionProvider, ItemExtensionProvider, EntityExtensionProvider giving ExtensionHandler), carried by a new Extension case of BlockProviderOf, ItemProviderOf and EntityProviderOf. The case is marked #[wire(since = 5)]: a mod of an earlier SDK, which is every published one (revision 4 shipped in fe2aeab558, 4d72ee1512 and ee172b7b26), gets such a provider as an OwnProvider of an unknown type, which its lookups pass over, and the provider calls keep revision 4's codecs. So no wasm mod built with a published SDK is refused, and none has to be rebuilt. Keys made with new, and every mod_api key, answer exactly as before.",
+        "migrate": "Additive. A library whose capability other mods should reach from the other target marks its handler trait #[mod_api::extension] (each method takes &self, then host: &mut dyn ServerHost, then Wire values, and answers a Wire value that is Default) and makes its key with extension instead of new; its add-ons rebuild against the trait. Nothing else changes."
+      },
+      {
+        "ids": [
+          "type:StructureTemplateSnapshot",
+          "type:StructureTemplateSnapshot.entities"
+        ],
+        "why": "ServerHost::structure_template left the template's entities out, so a mod that places a template block by block, or checks what a building holds, could not know its villagers, item frames or paintings. The data is turned and moved as StructureTemplate.placeEntities does it.",
+        "migrate": "Additive: StructureTemplateSnapshot::new still takes the size and the blocks. A wasm mod built before it still reads the size and the blocks; build it again to read the entities."
+      },
+      {
+        "ids": [
+          "handle:GoalContext::attack"
+        ],
+        "why": "A mod's goal could chase a target but not hit it: MobRef::attack and do_hurt_target refuse the ticking mob, which is held out of the game for its own tick, so a goal like vanilla's MeleeAttackGoal needed a queue drained in a later hook.",
+        "migrate": "Additive. Call cx.attack(target) from Goal::start or Goal::tick once your own reach and cooldown checks pass."
+      },
+      {
+        "ids": [
+          "handle:KineticGraph::link",
+          "handle:KineticGraph::unlink",
+          "type:KineticLinkError"
+        ],
+        "why": "Additive (#27571, part of #23627): KineticGraph::link states a graph-only belt or chain connection between two existing kinetic nodes with an explicit signed, nonzero, finite ratio. The solver treats the link like an adjacency edge for speed, stress and inconsistent-cycle conflicts. Missing endpoints, a self-link, a duplicate pair and a bad ratio are refused and leave the graph unchanged; KineticGraph::unlink drops one link, and removing a node drops its links. World discovery, wire, capability, rendering and item transport are unchanged.",
+        "migrate": "Additive. Existing adjacency-only KineticGraph networks resolve as before. A Create-style port that already knows its belts and chains calls KineticGraph::link after inserting the endpoint nodes."
+      },
+      {
+        "ids": [
+          "hook:client_local_hurt",
+          "type:ClientLocalHurtEvent"
+        ],
+        "why": "Every drop of the local player's health plays the hurt flash and the camera tilt. A mod whose own drain is not a blow (a cost paid in health, a slow drain) could not leave them out, because client_living_hurt hears the server's notice of a blow and cannot change these timers.",
+        "migrate": "Additive. Implement client_local_hurt and set event.hurt_time to 0, or to another length."
+      },
+      {
+        "ids": [
+          "hook:client_menu_contents_synced"
+        ],
+        "why": "Additive listen-only client hook client_menu_contents_synced(menu: MenuRef, state_id: i32): fires after the server's ContainerSetContent or ContainerSetSlot for the open menu has been applied, so a client mod reads its items once instead of polling menu_state_id (#27474)."
+      },
+      {
+        "ids": [
+          "hook:minimap_markers",
+          "method:Hooks::minimap_markers",
+          "type:MinimapMarker"
+        ],
+        "why": "Adds a client collect hook so any mod can put waypoint markers on the minimap another mod shows. The engine projects, clips, clamps and draws them; the map-owning mod needs no change.",
+        "migrate": "Additive. Push MinimapMarker values from minimap_markers; wasm and native mods rebuild to see the new hook and type."
+      },
+      {
+        "ids": [
+          "hook:player_death_message",
+          "type:PlayerDeathMessageEvent"
+        ],
+        "why": "A mod's own damage types need their own death messages, with an attacker or a weapon name the vanilla translation keys cannot carry. living_death_message only covers what a tamed mob tells its owner; a player's message could not be read, changed or left out.",
+        "migrate": "Additive. Implement player_death_message and replace *event.message, or set it to None to say nothing."
+      },
+      {
+        "ids": [
+          "method:ClientSession::client_sidebar",
+          "type:ClientSidebar",
+          "type:ClientSidebarLine"
+        ],
+        "why": "Adds a client read of the scoreboard sidebar as the HUD draws it: the objective's title and its lines top to bottom (at most 15), each with its drawn name, its formatted score and its value.",
+        "migrate": "Additive. Read it on the client; it is None when no objective is in the sidebar or outside a logged-in client world, and reflects what the server has sent."
+      },
+      {
+        "ids": [
+          "method:DrawContext::sprite_quad"
+        ],
+        "why": "HUD layers and screens can draw a rotated, skewed or cropped sprite or dynamic texture as one textured quad: DrawContext::sprite_quad(name, corners, uv, tint) through HudBatch::quad, under the current translation and clip, with per-corner UVs in sprite units (0 to 1 is the sprite once). Live dynamic textures bind their standalone texture and sample UVs with their own sampler (repeat by default); GUI sprites map UVs in 0..=1 into their GUI atlas rect and refuse a UV outside that range; tint multiplies every texel. False, with nothing drawn, for an unknown sprite, an atlas sprite UV outside 0..=1, or a non-finite corner, UV or translation.",
+        "migrate": "No change for existing mods; rebuild wasm mods against this SDK to call DrawContext::sprite_quad."
+      },
+      {
+        "ids": [
+          "method:KineticHandler::kinetic_links",
+          "type:KineticLink"
+        ],
+        "why": "Additive (#28068, part of #23627): a KineticHandler may answer kinetic_links, each a KineticLink naming a partner block and the signed ratio that turns this node's speed into the partner's. kinetic_graph_at follows those partners as well as adjacency, queues each position once, and applies each recorded pair with KineticGraph::link, so a belt or chain between distant pulleys joins one network for every reader of KINETIC. Both ends must declare the link. A pair applies once and ratios that are not reciprocals within solver tolerance conflict the built graph. Self-links and zero, NaN or infinite ratios are skipped; a partner answering no node leaves the reachable side resolving alone. KineticLink derives Wire like KineticNode. Existing handlers compile unchanged and answer no links.",
+        "migrate": "Additive. Existing KineticHandler implementations keep answering kinetic only and take the default empty kinetic_links. Each pulley answers kinetic_links with its partner and ratio so kinetic_info_at and kinetic_speed_at resolve the belted network from either end."
+      },
+      {
+        "ids": [
+          "method:prelude::ClientRenderClientHost::create_dynamic_texture_with",
+          "type:DynamicTextureAddress",
+          "type:DynamicTextureFilter",
+          "type:DynamicTextureSampler"
+        ],
+        "why": "Client mods can opt a standalone dynamic texture into linear filtering and/or clamp-to-edge addressing at creation (`DynamicTextureSampler`, built with `new(filter, address)` or `default()`, with `DynamicTextureFilter` and `DynamicTextureAddress`). `create_dynamic_texture` keeps its nearest filtering and repeat addressing defaults.",
+        "migrate": "Additive only; existing `create_dynamic_texture` callers are unchanged. Use `create_dynamic_texture_with` with a `DynamicTextureSampler` for linear filtering or clamp-to-edge addressing."
+      },
+      {
+        "ids": [
+          "method:prelude::ClientViewClientHost::client_display_text"
+        ],
+        "why": "Client mods can read the text of a text display they see (a server's hologram label or timer) from the entity data the server sent this client, without decoding every play packet through client_packet_body.",
+        "migrate": "Additive. Like display_text it returns a TextFormError for a text deeper than 512 component nodes. Read ClientHost::client_display_text(entity); None means a stale handle, an entity this client is not shown, or another kind of entity; empty text means the server sent none."
+      },
+      {
+        "ids": [
+          "method:prelude::ClientViewClientHost::client_entity_flags",
+          "type:ClientEntityFlags"
+        ],
+        "why": "Client mods can tell whether an entity they see is invisible or glowing, as the server synced it to this client, so a HUD mod can tell invisible armor stands that carry labels from visible entities. ClientLivingSnapshot carries neither flag.",
+        "migrate": "Additive. Read ClientHost::client_entity_flags(entity); None means a stale handle, an entity this client is not shown (the local player included), or no client world. An invisibility effect the server does not sync to this client reads as visible."
+      },
+      {
+        "ids": [
+          "method:prelude::ClientViewClientHost::client_item_entity_stack"
+        ],
+        "why": "Client mods can read which item a dropped item entity holds (for a loot HUD) from the entity data the server sent this client, without decoding every play packet through client_packet_body.",
+        "migrate": "Additive. Read ClientHost::client_item_entity_stack(entity); None means a stale handle, an entity this client is not shown, another kind of entity, or an empty or unreadable stack."
+      },
+      {
+        "ids": [
+          "method:prelude::ClientViewClientHost::map_revision"
+        ],
+        "why": "Adds a revision counter for a client map's saved data so mods caching maps can check whether `map_data` changed before cloning its 16 KiB colours.",
+        "migrate": "Additive only; existing `map_data` and `map_palette` callers are unchanged. Compare `map_revision(id)` with the last value and call `map_data(id)` only when it differs."
+      },
+      {
+        "ids": [
+          "method:prelude::ConfigServerHost::world_gen_dimensions"
+        ],
+        "why": "Additive server read world_gen_dimensions() -> Option<Compound>: the open world's saved dimension stems, so what a mod's preset editor (register_preset_editors, set_preset_editor_dimensions) saved into a new world can be read back in that world (#27589)."
+      },
+      {
+        "ids": [
+          "method:prelude::ItemsHost::item_modify_damage"
+        ],
+        "why": "A mod that shows or computes a weapon's damage could read its attribute modifiers but not what Sharpness or a data-pack damage enchantment adds, since those are data-driven effects only the game evaluates.",
+        "migrate": "Additive. Call host.item_modify_damage(stack, damage) with the attack damage read from the stack's attribute modifiers."
+      },
+      {
+        "ids": [
+          "method:prelude::PlayersClientHost::set_local_player_position"
+        ],
+        "why": "Additive client host method set_local_player_position(position: [f64; 3]) -> bool moves the local player to a position on this client only, without interpolation; the next tick reports it to the server as any move, and a server teleport corrects it as usual (#27478).",
+        "migrate": "Additive method. One behaviour note for client mods that use it: after set_local_player_position, a relative server teleport counts from where the player was before the move until the client has sent the moved position, not from the client's position as vanilla does; a cancelled report of that position is retried every tick."
+      },
+      {
+        "ids": [
+          "method:prelude::ScreensClientHost::open_pause_screen"
+        ],
+        "why": "A mod could close its own screen or open the inventory, but not open the pause menu, so a full-screen mod menu that keeps Escape for itself left the player no way to the options or to leave the world.",
+        "migrate": "Additive. Call host.open_pause_screen() from the mod's screen."
+      }
+    ]
   },
   "mixins": {
-    "rev": "e59da9094f0c2fdda6c627fe9eff22dec6a906f0",
-    "patch": "52eaeef7cac10d894066635dc46b12f76d877416317f06eaf385f176de5e1c35"
+    "rev": "4b21053b491513f3991272cca1898e39889de06c",
+    "patch": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
   },
   "assets": {
+    "api-aarch64-apple-darwin.tar.xz": {
+      "sha256": "34cd70c39283697ad80232cf1c10609b8867e6d9c9bdadaff1b63c930835d09c",
+      "size": 25074132,
+      "kind": "api",
+      "codec": "xz",
+      "target": "aarch64-apple-darwin",
+      "side": "client"
+    },
     "api-source.tar.xz": {
-      "sha256": "0699894c505dcabcc6e56b473c132d5763583d2bc08c58cb4e91a511de29985c",
-      "size": 1678540,
+      "sha256": "1c1ed1d37aa239dabb06b13a310479afb714c967159b1f50823a1214c84a39bd",
+      "size": 2324256,
       "kind": "api-source",
       "codec": "xz"
     },
+    "api-x86_64-apple-darwin.tar.xz": {
+      "sha256": "d04ca322e79ebcc6ac88de20f609ce6db414c0a19fd5d6c82002f978bda3b4bb",
+      "size": 25235152,
+      "kind": "api",
+      "codec": "xz",
+      "target": "x86_64-apple-darwin",
+      "side": "client"
+    },
+    "api-x86_64-pc-windows-gnu-server.tar.xz": {
+      "sha256": "6c43f9e1c1c2541d5df82f8b44f78d8cfb01ca7cb578f173fadd51e3ba7d50d1",
+      "size": 23768744,
+      "kind": "api",
+      "codec": "xz",
+      "target": "x86_64-pc-windows-gnu",
+      "side": "server"
+    },
     "api-x86_64-pc-windows-gnu.tar.xz": {
-      "sha256": "38208fe9e393bf9f3912d4caff128163dff99f4fa25846e8aaa90c9c089f55d3",
-      "size": 19813792,
+      "sha256": "e7e86eb8d3b2aaaad353c22dc95e7ad69d4dc04b9f6e1bde314d16fda0f16aff",
+      "size": 23739748,
       "kind": "api",
       "codec": "xz",
       "target": "x86_64-pc-windows-gnu",
       "side": "client"
     },
     "api-x86_64-unknown-linux-gnu-server.tar.xz": {
-      "sha256": "a853a9bfd86d99b73c47026228cf2b191c5c1647bfe26532394dd4ba93fd16af",
-      "size": 18858788,
+      "sha256": "45d77a21e0d2161265f1eb9faf8fc96887ae73b6eec44e2908f53a7fd4c7f222",
+      "size": 28393272,
       "kind": "api",
       "codec": "xz",
       "target": "x86_64-unknown-linux-gnu",
       "side": "server"
     },
     "api-x86_64-unknown-linux-gnu.tar.xz": {
-      "sha256": "f152fc28151d6d59358e850b01119966789f2d1eedf606d486e1b1dc786a1bbf",
-      "size": 18856076,
+      "sha256": "8fbb4f976b0bc05c68ed8ffece28c39bad008139319896ad9826eb0618d8eea0",
+      "size": 28375988,
       "kind": "api",
       "codec": "xz",
       "target": "x86_64-unknown-linux-gnu",
       "side": "client"
     },
     "build-data.tar.xz": {
-      "sha256": "deb9c560d285b7a731fd48d45ada9021a68fe480c2130e40080febdf265ba6dc",
-      "size": 2095244,
+      "sha256": "adfbb052ba9446c3ccd503aefea2b928eb546cf2cc82cfaaafb6aa4a20b1b965",
+      "size": 2731200,
       "kind": "build-data",
       "codec": "xz"
     },
+    "calls.json": {
+      "sha256": "8a46237886b9dad87798a1a0b40ad204d2384d01d1956107299e77072757c330",
+      "size": 1238377,
+      "kind": "calls",
+      "codec": "none"
+    },
+    "engine-aarch64-apple-darwin.tar.xz": {
+      "sha256": "7bed8efda206de5b59b5de801a94be1d4d188890683ff3ceec3a0aa24417d020",
+      "size": 175645380,
+      "kind": "engine",
+      "codec": "xz",
+      "target": "aarch64-apple-darwin",
+      "side": "client"
+    },
+    "engine-x86_64-apple-darwin.tar.xz": {
+      "sha256": "9b4cca28b936cefd84376c46c0e32c56e532f2c7988c8ebb6d2df194f496cd41",
+      "size": 178975784,
+      "kind": "engine",
+      "codec": "xz",
+      "target": "x86_64-apple-darwin",
+      "side": "client"
+    },
+    "engine-x86_64-pc-windows-gnu-server.tar.xz": {
+      "sha256": "a804a878de57c3675308385450f95551189cc52e84fd5166f467ebd1961768a3",
+      "size": 201297988,
+      "kind": "engine",
+      "codec": "xz",
+      "target": "x86_64-pc-windows-gnu",
+      "side": "server"
+    },
     "engine-x86_64-pc-windows-gnu.tar.xz": {
-      "sha256": "c711f8794a6064011f9e6868b868a4e3e2aa8cc1efdd613f3182a51ea06bc4fb",
-      "size": 187283976,
+      "sha256": "1fad84bf0773de8f5243a7a09a241a180944af018210d2d39c5953f8324cbdd2",
+      "size": 212515280,
       "kind": "engine",
       "codec": "xz",
       "target": "x86_64-pc-windows-gnu",
       "side": "client"
     },
     "engine-x86_64-unknown-linux-gnu-server.tar.xz": {
-      "sha256": "d282cfbd7fe26b066c2e2bc078cbbb726792316f315a209c58a0e88a981eca1b",
-      "size": 168285552,
+      "sha256": "aaa8cfdb0dfadd659ab6b6425002ce541a0f7850ca0dd4da6fc72a7e65fbc504",
+      "size": 190448704,
       "kind": "engine",
       "codec": "xz",
       "target": "x86_64-unknown-linux-gnu",
       "side": "server"
     },
     "engine-x86_64-unknown-linux-gnu.tar.xz": {
-      "sha256": "793c978bb654898ca0e614d485a43f498dd0b006f1478d4bd028109aced2aeec",
-      "size": 171109844,
+      "sha256": "5c5542d6855da059eb1b55cadca19e0fc561f66f5f6c0f3cd0b7c93f3466323a",
+      "size": 193172072,
       "kind": "engine",
       "codec": "xz",
       "target": "x86_64-unknown-linux-gnu",
       "side": "client"
     },
+    "runtime-aarch64-apple-darwin.tar.xz": {
+      "sha256": "d4f28704164ae96eb468b96a3ccb5aea71dce7f8fc04a76ef6c4ce40b37b22fb",
+      "size": 63183368,
+      "kind": "runtime",
+      "codec": "xz",
+      "target": "aarch64-apple-darwin",
+      "side": "client"
+    },
+    "runtime-x86_64-apple-darwin.tar.xz": {
+      "sha256": "309467969f9de2fc535ae3341befa4e7b9d3dc55493b3eb0446cc482567ad597",
+      "size": 69623012,
+      "kind": "runtime",
+      "codec": "xz",
+      "target": "x86_64-apple-darwin",
+      "side": "client"
+    },
+    "runtime-x86_64-pc-windows-gnu-server.tar.xz": {
+      "sha256": "3d5defb0dbc40ef01ec6ec99916361c57e901259a1c6ff6e34159880d3a73006",
+      "size": 72919020,
+      "kind": "runtime",
+      "codec": "xz",
+      "target": "x86_64-pc-windows-gnu",
+      "side": "server"
+    },
     "runtime-x86_64-pc-windows-gnu.tar.xz": {
-      "sha256": "3b699a88718b02967eab173555a0351d03b6b0388627f78a804f9dab19c5131e",
-      "size": 57608256,
+      "sha256": "5a3de28d3827b72c131ad405402b3899ff80eee569b9c19fedaa8490e2e43400",
+      "size": 74121768,
       "kind": "runtime",
       "codec": "xz",
       "target": "x86_64-pc-windows-gnu",
       "side": "client"
     },
     "runtime-x86_64-unknown-linux-gnu-server.tar.xz": {
-      "sha256": "19bb43f03f63305185269310594f3d57d5139c9af570cfa2d2afade781f2dc0e",
-      "size": 55571872,
+      "sha256": "663b7742e824d6c3efb2f6cecd1d2df7b81c6a905508094732a3ac64fff84013",
+      "size": 74529008,
       "kind": "runtime",
       "codec": "xz",
       "target": "x86_64-unknown-linux-gnu",
       "side": "server"
     },
     "runtime-x86_64-unknown-linux-gnu.tar.xz": {
-      "sha256": "e131f65c428a355a62e7b64e5081fe111f82f66518c8f6e6d235b4cb9d6c8079",
-      "size": 56311036,
+      "sha256": "6b63344862e738a8a12504b3e54122ef585517ae7e1729790ee1c6bfb7f0ba9a",
+      "size": 75278884,
       "kind": "runtime",
       "codec": "xz",
       "target": "x86_64-unknown-linux-gnu",
       "side": "client"
     },
     "surface.json": {
-      "sha256": "6a64c07622e6852a7f448657c4092ba3a074b7eeffce2d835fb277c0acbbe2e2",
-      "size": 7586809,
+      "sha256": "04d4a61635e125057c8e72dbb7e7350ebc5f20b800c850f7f9fd1597a5e0460f",
+      "size": 9823878,
       "kind": "surface",
       "codec": "none"
     }
@@ -150,7 +472,7 @@
       "api": "the SDK release of the game's exact commit",
       "engine": "the SDK release of the game's exact commit",
       "exporters/manifest.json": "horizon-prepare compile-exporters --root CHECKOUT, then copy its server, client and manifest.json into CHECKOUT/exporters/",
-      "horizon-ctl": "cargo build PROFILE -p horizon-client-lib --bin horizon-ctl",
+      "horizon-ctl": "cargo build PROFILE -p horizon-ctl --bin horizon-ctl",
       "horizon-prepare": "cargo build PROFILE -p horizon-prepare",
       "horizon-server": "cargo build PROFILE -p horizon-server",
       "horizon-wasm-std.wasm": "cargo run --locked -p cargo-horizon-mod -- wasm-std PROGRAM_FOLDER/horizon-wasm-std.wasm",

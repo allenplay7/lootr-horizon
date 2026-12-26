@@ -1,6 +1,8 @@
 # Lootr for Horizon
 
-An unofficial native Rust port of Lootr's personal structure loot for Horizon's Minecraft 26.3 build. Each player gets their own copy of a converted container's loot, and a world restart preserves what each player left behind. [Lootr upstream](https://github.com/LootrMinecraft/Lootr)
+> **Compatibility preview 0.4.7+hz.0342a42** targets Horizon `nightly-2026-12-25-0342a42` for Minecraft Java 26.4.1. Run `python tools/sdk.py` and `cargo test --locked` to check this revision. The Windows launcher compiled this version alongside the other ports. Use a separate instance and a fresh world for testing. Earlier release downloads and gameplay results apply to their original builds.
+
+An unofficial native Rust port of Lootr's personal structure loot for Horizon. Each player gets their own copy of a converted container's loot, and a world restart preserves what each player left behind. [Lootr upstream](https://github.com/LootrMinecraft/Lootr)
 
 **Downloads** · [GitHub Releases](https://github.com/allenplay7/lootr-horizon/releases)
 

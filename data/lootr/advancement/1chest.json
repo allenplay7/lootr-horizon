@@ -16,7 +16,7 @@
   },
   "criteria": {
     "opened": {
-      "trigger": "lootr:chest_opened"
+      "trigger": "minecraft:impossible"
     }
   }
 }

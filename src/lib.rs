@@ -295,6 +295,7 @@ struct OpeningAward {
 
 #[derive(Default)]
 struct Lootr {
+    definitions: Arc<advancements::Definitions>,
     ambient: Arc<ambient::Queue>,
     client_cues: Arc<claim_feedback::ClientCueSettings>,
     menus: MenuSessions,
@@ -394,6 +395,21 @@ impl Lootr {
 
 #[api::horizon_mod]
 impl Hooks for Lootr {
+    fn add_server_reload_listeners(
+        &self,
+        _: &dyn api::Host,
+        event: &mut api::AddServerReloadListenersEvent<'_>,
+    ) {
+        event
+            .listeners
+            .add_listener(
+                api::Identifier::parse("lootr:personal_advancements").unwrap(),
+                api::FileToIdConverter::json("advancement").unwrap(),
+                self.definitions.clone(),
+            )
+            .expect("unique Lootr server listener");
+    }
+
     fn standalone_models(
         &self,
         _: &RegistrationContext,
@@ -1166,7 +1182,7 @@ impl Hooks for Lootr {
                 && let Some(block) = level.block(host, holder.pos)
             {
                 let kind = block.id(host);
-                advancements::opened(host, player, &kind, first_claim);
+                advancements::opened(host, player, &kind, first_claim, &self.definitions);
             }
         }
         self.barrel_view.flush(host, &self.menus, level);

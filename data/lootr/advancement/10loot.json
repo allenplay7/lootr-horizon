@@ -16,10 +16,7 @@
   },
   "criteria": {
     "opened": {
-      "trigger": "lootr:score",
-      "conditions": {
-        "score": 10
-      }
+      "trigger": "minecraft:impossible"
     }
   }
 }

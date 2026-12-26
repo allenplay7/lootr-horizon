@@ -16,7 +16,7 @@
   },
   "criteria": {
     "opened": {
-      "trigger": "lootr:shulker_opened"
+      "trigger": "minecraft:impossible"
     }
   }
 }

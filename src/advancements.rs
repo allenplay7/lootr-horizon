@@ -9,6 +9,175 @@ use std::sync::Arc;
 
 pub(crate) const LOOTED_STAT: &str = "lootr:looted";
 
+// 0342a42 validates triggers before a native mod can dispatch its own IDs.
+// Only the exact shipped advancement files opt into the server-side fallback.
+// Resolve the winning pack bytes on reload, never on a player's tick.
+#[derive(Default)]
+pub(crate) struct Definitions(Arc<std::sync::atomic::AtomicU16>);
+
+// The native compiler stages src/ without data/. Keep a byte-exact
+// template here and compare it with each packaged file in the tests.
+macro_rules! child {
+    ($id:literal, $parent:literal, $icon:literal $(, $frame:literal)?) => {
+        (
+            concat!("lootr:", $id),
+            concat!(
+                r#"{
+  "parent": ""#,
+                $parent,
+                r#"",
+  "display": {
+    "icon": {
+      "id": ""#,
+                $icon,
+                r#"",
+      "count": 1
+    },
+    "title": {
+      "translate": "lootr.advancements."#,
+                $id,
+                r#".title"
+    },
+    "description": {
+      "translate": "lootr.advancements."#,
+                $id,
+                r#".description"
+    },
+"#, $($frame,)? r#"    "show_toast": true,
+    "announce_to_chat": false
+  },
+  "criteria": {
+    "opened": {
+      "trigger": "minecraft:impossible"
+    }
+  }
+}
+"#
+            )
+            .as_bytes(),
+        )
+    };
+}
+const SHIPPED: &[(&str, &[u8])] = &[
+    (
+        "lootr:root",
+        br#"{
+  "display": {
+    "icon": {
+      "id": "minecraft:chest",
+      "count": 1
+    },
+    "title": {
+      "translate": "lootr.advancements.root.title"
+    },
+    "description": {
+      "translate": "lootr.advancements.root.description"
+    },
+    "show_toast": false,
+    "announce_to_chat": false,
+    "background": "minecraft:gui/advancements/backgrounds/stone"
+  },
+  "criteria": {
+    "chest_opened": {
+      "trigger": "minecraft:impossible"
+    },
+    "trapped_chest": {
+      "trigger": "minecraft:impossible"
+    },
+    "barrel_opened": {
+      "trigger": "minecraft:impossible"
+    },
+    "shulker_opened": {
+      "trigger": "minecraft:impossible"
+    }
+  },
+  "requirements": [
+    [
+      "chest_opened",
+      "trapped_chest",
+      "barrel_opened",
+      "shulker_opened"
+    ]
+  ]
+}
+"#,
+    ),
+    child!("1chest", "lootr:root", "minecraft:chest"),
+    child!("trapped_chest", "lootr:root", "minecraft:trapped_chest"),
+    child!("1barrel", "lootr:root", "minecraft:barrel"),
+    child!("1shulker", "lootr:root", "minecraft:shulker_box"),
+    child!("10loot", "lootr:1chest", "minecraft:gold_block"),
+    child!("25loot", "lootr:10loot", "minecraft:emerald_block"),
+    child!("50loot", "lootr:25loot", "minecraft:diamond_block"),
+    child!(
+        "100loot",
+        "lootr:50loot",
+        "minecraft:netherite_block",
+        "    \"frame\": \"challenge\",\n"
+    ),
+];
+
+fn winning_files<'a>(mut read: impl FnMut(&str) -> Option<&'a [u8]>) -> u16 {
+    let mut mask = 0;
+    for (i, &(id, bytes)) in SHIPPED.iter().enumerate() {
+        if read(id) == Some(bytes) {
+            mask |= 1 << i;
+        }
+    }
+    mask
+}
+
+impl crate::api::ServerReloadListener for Definitions {
+    fn prepare(
+        &self,
+        context: &crate::api::ServerReloadContext,
+    ) -> Result<Box<dyn crate::api::ReloadApply>, crate::api::ReloadResourceError> {
+        let next = winning_files(|id| context.read(&Identifier::parse(id).unwrap()));
+        let live = self.0.clone();
+        Ok(<dyn crate::api::ReloadApply>::new(move || {
+            live.store(next, std::sync::atomic::Ordering::Release);
+        }))
+    }
+}
+
+fn child_id(block: &str) -> Option<&'static str> {
+    match block {
+        CHEST => Some("lootr:1chest"),
+        TRAPPED_CHEST => Some("lootr:trapped_chest"),
+        BARREL => Some("lootr:1barrel"),
+        SHULKER => Some("lootr:1shulker"),
+        _ => None,
+    }
+}
+
+fn milestone(total: i32) -> Option<&'static str> {
+    match total {
+        10 => Some("lootr:10loot"),
+        25 => Some("lootr:25loot"),
+        50 => Some("lootr:50loot"),
+        100 => Some("lootr:100loot"),
+        _ => None,
+    }
+}
+
+impl Definitions {
+    fn award(&self, host: &mut dyn ServerHost, player: PlayerRef, id: &str, criterion: &str) {
+        let Some(index) = SHIPPED.iter().position(|(key, _)| *key == id) else {
+            return;
+        };
+        if self.0.load(std::sync::atomic::Ordering::Acquire) & (1 << index) == 0 {
+            return;
+        }
+        let id = Identifier::parse(id).unwrap();
+        if player
+            .advancement_progress(host, &id)
+            .is_some_and(|progress| !progress.done)
+        {
+            player.award_advancement(host, &id, Some(criterion));
+        }
+    }
+}
+
 fn opened_trigger(block: &str) -> Option<Identifier> {
     let id = match block {
         CHEST => "lootr:chest_opened",
@@ -88,10 +257,20 @@ impl CriterionTest for LootedScore {
 /// Fire in the owner's server context after their personal menu opens. The
 /// host owns advancement progress and awards each advancement only once.
 /// Reopening an old claim can earn a new advancement without rerolling loot.
-pub(crate) fn opened(host: &mut dyn ServerHost, player: PlayerRef, block: &str, first_claim: bool) {
+pub(crate) fn opened(
+    host: &mut dyn ServerHost,
+    player: PlayerRef,
+    block: &str,
+    first_claim: bool,
+    definitions: &Definitions,
+) {
     if let Some(trigger) = opened_trigger(block) {
         // Feedback is best-effort. It must not change or roll back a saved claim.
         let _ = player.trigger_criterion(host, &trigger, Arc::new(Opened));
+        definitions.award(host, player, "lootr:root", trigger.path());
+        if let Some(child) = child_id(block) {
+            definitions.award(host, player, child, "opened");
+        }
     }
     if first_claim
         && player.award_stat(host, StatType::Custom, LOOTED_STAT, 1)
@@ -99,6 +278,9 @@ pub(crate) fn opened(host: &mut dyn ServerHost, player: PlayerRef, block: &str, 
     {
         let trigger = Identifier::parse("lootr:score").expect("valid Lootr criterion ID");
         let _ = player.trigger_criterion(host, &trigger, Arc::new(LootedScore(score)));
+        if let Some(id) = milestone(score) {
+            definitions.award(host, player, id, "opened");
+        }
     }
 }
 
@@ -141,7 +323,7 @@ mod tests {
     }
 
     #[test]
-    fn shipped_advancements_use_private_feedback_and_the_same_triggers_as_rust() {
+    fn shipped_advancements_are_private_and_use_only_the_owned_criteria() {
         use serde_json::Value;
         let root: Value =
             serde_json::from_str(include_str!("../data/lootr/advancement/root.json")).unwrap();
@@ -157,6 +339,10 @@ mod tests {
             }
         };
         check_display(&root, false);
+        assert_eq!(
+            SHIPPED[0].1,
+            include_bytes!("../data/lootr/advancement/root.json")
+        );
         let requirements = root["requirements"].as_array().unwrap();
         assert_eq!(requirements.len(), 1, "the root accepts any supported type");
         let alternatives = requirements[0].as_array().unwrap();
@@ -182,9 +368,13 @@ mod tests {
             check_display(&json, true);
             assert_eq!(json["parent"], "lootr:root");
             let trigger = opened_trigger(block).unwrap();
-            assert_eq!(json["criteria"]["opened"]["trigger"], trigger.to_string());
+            assert_eq!(
+                json["criteria"]["opened"]["trigger"],
+                "minecraft:impossible"
+            );
+            assert!(SHIPPED.contains(&(child_id(block).unwrap(), file.as_bytes())));
             assert!(alternatives.iter().any(|alt| alt == trigger.path()));
-            assert_eq!(criteria[trigger.path()]["trigger"], trigger.to_string());
+            assert_eq!(criteria[trigger.path()]["trigger"], "minecraft:impossible");
         }
         for (count, parent, icon, file) in [
             (
@@ -216,8 +406,36 @@ mod tests {
             check_display(&json, true);
             assert_eq!(json["parent"], parent);
             assert_eq!(json["display"]["icon"]["id"], icon);
-            assert_eq!(json["criteria"]["opened"]["trigger"], "lootr:score");
-            assert_eq!(json["criteria"]["opened"]["conditions"]["score"], count);
+            assert_eq!(
+                json["criteria"]["opened"]["trigger"],
+                "minecraft:impossible"
+            );
+            assert!(SHIPPED.contains(&(milestone(count).unwrap(), file.as_bytes())));
+            assert_eq!(milestone(count - 1), None);
+            assert_eq!(milestone(count + 1), None);
+        }
+    }
+
+    #[test]
+    fn only_the_winning_unmodified_definition_opts_in() {
+        let original = |id: &str| {
+            SHIPPED
+                .iter()
+                .find(|(key, _)| *key == id)
+                .map(|(_, bytes)| *bytes)
+        };
+        let all = (1 << SHIPPED.len()) - 1;
+        assert_eq!(winning_files(original), all);
+        assert_eq!(winning_files(|_| None), 0);
+        for (i, (changed, _)) in SHIPPED.iter().enumerate() {
+            let present = winning_files(|id| {
+                if id == *changed {
+                    Some(b"{}")
+                } else {
+                    original(id)
+                }
+            });
+            assert_eq!(present, all ^ (1 << i));
         }
     }
 

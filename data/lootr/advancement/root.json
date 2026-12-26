@@ -16,16 +16,16 @@
   },
   "criteria": {
     "chest_opened": {
-      "trigger": "lootr:chest_opened"
+      "trigger": "minecraft:impossible"
     },
     "trapped_chest": {
-      "trigger": "lootr:trapped_chest"
+      "trigger": "minecraft:impossible"
     },
     "barrel_opened": {
-      "trigger": "lootr:barrel_opened"
+      "trigger": "minecraft:impossible"
     },
     "shulker_opened": {
-      "trigger": "lootr:shulker_opened"
+      "trigger": "minecraft:impossible"
     }
   },
   "requirements": [

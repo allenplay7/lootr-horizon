@@ -16,7 +16,7 @@
   },
   "criteria": {
     "opened": {
-      "trigger": "lootr:barrel_opened"
+      "trigger": "minecraft:impossible"
     }
   }
 }

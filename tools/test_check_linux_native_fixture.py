@@ -1,22 +1,23 @@
 import json
 from pathlib import Path
 import tempfile
+import tomllib
 import unittest
 from zipfile import ZipFile, ZipInfo
 
 from linux_native_fixture import extract_package, native_version, render_entry, REV, sdk_index
+from sdk import ROOT
 
 
 class NativeFixtureTests(unittest.TestCase):
     def setUp(self):
         self.index = sdk_index()
-        self.manifest = {
-            "id": "lootr", "version": "0.4.5", "api": "0.2", "side": "both",
-            "native": {"game": "26.3", "horizon": REV, "mixins": self.index["mixins"]["rev"]},
-        }
+        with (ROOT / "horizon-mod.toml").open("rb") as manifest:
+            self.manifest = tomllib.load(manifest)
+        self.version = self.manifest["version"]
 
     def test_requires_api_only_lootr_for_exact_game_and_mixins(self):
-        self.assertEqual(native_version(self.manifest, self.index), "0.4.5")
+        self.assertEqual(native_version(self.manifest, self.index), self.version)
         for key, value in (("game", "other"), ("horizon", "other"), ("mixins", "other"),
                            ("mixin", [{"source": "extra"}])):
             with self.subTest(key=key):
@@ -57,7 +58,7 @@ class NativeFixtureTests(unittest.TestCase):
                         extract_package(archive, out, self.index)
                     self.assertFalse(out.exists())
             make()
-            self.assertEqual(extract_package(archive, out, self.index), "0.4.5")
+            self.assertEqual(extract_package(archive, out, self.index), self.version)
             self.assertEqual((out / "src/lib.rs").read_text(), "fn hooks() {}")
 
     def test_generated_entry_requires_each_pinned_marker_once(self):

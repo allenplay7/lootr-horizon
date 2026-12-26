@@ -14,11 +14,16 @@ from sdk import REV, ROOT, install
 from java_save_fixture import FIXTURE_DIMENSIONS, opener_controls
 
 
-# The historical fixture and current runtime have different DataFixer pins.
-# Keep both explicit so the original checkout remains a valid opt-in baseline.
+# Keep the historical DataFixer pins available for reproducing prior results.
 NOVEMBER_HORIZON = "0b14f8acfd97fa2c750e42795249dcc981178ca4"
 DECEMBER_HORIZON = "11cd4438f756aa5ed1fb90802dfde0cf7a9e38be"
-VALIDATION_REVISIONS = (NOVEMBER_HORIZON, DECEMBER_HORIZON)
+DECEMBER_25_HORIZON = "0342a42bd8279d6d5ba4b06ef6f3271b797f5667"
+VALIDATION_DATA_VERSIONS = {
+    NOVEMBER_HORIZON: 5023,
+    DECEMBER_HORIZON: 5023,
+    DECEMBER_25_HORIZON: 5141,
+}
+VALIDATION_REVISIONS = tuple(VALIDATION_DATA_VERSIONS)
 
 
 def run(command, cwd, **kwargs):
@@ -199,7 +204,7 @@ def check(horizon, java_inputs, fixture_export=None, fixture_owners=None, fixtur
                 manifest = {
                     "disposable_fixture": True,
                     "horizon_revision": horizon_revision,
-                    "horizon_data_version": 5023,
+                    "horizon_data_version": VALIDATION_DATA_VERSIONS[horizon_revision],
                     "source": "Minecraft Java 1.21.1 with Lootr Fabric 1.11.38.127",
                     "dimension": FIXTURE_DIMENSIONS[fixture_dimension],
                     "lootr_container": [x, y, z],
@@ -240,7 +245,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("horizon_source", type=Path, help="a clean checkout of the pinned Horizon source")
     parser.add_argument("--horizon-revision", choices=VALIDATION_REVISIONS, default=REV,
-                        help="check the current SDK host by default or select the historical November host")
+                        help="check the current SDK host by default or select a historical host")
     parser.add_argument("--java-fixture-inputs", type=Path,
                         help="directory of the six documented Java fixture JARs, never a save")
     parser.add_argument("--export-fixture", type=Path,

@@ -2,18 +2,20 @@
 
 > **Compatibility preview 0.4.7+hz.0342a42** targets Horizon `nightly-2026-12-25-0342a42` for Minecraft Java 26.4.1. Run `python tools/sdk.py` and `cargo test --locked` to check this revision. The Windows launcher compiled this version alongside the other ports. Use a separate instance and a fresh world for testing. Earlier release downloads and gameplay results apply to their original builds.
 
+**Personal advancements on 0342a42**  This branch includes a [server-side fix and multiplayer checks](docs/QA-ADVANCEMENT-ADMISSION-0342A42.md) for the nine definitions skipped by the tagged archive. Use the exact source revision when comparing builds.
+
 An unofficial native Rust port of Lootr's personal structure loot for Horizon. Each player gets their own copy of a converted container's loot, and a world restart preserves what each player left behind. [Lootr upstream](https://github.com/LootrMinecraft/Lootr)
 
-**Downloads** · [GitHub Releases](https://github.com/allenplay7/lootr-horizon/releases)
+**Downloads** Â· [GitHub Releases](https://github.com/allenplay7/lootr-horizon/releases)
 
-**Development** · [Completion checklist](docs/COMPLETION.md) · [Parity and test evidence](docs/PARITY.md)
+**Development** Â· [Completion checklist](docs/COMPLETION.md) Â· [Parity and test evidence](docs/PARITY.md)
 
 The current [v0.4.7 prerelease](https://github.com/allenplay7/lootr-horizon/releases/tag/v0.4.7)
-targets Horizon Nightly **2026-12-06 · 11cd443**, Minecraft **26.3**, and mod API **0.2**.
+targets Horizon Nightly **2026-12-06 Â· 11cd443**, Minecraft **26.3**, and mod API **0.2**.
 Both native and WebAssembly packages were checked on the pinned host with a
 fresh disposable world, a stopped v0.4.6 save upgrade, two independent players,
 private first-claim milestones, process restarts, and no duplicate payout.
-[Flowberry gameplay](https://github.com/allenplay7/lootr-horizon/actions/runs/48948149611) · [Downloaded checksum verification](https://github.com/allenplay7/lootr-horizon/actions/runs/49054831273)
+[Flowberry gameplay](https://github.com/allenplay7/lootr-horizon/actions/runs/48948149611) Â· [Downloaded checksum verification](https://github.com/allenplay7/lootr-horizon/actions/runs/49054831273)
 The port still has [open parity work](docs/COMPLETION.md).
 
 ## Install and play
@@ -25,7 +27,7 @@ Wasm package without a native build. A launcher update does not change the
 target game build. Clients and servers should use the same Horizon build
 and Lootr variant. Back up your save and stop the server before installing
 or upgrading. Converted containers use Lootr-specific block and
-block-entity IDs. Do not install both variants together. [Horizon mod guide](https://playhorizon.dev/docs/make-a-mod) · [Development SDK pin](reference/horizon-sdk/README.md)
+block-entity IDs. Do not install both variants together. [Horizon mod guide](https://playhorizon.dev/docs/make-a-mod) Â· [Development SDK pin](reference/horizon-sdk/README.md)
 
 An untouched, unlocked chest, trapped chest, barrel, or shulker box with a pending loot table converts after its chunk loads, on the next safe level tick. Automatic conversion leaves named, stocked, locked, malformed and custom-metadata containers untouched, honors the conversion filters, and creates no player claims or timer deadlines. The existing first-open conversion remains available. Eligible halves of a double chest convert individually when their matching partner is loaded. Waterlogged chests retain their water. Colored shulkers use the shared Lootr shulker block, which drops an empty undyed shulker box. A converted trapped chest emits redstone power equal to its number of open personal menus, capped at 15. Converted containers give comparators a signal of 1 by default, matching upstream Lootr.
 
@@ -75,7 +77,7 @@ These commands require operator level 2. The position is in the command's execut
 
 `status` reports the number of players who claimed loot and the saved timer deadlines in game ticks. `reset-all` clears all personal inventories; `reset-player` clears one online player's claim; `reset-uuid` accepts a canonical or 32-digit hex UUID so an offline player's claim can be cleared. A successful reset closes only the affected menus. A targeted reset refuses an unreadable or ambiguous saved claim without deleting it or closing its menu. See the [disposable targeted-reset check](docs/QA-TARGETED-RESET.md). Reset commands keep the container's loot table and existing timer deadlines. The next open rolls fresh loot. `decay` removes the block without dropping its private inventories; a waterlogged chest leaves water behind.
 
-Use `preview-reset-area` from operator chat or the server console to count one player's resettable claims in the current dimension. The two corners are inclusive and may be given in either order. `reset-area-uuid` removes those claims together. Both commands refuse areas larger than 4,096 positions or containing more than 32 matching claims, an unloaded position, or an unreadable or ambiguous claim for that UUID. The preview changes nothing. The reset leaves ordinary containers, other players’ claims, stored loot tables and deadlines alone. It does not drop or grant items. Only the selected player's affected menu closes, and new loot rolls on their next open. See the [disposable area reset check](docs/QA-CLAIM-INSPECTION.md#bounded-area-reset).
+Use `preview-reset-area` from operator chat or the server console to count one player's resettable claims in the current dimension. The two corners are inclusive and may be given in either order. `reset-area-uuid` removes those claims together. Both commands refuse areas larger than 4,096 positions or containing more than 32 matching claims, an unloaded position, or an unreadable or ambiguous claim for that UUID. The preview changes nothing. The reset leaves ordinary containers, other playersâ€™ claims, stored loot tables and deadlines alone. It does not drop or grant items. Only the selected player's affected menu closes, and new loot rolls on their next open. See the [disposable area reset check](docs/QA-CLAIM-INSPECTION.md#bounded-area-reset).
 
 Use `prepare` to convert a supported loaded vanilla container that still has its pending loot table. It preserves the signed seed, facing, supported state and any literal custom title without rolling loot or creating a claim. Stocked, locked, paired, styled-name and otherwise unsupported containers stay vanilla. `inspect-area` lists up to eight candidates without changing anything. `prepare-area` rechecks and converts up to 32 eligible blocks across at most 4,096 loaded positions. An unexpected write failure stops the batch and reports any earlier conversions. The host does not roll back earlier block swaps. [Disposable preparation fixture](docs/QA-CLAIM-INSPECTION.md#prepare-pending-vanilla-storage).
 
